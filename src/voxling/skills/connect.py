@@ -203,7 +203,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
                     "command")
     if args.get("_kind") in ("http", "stdio") and not args.get("_connected"):
         return Risk("confirm", fmt(N_("Voxling will connect {app}: its sign-in opens in your browser, and once you "
-                                      "allow it there, Voxling can use {app} for you."), app=name), "network")  # tr: the yes before connecting an online app such as Notion
+                                      "allow it there, Voxling can use {app} for you."), app=name), "network", permission="settings")  # tr: the yes before connecting an online app such as Notion
     return Risk.safe()
 
 

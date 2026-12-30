@@ -102,6 +102,7 @@ class Bridge(QObject):
     privateChanged = Signal(bool, bool)  # a private conversation is on, and it stays on this PC (core.private)
     allowAllChanged = Signal(str)  # Allow everything is "off", on for this "session" or "always" (core.allow_all)
     allowAllOffered = Signal()  # the user said "allow everything": show its warning (only that turns it on)
+    standingChanged = Signal()  # what Voxling does without asking changed (core.standing): Settings > Safety shows it
     shareChanged = Signal(dict)  # see module docstring: one window shared, or the whole screen
     mouseHeld = Signal(dict)  # {"held": bool}: Voxling holds the real mouse now (win.handback; the marker by the pointer)
 
@@ -109,6 +110,7 @@ class Bridge(QObject):
     submitRequested = Signal(str)  # the user typed a request
     stopRequested = Signal()  # Stop button
     confirmAnswered = Signal(str, bool)  # confirm id, approved
+    confirmAlways = Signal(str)  # confirm id: "Always allow" was pressed on its pill; its yes follows (core.standing)
     modeSelected = Signal(str)  # the user picked a mode
     liveToggleRequested = Signal()  # start a live conversation, or end the one that is on
     muteToggleRequested = Signal()  # mute or unmute the microphone in the conversation

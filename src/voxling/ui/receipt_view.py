@@ -6,7 +6,9 @@ can be undone, from the panel or by saying "Undo that").
 
 Rows: what changed (a check mark when a read-back or a check confirmed it, else "not confirmed"; "can't be
 undone" where nothing can put it back; "done without asking (Allow everything)" where Allow everything skipped
-its question), what was not done and why, and where the result is. In Practice it
+its question; "done without asking: you allowed this for good" where it ran on a permission of the user's own,
+``core.standing``), steps that changed nothing and ran on such a permission, what was not done and why, and where
+the result is. In Practice it
 says what Voxling would have done, and lists nothing as changed. Texts written by the brain in English are shown
 in the interface language where a catalogue entry exists (the skills' own sentences usually have none).
 """
@@ -18,7 +20,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from ..core import allow_all
+from ..core import allow_all, standing
 from . import widgets as W
 from .i18n import tr, tr_n
 
@@ -52,6 +54,12 @@ def _running_notes(item: dict[str, Any]) -> list[str]:
         notes.append(tr_n("{n} program it started is still running",  # tr: in a receipt: Voxling stopped a command but could not end a program it had started
                           "{n} programs it started are still running", n))
     return notes
+
+
+def _standing_note(item: dict[str, Any]) -> str:
+    """Why a step ran without its question, when it ran on the user's own permission (``core.standing``)."""
+    how = item.get("standing")
+    return tr(standing.RAN_STANDING) if how == "always" else tr(standing.RAN_REQUEST) if how == "request" else ""
 
 
 def _folder_of(where: str) -> Path | None:
@@ -154,8 +162,9 @@ class ReceiptView(QWidget):
         changed = [c for c in r.get("changed") or [] if isinstance(c, dict)]
         not_done = [c for c in r.get("not_done") or [] if isinstance(c, dict)]
         would = [c for c in r.get("would") or [] if isinstance(c, dict)]
+        allowed = [c for c in r.get("allowed") or [] if isinstance(c, dict)]
         where = [str(w) for w in r.get("where") or [] if w]
-        if not (changed or not_done or would):
+        if not (changed or not_done or would or allowed):
             self.setVisible(False)
             self._foot.setVisible(False)
             self.changed.emit()
@@ -179,6 +188,8 @@ class ReceiptView(QWidget):
                     notes.append(tr("Can't be undone"))  # tr: a change in a receipt that Voxling cannot reverse
                 if item.get("unasked"):
                     notes.append(tr(allow_all.UNASKED))  # done without its usual question (Allow everything)
+                if _standing_note(item):
+                    notes.append(_standing_note(item))  # ... or on the user's own "Always allow" for this kind
                 notes += _running_notes(item)
                 row = _Row("ok" if checked else "info", "ok" if checked else "warn", self._shown(item),
                            "  ·  ".join(notes), "muted")
@@ -186,6 +197,12 @@ class ReceiptView(QWidget):
                 row.setAccessibleDescription(row.toolTip())
                 self._add(row)
             self._more(len(changed))
+        if allowed and not r.get("practice"):
+            # Steps that changed nothing (a video summary) and ran on the user's own permission: said all the same.
+            self._add(W.label(tr("Also done, without asking first"), "caption", wrap=True))  # tr: in a receipt, above steps that changed nothing and ran without the usual question because the user chose "Always allow"
+            for item in allowed[:MAX_ROWS]:
+                self._add(_Row("info", "muted", self._shown(item), _standing_note(item), "muted"))
+            self._more(len(allowed))
         if not_done:
             title = W.label(tr("Not done, or still needs you"), "caption", wrap=True)  # tr: in a receipt, above what failed or was refused
             self._add(title)

@@ -303,11 +303,10 @@ or a speech server on your PC, and Windows voices.
 
 Pick a service in **Settings > Your key**. A model is written `vendor:model`.
 
-> **Voxling key (coming).** The same page has a **Voxling key** choice: one key
-> from a Voxling subscription that covers everything, with no account at an AI
-> service of your own. Voxling's service is not online yet, so there are no
-> Voxling keys to buy so far. Using your own key, as described below, stays
-> free and works exactly as before.
+> **Voxling key.** The same page has a **Voxling key** choice: one key from a
+> Voxling plan that covers everything, with no account at an AI service of your
+> own. Plans are at [voxling.app](https://voxling.app). Using your own key, as
+> described below, stays free and works exactly as before.
 
 | Service | Example | Live conversation | What hears you when you hold to talk |
 |---|---|---|---|

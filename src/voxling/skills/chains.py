@@ -714,7 +714,9 @@ def _normalize_mail(args: dict[str, Any]) -> dict[str, Any]:
         args["service"] = args["service"].strip().lower().removesuffix(".com").replace("google mail", "gmail")
     for key in ("to", "cc", "bcc"):
         if isinstance(args.get(key), str):
-            args[key] = [a for a in re.split(r"[,;\s]+", args[key]) if a]
+            # Addresses may come with spaces between them; names ("Sara Ahmed, Omar") only with commas.
+            every = all("@" in a for a in args[key].split())
+            args[key] = [a.strip() for a in re.split(r"[,;\s]+" if every else r"[,;،؛]+", args[key]) if a.strip()]
     for key in ("summarise", "summarize"):
         if key in args and "summary" not in args:
             args["summary"] = args.pop(key)
@@ -1994,7 +1996,7 @@ _PARAS = {"type": "array", "description": "Paragraphs in order. style: Title, Su
                                           "List Bullet, List Number or Quote (default Normal).",
           "items": {"type": "object", "properties": {"style": {"type": "string"}, "text": {"type": "string"}},
                     "required": ["text"], "additionalProperties": False}}
-_ADDRESSES = {"type": "array", "items": {"type": "string", "minLength": 3, "maxLength": 254}, "maxItems": 20}
+_ADDRESSES = {"type": "array", "items": {"type": "string", "minLength": 2, "maxLength": 254}, "maxItems": 20}
 _LANGUAGE = {"type": "string", "maxLength": 40,
              "description": "The language to write the summary in: the user's, or the one they asked for (e.g. ar)."}
 

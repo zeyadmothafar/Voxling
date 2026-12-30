@@ -82,6 +82,7 @@ def test_openai_confirms_then_saves_one_png_via_the_official_endpoint(tmp_path, 
 
     result = generate(r, {"path": r"Desktop\fox.png", "aspect_ratio": "3:2"}, confirm=confirm)
     assert result["status"] == "done" and result["risk"] == "confirm"
+    assert result["data"].pop("seconds") >= 0  # how long the pictures took, for the log and the reports
     assert result["data"] == {"path": str(path), "paths": [str(path)], "provider": "openai",
                               "model": "gpt-image-2.6-flare", "width": 3, "height": 2}
     assert path.read_bytes() == png
@@ -308,8 +309,8 @@ def test_five_pictures_with_a_voxling_key_are_all_made_however_few_fit_at_once(f
     assert result["status"] == "done" and "failed" not in result["data"], result["summary"]
     assert len(set(result["data"]["paths"])) == 5 and all(Path(p).read_bytes() == png for p in result["data"]["paths"])
     assert sorted(fake.made) == PICTURES, "each picture is made once"
-    assert fake.most == min(room, images.AT_ONCE)
-    assert len(fake.asked) == (6 if room == 1 else 5), "after one refusal they are made one at a time"
+    assert images.AT_ONCE == 5 and fake.most == min(room, 5), "all five start together when there is room"
+    assert len(fake.asked) == 5 + (5 - min(room, 5)), "a refused picture is asked for once more, by one still at work"
 
 
 def test_a_picture_waits_for_other_work_with_the_same_key(five, png):
@@ -323,7 +324,7 @@ def test_it_gives_up_when_the_other_work_does_not_end_and_says_so_plainly(five, 
     result = five(fake)
     assert result["ok"] and len(result["data"]["paths"]) == 1 and result["data"]["failed"] == 4
     assert "Voxling is still busy with your other requests." in result["summary"] and "too many" not in result["summary"]
-    assert len(fake.asked) == 2 + 1 + 3, "the others are not each waited for as long again"
+    assert len(fake.asked) == 5 + 1 + 3, "the others are not each waited for as long again"
 
     never = Service(png, room=0)
     result = five(never)
@@ -344,7 +345,8 @@ def test_a_picture_that_may_have_counted_is_never_asked_for_again(five, png):
     fake = Service(png, room=2, refuse=lambda n: "voxling_busy" if n == 2 else "")
     result = five(fake)
     assert len(result["data"]["paths"]) == 4 and result["data"]["failed"] == 1
-    assert len(fake.asked) == 5 and len(set(fake.asked)) == 5
+    assert fake.asked.count(fake.asked[1]) == 1, "the one that may have counted"
+    assert len(fake.made) == 4 and len(set(fake.made)) == 4 and fake.asked[1] not in fake.made
 
 
 def test_a_slow_batch_reports_what_it_saved_before_the_runner_stops_it(five, png, monkeypatch):

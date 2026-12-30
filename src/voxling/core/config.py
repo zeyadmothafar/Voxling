@@ -140,6 +140,9 @@ class Settings:
     # or "always". Turned on only in the warning dialog; money, credentials, personal data and security
     # still ask.
     allow_all: str = "off"
+    # Standing permissions ("Always allow", core.standing): kind -> "<format>|<kind version>|<scopes>|<day>|<how>".
+    # Only kinds that are not sensitive can be here; anything else is dropped when the file is read.
+    standing: dict[str, str] = field(default_factory=dict)
     confirm_timeout_s: int = 30  # an unanswered confirmation is denied after this
     pointer_tolerance_px: int = 6  # pointer drift below this is not "the user took over"
     # The real mouse is borrowed for a moment (win.handback): after each burst of steps the pointer goes back where
@@ -480,6 +483,9 @@ def load_settings(path: Path | None = None, *, repair: bool = True) -> Settings:
         s.tts = "match"
     if s.allow_all == "session":
         s.allow_all = "off"  # "until Voxling closes" never outlives the run that chose it
+    from . import standing
+
+    s.standing = standing.clean(s.standing)  # a sensitive or unknown kind, or an older format, asks again
     s.settings_version = SETTINGS_VERSION
     return s
 

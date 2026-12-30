@@ -19,7 +19,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
-from ..core import allow_all, branding, service
+from ..core import allow_all, branding, service, standing
 from ..core.config import Settings, data_dir, log_path
 from ..core.types import ProviderInfo
 from . import autostart, i18n, theme
@@ -1759,6 +1759,7 @@ class SettingsWindow(W.Window):
                           self.confirm_timeout),
         )
         confirm.insertWidget(1, self.confirm_warning)
+        self._build_standing(page)
 
         # Allow everything (expert): only the warning dialog turns it on; here and the tray turn it off.
         expert = self._card(page, tr("For experts"))  # tr: a group of settings on the Safety page for experienced users
@@ -1857,6 +1858,73 @@ class SettingsWindow(W.Window):
 
         self.spending = SpendingPage(self, page)
 
+    # ------------------------------------------------------------------ Safety: done without asking
+    def _build_standing(self, page: QVBoxLayout) -> None:
+        """What Voxling does without asking (``core.standing``): one row for each kind the user chose "Always allow"
+        for, each with its own "Ask again", and one control that asks again for everything. Only kinds that are not
+        sensitive can ever stand here; nothing on this page can add one."""
+        card = self._card(page, tr("Done without asking"))  # tr: a group on the Safety page: the kinds of steps the user chose "Always allow" for
+        self.standing_card = self._last_card
+        self.standing_intro = W.setting_row(tr("What Voxling does without asking first"), "", None)  # tr: title of the list of kinds of steps the user chose "Always allow" for
+        self.standing_rows: dict[str, QWidget] = {}
+        self.standing_buttons: dict[str, QWidget] = {}
+        rows: list[QWidget] = [self.standing_intro]
+        for kind in standing.ALLOWABLE:
+            again = W.button(tr("Ask again"), "ghost")  # tr: button beside one kind of step Voxling does without asking: from now on Voxling asks before it again
+            again.setAccessibleName(tr("Ask again: {what}", what=tr(kind.name)))  # tr: screen-reader name of the "Ask again" button; {what} is a kind of step such as "Making images"
+            again.clicked.connect(lambda _checked=False, k=kind.id: self._on_standing_revoke(k))
+            row = W.setting_row(tr(kind.name), "", again)
+            self.standing_rows[kind.id], self.standing_buttons[kind.id] = row, again
+            rows.append(row)
+        self.standing_clear = W.button(tr("Ask again for everything"), "secondary")  # tr: button: Voxling goes back to asking before every kind of step
+        self.standing_clear_row = W.setting_row(
+            tr("Start over"),  # tr: title of the row with the "Ask again for everything" button
+            tr("Voxling goes back to asking before each of these."), self.standing_clear)
+        rows.append(self.standing_clear_row)
+        self._rows(card, *rows)
+        self.standing_clear.clicked.connect(lambda _checked=False: self._on_standing_revoke(""))
+        # A bound method: Qt drops the connection when this window is deleted.
+        self.bridge.standingChanged.connect(self._load_standing)
+
+    def _load_standing(self) -> None:
+        """Show the user's standing permissions as they are now."""
+        from datetime import date
+
+        from ..core.date_words import date_words
+
+        s = self.ctx.settings
+        held = {g.kind.id: g for g in standing.listed(s)}
+        for kind in standing.ALLOWABLE:
+            row, grant = self.standing_rows[kind.id], held.get(kind.id)
+            W.show_row(row, grant is not None)
+            if grant is None:
+                continue
+            words = tr("Since {day}. Voxling still asks when one request needs more than {n} at once.",  # tr: under a kind of step Voxling does without asking; {day} is a date such as "29 December 2026", {n} a number
+                       day=tr(date_words(date.fromisoformat(grant.since))), n=kind.most)
+            if kind.spends and self.subscriber():
+                words += " " + tr("It also asks when this month's allowance is nearly used up.")  # tr: under a kind of step Voxling does without asking, for a subscriber
+            row.description_label.setText(words)
+            row.description_label.setVisible(True)
+        intro = self.standing_intro.description_label
+        intro.setText(
+            tr("You chose “Always allow” for these. Sending, deleting, paying, settings, passwords, programs and "
+               "anything in your apps are never on this list: Voxling asks before them every time.") if held else
+            tr("Nothing yet. When Voxling asks before making images or summarizing a video, you can choose “Always "
+               "allow” on the question, or answer “yes, always”. Sending, deleting, paying, settings, passwords, "
+               "programs and anything in your apps always ask."))
+        intro.setVisible(True)
+        W.show_row(self.standing_clear_row, bool(held))
+
+    def _on_standing_revoke(self, kind_id: str) -> None:
+        """"Ask again" for one kind, or for everything ("")."""
+        if self._loading:
+            return
+        s = self.ctx.settings
+        changed = bool(standing.clear(s)) if not kind_id else standing.revoke(s, kind_id)
+        if changed:
+            self.bridge.settingsSaved.emit()
+        self._load_standing()
+
     def _load_safety(self) -> None:
         s = self.ctx.settings
         self.mode.blockSignals(True)
@@ -1876,6 +1944,7 @@ class SettingsWindow(W.Window):
         self.confirmations.set_checked(s.confirmations)
         self.confirm_warning.setVisible(not s.confirmations)
         self.confirm_timeout.set_value(s.confirm_timeout_s)
+        self._load_standing()
         on = allow_all.active(s)
         self.allow_all.set_checked(on)
         self.allow_all_notice.setVisible(on)

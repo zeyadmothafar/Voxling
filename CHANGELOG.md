@@ -11,6 +11,20 @@ draft releases only.
 
 ## [Unreleased]
 
+### Added
+
+- **"Always allow" for steps that are not sensitive.** When Voxling asks before making
+  images or before watching and summarizing a video, you can press **Always allow** on
+  the question, or answer "yes, always" (also in Arabic, Spanish, French and Dutch). From
+  then on that kind of step runs without asking, and Voxling says so once. Settings >
+  Safety lists what it does without asking; each one can be taken back, or all at once.
+  It still asks when one request is unusually large (more than 8 images or 3 videos), when
+  a subscriber's allowance is nearly used up, and in private mode. Sending, deleting,
+  paying, settings, passwords, programs and anything in your apps always ask: "always"
+  said to one of those is a yes for that once. One request also asks at most once for each
+  kind of step, and the receipt and History say when a step ran on your permission.
+  "Allow everything" and its warnings are unchanged. See `docs/always-allow.md`.
+
 ### Changed
 
 - **Mac preview 3: ask in your own words, and Voxling does it.** Voice and typed requests
@@ -29,6 +43,34 @@ draft releases only.
   goes wrong it says why and offers what helps.
 
 ### Fixed
+
+- **People you saved are found by the name you say.** A meeting "with Sara and Ahmed",
+  asked for in Arabic, asked for both email addresses although both were saved in
+  Settings > People: the names were saved in Latin letters and said in Arabic ones. A
+  saved person is now found across both scripts and the usual spellings of a name (سارة,
+  Sara, Sarah; Ahmed, Ahmad, أحمد), for calendar events in Google Calendar, Outlook and
+  Teams and for email drafts ("email Sara"). Two saved people who both fit are asked
+  about by name, a name that is not saved is asked about by that name, and an address is
+  never guessed.
+
+- **Presentation pictures with the text inside them.** Ask for slides where "the picture
+  takes the whole slide and the text is part of the picture", in English, Arabic,
+  Spanish, French or Dutch, and that is what you get: each picture covers its slide and
+  carries that slide's title and points, drawn into the picture by Voxling itself so every
+  word is spelled as written, Arabic joined and right to left. Before, the text was put in
+  text boxes over the picture. You can also ask for a full picture behind the slide's
+  text, or a picture beside it; without a word about it, nothing changes. Pictures made
+  only for the slides are saved in Voxling's folder without the question where to save
+  them, and five pictures are now made at the same time instead of two by two.
+
+- **Things on a web page are picked by the page itself, never by a click on a picture.** "Open the first video", "the
+  third result", "the latest one", "the one about the budget", "the next page" and "search this site" now go through
+  one new skill, `web.pick`, which reads the page's own links, labels and menus. Adverts and sponsored results, shorts,
+  channels and playlists are passed over when a video was asked for, and the browser's own tabs can no longer be hit.
+  A YouTube search opens the video itself in one step, "latest" goes by the date the site gives (and says it), and
+  the tab is read back after opening. A video summary takes the video that was just opened, checks first that the
+  video is public, and says what to do when the service is busy. A news story that cannot be read is replaced by the
+  next one, and Voxling says which.
 
 - **Mac preview 3: cleaner conversations.** A spoken answer is written once, not twice.
   A line that is only Voxling's own voice from the speakers no longer shows as yours, and

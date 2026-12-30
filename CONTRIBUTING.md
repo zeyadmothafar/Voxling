@@ -133,6 +133,15 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short, under
 - `voice/` is the microphone, speech-to-text and spoken replies.
 - `ui/` is the tray, panel, settings, the orb and the translations.
 
+## The Mac preview
+
+Voxling for Mac is an early preview, and its code is not on `main` yet. It
+lives on the [`macos/preview`](https://github.com/zeyadmothafar/Voxling/tree/macos/preview)
+branch, under `src/voxling/mac/`, and its guide is `docs/macos-preview.md` on
+that branch. Send Mac changes as pull requests against `macos/preview`, and say
+which Mac and which macOS version you ran them on. GitHub runs the Mac tests on
+Apple Silicon and Intel Macs (`.github/workflows/macos-tests.yml` there).
+
 ## Rules that keep this safe to run
 
 1. **Tests never touch the real machine.** No real clicks or key presses, no

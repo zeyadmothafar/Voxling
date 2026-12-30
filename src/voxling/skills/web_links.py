@@ -55,6 +55,7 @@ MAX_LINKS = 60  # listed in one call
 DEFAULT_ALL = 40
 DEFAULT_ARTICLES = 10
 UIA_LIMIT = 1500  # Hyperlink elements read from a page (a news front page has 300 to 800)
+OUTLINE_LIMIT = 6000  # links, labels and buttons read for a page's outline
 TEXT_MAX = 200
 
 NO_PAGE = N_("No web page is open in a browser. Open the page first, or say its address.")  # tr: why a step did not work
@@ -86,6 +87,8 @@ class Link:
     image: bool = False  # its words are a picture's description (HTML only)
     via: str = ""  # the redirect address it was given as, when it was unwrapped
     texts: list[str] = field(default_factory=list)
+    ad: str = ""  # the page's HTML puts it in a block it marks as an advert (HTML only)
+    path: tuple[int, ...] = field(default=(), repr=False, compare=False)  # the elements it sits in (HTML only)
 
     @property
     def sized(self) -> bool:
@@ -128,6 +131,35 @@ def unwrap(url: str) -> str:
             return url
         url = inner
     return url
+
+
+def news_target(url: str) -> str:
+    """The publisher's address inside a Google News link (``news.google.com/read/<id>``, ``/articles/<id>``,
+    ``/rss/articles/<id>``) whose id still holds it (the older kind); the link itself for the newer kind, whose id
+    only Google can resolve, and for any other address."""
+    import base64
+    import binascii
+
+    parts = urlsplit(url or "")
+    if (parts.hostname or "").lower() != "news.google.com":
+        return url
+    m = re.match(r"^/(?:rss/)?(?:read|articles|stories)/([A-Za-z0-9_\-]{16,})", parts.path)
+    if not m:
+        return url
+    raw = m.group(1)
+    try:
+        blob = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    except (binascii.Error, ValueError):
+        return url
+    found = re.search(rb"https?://[\x21-\x7e]{8,2000}", blob)
+    if not found:
+        return url
+    inner = found.group(0).decode("ascii", "replace")
+    inner = re.split(r"[\x00-\x20\"<>\\^`{|}]", inner)[0]
+    host = (urlsplit(inner).hostname or "").lower()
+    if not host or "." not in host or host.endswith("google.com") or is_local_address(host):
+        return url
+    return inner
 
 
 def _bing_target(query: str) -> str:
@@ -361,6 +393,24 @@ _NAV_NAME = re.compile(r"(?:^|[\s_\-])(?:nav|navbar|navigation|menu|footer|masth
                        r"(?:$|[\s_\-])", re.I)
 
 
+# A block the page itself marks as paid for: by its class or id, a data-ad attribute, or a label on it.
+_AD_NAME = re.compile(r"(?:^|[\s_\-])(?:ads?|advert\w*|ad-?slot|ad-?unit|ad-?container|adsbygoogle|sponsor\w*|promoted|"
+                      r"paid-?content|native-?ad|dfp|outbrain|taboola|commercial-unit\w*|pla-unit\w*)(?:$|[\s_\-])", re.I)
+_AD_ATTRS = ("data-ad", "data-ad-slot", "data-ad-client", "data-adunit", "data-text-ad", "data-sponsored",
+             "data-is-sponsored", "data-promoted")
+_AD_SAID = re.compile(r"^\W*(?:sponsored|ad|ads|advertisement|promoted|إعلان|مُموَّل|ممول|anuncio|patrocinado|sponsorisé|"
+                      r"annonce|gesponsord|advertentie|anzeige)\W*$", re.I)
+
+
+def _marks_ad(tag: str, a: dict[str, str]) -> bool:
+    names = f"{a.get('class', '')} {a.get('id', '')}"
+    if _AD_NAME.search(names) or any(k in a for k in _AD_ATTRS):
+        return True
+    if "sponsored" in a.get("rel", "").lower().split():
+        return True
+    return bool(_AD_SAID.match(a.get("aria-label", "")))
+
+
 class _Anchors(HTMLParser):
     """The ``<a href>`` elements of a page, in document order, with their words (a picture's alt text when it has
     no other) and whether they sit in a menu, header, footer or sidebar."""
@@ -368,9 +418,13 @@ class _Anchors(HTMLParser):
     def __init__(self, base: str) -> None:
         super().__init__(convert_charrefs=True)
         self.base = base
-        self.stack: list[tuple[str, bool, bool]] = []  # (tag, nav, hidden)
+        self.stack: list[tuple[str, bool, bool, bool]] = []  # (tag, nav, hidden, advert)
         self.nav = 0
         self.hidden = 0
+        self.ads = 0
+        self.serial = 0
+        self.path: list[int] = []  # the open elements, by number
+        self.labels: list[tuple[int, ...]] = []  # where a label such as "Sponsored" stands
         self.links: list[Link] = []
         self.open: Link | None = None
         self.parts: list[str] = []
@@ -393,25 +447,33 @@ class _Anchors(HTMLParser):
         nav = tag in _NAV_TAGS or a.get("role", "").lower() in _NAV_ROLES or bool(_NAV_NAME.search(names))
         hidden = tag in _HIDE_TAGS or "hidden" in a or a.get("aria-hidden", "").lower() == "true" \
             or "display:none" in a.get("style", "").replace(" ", "").lower()
-        self.stack.append((tag, nav, hidden))
+        advert = _marks_ad(tag, a)
+        self.stack.append((tag, nav, hidden, advert))
         self.nav += nav
         self.hidden += hidden
+        self.ads += advert
+        self.serial += 1
+        self.path.append(self.serial)
         if tag == "a" and self.open is None and not self.hidden:
             href = a.get("href", "").strip()
             if href and not href.lower().startswith(("javascript:", "mailto:", "tel:", "#")):
                 self.open = Link("", urljoin(self.base, href), order=len(self.links),
-                                 area="nav" if self.nav else "main")
+                                 area="nav" if self.nav else "main", ad="block" if self.ads else "",
+                                 path=tuple(self.path))
                 self.parts, self.alts = [], []
                 self.label = a.get("aria-label") or a.get("title") or ""
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
-        if not any(t == tag for t, _n, _h in self.stack):
+        if not any(entry[0] == tag for entry in self.stack):
             return
         while self.stack:
-            top, nav, hidden = self.stack.pop()
+            top, nav, hidden, advert = self.stack.pop()
             self.nav -= nav
             self.hidden -= hidden
+            self.ads -= advert
+            if self.path:
+                self.path.pop()
             if top == "a" and self.open is not None:
                 self._close_link()
             if top == tag:
@@ -430,8 +492,26 @@ class _Anchors(HTMLParser):
         self.links.append(link)
 
     def handle_data(self, data: str) -> None:
-        if self.open is not None and not self.hidden:
+        if self.hidden:
+            return
+        if self.open is not None:
             self.parts.append(data)
+        elif len(data) <= 40 and _AD_SAID.match(data.strip()):
+            self.labels.append(tuple(self.path))
+
+    def label_adverts(self) -> None:
+        """A label such as "Sponsored" outside any link marks the card it stands in: the smallest element around it
+        that holds links, when those lead to at most three places (a card, never a whole list)."""
+        for where in self.labels:
+            for depth in range(len(where), max(0, len(where) - 5), -1):
+                box = where[depth - 1]
+                inside = [l for l in self.links if box in l.path]
+                if not inside:
+                    continue
+                if len({page_key(l.url) for l in inside}) <= 3:
+                    for l in inside:
+                        l.ad = l.ad or "label"
+                break
 
     def close(self) -> None:
         super().close()
@@ -447,6 +527,7 @@ def html_links(html_text: str, base: str) -> list[Link]:
         reader.close()
     except Exception:  # noqa: BLE001 - a broken page: the links read before the break
         log.debug("the page's HTML could not be read to the end", exc_info=True)
+    reader.label_adverts()
     out = []
     for link in reader.links:
         if urlsplit(link.url).scheme in ("http", "https"):
@@ -467,6 +548,8 @@ class Page:
     why: str = ""  # why there are no links
     text: str = ""  # what the page says, read only when it has few links (``wall_of``)
     refused: bool = False  # the browser shows no links, and the site refused to be read without it
+    marks: list[Any] = field(default_factory=list)  # ``web_page.Mark``: labels and landmarks (``outline`` reads)
+    hwnd: int = 0  # the browser window it was read from
 
 
 # --------------------------------------------------------------------------- a check instead of the page
@@ -593,9 +676,33 @@ def _match_tab(wanted: str, name: str) -> float:
     return len(a & b) / len(a)
 
 
-def from_browser(uia: Any, tab: str = "", only: str = "") -> Page:
+def _from_outline(nodes: list[Any]) -> tuple[list[Link], list[Any]]:
+    """(links, marks) of a page's outline (``UIAElements.document_outline``): one order for both."""
+    from .web_page import Mark
+
+    links: list[Link] = []
+    marks: list[Any] = []
+    for i, node in enumerate(nodes):
+        try:
+            role, text, url, rect, offscreen = node[0], node[1], node[2], node[3], node[4]
+        except (TypeError, IndexError):
+            continue
+        box = tuple(int(v) for v in rect) if rect else (0, 0, 0, 0)
+        words = " ".join(str(text or "").split())[:TEXT_MAX]
+        if role == "link":
+            url = str(url or "").strip()
+            if url and not re.match(r"^https?://", url, re.I):
+                url = ""
+            links.append(Link(words, url, box, bool(offscreen), i))  # type: ignore[arg-type]
+        elif words or role in ("nav", "main", "banner", "footer", "aside", "search"):
+            marks.append(Mark(str(role), words, box, i))  # type: ignore[arg-type]
+    return links, marks
+
+
+def from_browser(uia: Any, tab: str = "", only: str = "", outline: bool = False) -> Page:
     """The links of the page in front of the frontmost browser window, or of the open tab ``tab`` names
-    (``only``: in that browser's windows, e.g. "chrome")."""
+    (``only``: in that browser's windows, e.g. "chrome"). ``outline``: also the labels and landmarks beside them
+    (``Page.marks``), for telling the page's parts apart (``web_page``)."""
     windows = _browser_windows(only)
     if not windows:
         return Page(why=NO_PAGE)
@@ -632,17 +739,28 @@ def from_browser(uia: Any, tab: str = "", only: str = "") -> Page:
             moved = True
             title = web_read._tab_name(str(select.name))
             time.sleep(web_read.TAB_WAIT_S)
-        found = uia.document_links(hwnd, UIA_LIMIT) or {}
+        marks: list[Any] = []
+        whole = getattr(uia, "document_outline", None) if outline else None
+        try:
+            found = (whole(hwnd, OUTLINE_LIMIT) or {}) if callable(whole) else {}
+        except Exception:  # noqa: BLE001 - a browser that does not give its outline still gives its links
+            log.info("the page's outline could not be read; its links are read instead", exc_info=True)
+            found = {}
+        if found.get("nodes"):
+            rows, marks = _from_outline(list(found["nodes"]))
+        else:
+            found = uia.document_links(hwnd, UIA_LIMIT) or {}
+            rows = _from_uia_rows(list(found.get("rows") or found.get("links") or []))
         page_url = web_read.tab_url(str(found.get("url") or "")) or str(found.get("url") or "")
         if not page_url:
             page_url = web_read.tab_url(web_read._address(web_read._elements(uia, hwnd, 200)))
-        rows = _from_uia_rows(list(found.get("rows") or found.get("links") or []))
         text = _said_by(uia, hwnd) if len(rows) <= 25 else ""
     finally:
         if moved and back is not None:
             web_read._select(uia, back)
     title = re.sub(r"\s+-\s+(?:Google Chrome|Microsoft\u200b? Edge|Brave|Mozilla Firefox|Opera|Vivaldi)$", "", title)
-    return Page(page_url, web_read._tab_name(title), web_read.BROWSER_APPS[app], rows, "browser", text=text)
+    return Page(page_url, web_read._tab_name(title), web_read.BROWSER_APPS[app], rows, "browser", text=text, marks=marks,
+                hwnd=hwnd)
 
 
 def from_web(url: str, *, local_ok: Iterable[str] = ()) -> Page:
@@ -704,7 +822,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk("deny", exc.message, "network")
     if is_local_address(urlsplit(url).hostname or ""):
         return Risk("confirm", N_("This address is on this PC or your local network (such as a router), so "
-                                  "Voxling asks first."), "network")
+                                  "Voxling asks first."), "network", permission="local_network")
     return Risk.safe()
 
 
@@ -803,6 +921,11 @@ def _links(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if not chosen:
         return SkillResult(False, summary, data, error=NO_ARTICLES if kind == "articles" else NO_LINKS,
                            read_only=True)
+    if kind == "articles":  # the stories after these too: one that cannot be read is replaced by the next (web.read)
+        from . import web_go
+
+        web_go.note_candidates(ctx, [{"url": l.url, "title": l.text} for l in pick(page.links, page.url, kind, 1, 40)],
+                               "web.links")
     return SkillResult(True, summary, data, read_only=True, verified=True,
                        seen=f"{len(chosen)} {kind} read from the page")
 

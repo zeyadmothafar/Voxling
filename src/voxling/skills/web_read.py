@@ -1086,7 +1086,12 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
             list(pool.map(lambda it: _read_one(client, it, page_chars, allowed, section), items))
     finally:
         client.close()
-    hints = HINTS.get() or {}
+    hints = dict(HINTS.get() or {})
+    if ctx is not None:  # the titles a search or a list of this request gave its results: a tab that a forwarding
+        from . import web_go  # link (Google News) moved to its publisher is known by its headline
+
+        for found in web_go.noted_candidates(ctx):
+            hints.setdefault(found["url"], found["title"])
     claimed: set[int] = {id(t) for t in tabs or [] if t is not None}
     pending = [it for it in items if not it.page.get("text") and it.fallback]
     if pending:
@@ -1118,7 +1123,7 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
                 except Exception:  # noqa: BLE001
                     pass
     for it in items:
-        if hints.get(it.url):
+        if hints.get(it.url) and (not it.page.get("text") or (HINTS.get() or {}).get(it.url)):
             it.page["headline"] = hints[it.url]
         if it.page.get("text"):
             log.info("web.read: page %d %s read (%s)", it.n, short_address(it.page.get("url") or it.url),
@@ -1136,6 +1141,51 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
             it.page["chars_total"] = len(it.page["text"])
         it.page["text"] = text
     return [it.page for it in items]
+
+
+REPLACE_MAX = 4  # other results read in place of ones that could not be, in one call
+
+
+def replace_unread(pages: list[dict[str, Any]], asked: list[str], ctx: SkillContext | None, *,
+                   page_chars: int = PAGE_CHARS) -> list[dict[str, Any]]:
+    """When some of several pages could not be read, and they came from a list this request found (a search's results,
+    a page's stories), read the next ones of that list in their place, so "five summaries" does not end as four. At
+    most ``REPLACE_MAX`` more pages are tried. Changes ``pages`` in place; returns what was replaced:
+    ``[{"n", "instead_of", "why", "title", "url"}]``. A page the user named by itself is never replaced."""
+    from . import web_go, web_links
+
+    missing = [i for i, p in enumerate(pages) if not p.get("text") and not p.get("sections")]
+    if not missing or len(pages) < 2 or len(asked) != len(pages):
+        return []
+    found = web_go.noted_candidates(ctx)
+    known = {web_links.page_key(c["url"]) for c in found}
+    if not known or any(web_links.page_key(asked[i]) not in known for i in missing):
+        return []
+    taken = {web_links.page_key(u) for u in asked} | {web_links.page_key(p["url"]) for p in pages if p.get("url")}
+    spare = [c for c in found if web_links.page_key(c["url"]) not in taken]
+    spare = spare[:min(2 * len(missing) + 1, REPLACE_MAX)]
+    if not spare:
+        return []
+    try:
+        for c in spare:
+            stays_here([c["url"]])
+    except Refused:
+        return []
+    read = read_pages([c["url"] for c in spare], page_chars=page_chars, ctx=ctx)
+    good = [(c, p) for c, p in zip(spare, read) if p.get("text")]
+    replaced: list[dict[str, Any]] = []
+    for i, (c, new) in zip(missing, good):
+        old = pages[i]
+        new["replaces"] = {"url": asked[i], "why": old.get("why") or "it could not be read"}
+        if old.get("headline"):
+            new["replaces"]["title"] = old["headline"]
+        new.setdefault("headline", c["title"])
+        pages[i] = new
+        replaced.append({"n": i + 1, "instead_of": old.get("headline") or short_address(asked[i]),
+                         "why": new["replaces"]["why"], "title": new.get("title") or c["title"], "url": new.get("url")})
+    log.info("web.read: %d page(s) could not be read; %d of %d other result(s) tried were read in their place",
+             len(missing), len(replaced), len(spare))
+    return replaced
 
 
 def _reach_for(ctx: SkillContext | None, urls: list[str], hints: dict[str, str]) -> web_tabs.Reach:
@@ -1166,7 +1216,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
             return Risk("deny", exc.message, "network")
         if is_local_address(urlsplit(url).hostname or ""):
             return Risk("confirm", N_("This address is on this PC or your local network (such as a router), so "
-                                      "Voxling asks first."), "network")
+                                      "Voxling asks first."), "network", permission="local_network")
     return Risk.safe()
 
 
@@ -1302,6 +1352,10 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             for i, u in enumerate(raw[:MAX_PAGES]):
                 try:
                     url = normalize_url(u)
+                    if "news.google.com" in url:  # an older Google News link holds its publisher's address
+                        from . import web_links
+
+                        url = web_links.news_target(url)
                     stays_here([url])
                     urls.append(url)
                 except Refused as exc:
@@ -1357,6 +1411,12 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 uia.close()
             except Exception:  # noqa: BLE001
                 pass
+    replaced: list[dict[str, Any]] = []
+    if raw and not bad and not section and len(urls) == len(pages):
+        try:
+            replaced = replace_unread(pages, urls, ctx, page_chars=page_chars)
+        except Exception:  # noqa: BLE001 - what was read stays as it is
+            log.exception("web.read: the next results could not be read in place of the unread ones")
     for i, p in enumerate(pages):
         p["n"] = i + 1
     scrolled: dict[str, Any] = {}
@@ -1385,6 +1445,12 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         data["more"] = f"Only the first {MAX_PAGES} addresses were read; call again for the rest."
     data.update(scrolled)
     summary = _summary(pages, skipped, False) + _not_matched(lost)
+    if replaced:
+        data["replaced"] = replaced
+        summary += " " + " ".join(
+            f'Page {r["n"]} is not the one asked for: "{r["instead_of"]}" could not be read ({r["why"]}), so the next '
+            f'result was read in its place: "{str(r["title"])[:90]}".' for r in replaced) + (
+            " Tell the user which were replaced and by what; the count asked for is complete with them.")
     if scrolled:
         summary += (f' The browser tab now shows the heading "{shown["section"]}".' if scrolled["scrolled"] else
                     f" The browser was not scrolled there ({scrolled['not_scrolled']}): say so, and answer from "

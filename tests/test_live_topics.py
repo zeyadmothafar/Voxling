@@ -28,7 +28,9 @@ async def _skill_call(h, call_id, skill):
 
 # The live instruction in background mode with every skill (scripts/live_cost_bench.py --sizes). It was 42,659
 # bytes before the topics moved out; keep it from creeping back.
-LIVE_INSTRUCTION_BUDGET = 25_200
+# + 410 on 30 Dec 2026: web.pick's line in the catalogue (64) and the rule that a thing on a web page is picked by
+# the page's structure, never clicked by picture (346, tests/test_web_navigation.py).
+LIVE_INSTRUCTION_BUDGET = 25_200 + 410
 
 
 def _instruction() -> str:

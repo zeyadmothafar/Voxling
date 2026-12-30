@@ -229,6 +229,16 @@ def _never_touch_the_real_browsers(monkeypatch):
     monkeypatch.setattr(web_results, "READ", lambda url, site, domain, app: web_results.Found(why="not read in tests"))
     monkeypatch.setattr(web_results, "ARTICLE", lambda query, lang: web_results.Article(why="not asked in tests"))
     monkeypatch.setattr(web_results, "SLEEP", lambda s: None)
+    # YouTube's pages and a site's search description are never fetched for real, and nothing waits for a real tab.
+    from voxling.skills import web_go, youtube
+
+    def no_fetch(url):
+        raise web_read.FetchFailed(web_read.UNREACHABLE)
+
+    monkeypatch.setattr(youtube, "FETCH", no_fetch)
+    monkeypatch.setattr(web_go, "FETCH", no_fetch)
+    monkeypatch.setattr(web_go, "SLEEP", lambda s: None)
+    monkeypatch.setattr(video, "BACKOFF_S", 0.0)
     web_read._RECENT.clear()
     browsers.forget_session_choice()
     webmail.forget_presses()

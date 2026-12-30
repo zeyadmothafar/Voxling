@@ -7,17 +7,20 @@ beside it: ``core.safe_file``), where no skill reads or writes (``skills.base.is
 
 It is never sent to a model as a whole. A model passes the names the user said; ``find`` looks them up here, on this PC.
 
-How a name that was said is held against a name in the list (``fits``):
+How a name that was said is held against a name in the list (``fits``, by the rules of ``core.names``):
 
-* ``full``: the same words ("sara ahmed" and "Sara Ahmed"; capital letters, accents and the spellings of Arabic letters
-  make no difference);
-* ``part``: every word that was said is a whole word of the name ("Sara" and "Sara Ahmed"). Never a part of a word: "Ann"
-  is not in "Joann";
-* ``near``: the words are alike and not the same ("Mohamed" and "Mohammed", "Sara" and "سارة"). Speech-to-text writes
-  either, so a near name is only ever offered to the user, never taken.
+* ``full``: the same name, word for word ("sara ahmed" and "Sara Ahmed"). Capital letters, accents and the spellings of
+  Arabic letters make no difference, and neither does another spelling of the same name or the other script: "Sarah",
+  "Sara" and "سارة" are one name, and so are "Mohamed", "Mohammed" and "محمد";
+* ``part``: what was said begins the name ("Sara" and "Sara Ahmed"). Never a part of a word: "Ann" is not in "Joann";
+* ``near``: alike and not the same ("Mohamed" and "Mahmoud", "Sam" and "Sami"), a later word of the name ("Omar" for
+  "Sara Omar"), or more words than the name has. A near name is only ever offered to the user, never taken.
 
-``find`` gives everyone who fits, with how. Whoever calls it takes a person only when exactly one fits, in full or in part;
-two who fit, or one who is only near, are asked about (``skills.guests``).
+``find`` gives everyone who fits, with how. ``match`` says who is meant: one person only when they are clearly the best
+fit (a full name before a first name); two who fit alike, or one who is only near, are asked about (``skills.guests``).
+
+Until 30 Dec 2026 another spelling or the other script was only "near". The user's list had two names in Latin
+letters, the request came by voice in Arabic, and both people were asked about although they were in the list.
 
 Pure Python, no Qt. Nothing here is logged: a name and an address are someone's.
 """
@@ -32,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import safe_file
+from . import names, safe_file
 from .config import data_dir
 from .text import N_, fmt
 
@@ -110,54 +113,21 @@ def words(text: Any) -> tuple[str, ...]:
     return tuple(fold(text).split())
 
 
-def _is_arabic(word: str) -> bool:
-    return any("\u0600" <= c <= "\u06ff" for c in word)
+_is_arabic = names.is_arabic
+_bones = names.bones
+_distance = names.distance
+alike = names.alike
 
 
-# A word by its consonants, in Latin letters, so that two spellings of one name and its Arabic writing come out the same.
-_ARABIC_LATIN = {"ب": "b", "پ": "b", "ت": "t", "ث": "t", "ج": "j", "ح": "h", "خ": "k", "د": "d", "ذ": "d", "ر": "r", "ز": "z",
-                 "س": "s", "ش": "s", "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "غ": "j", "ف": "f", "ڤ": "f", "ق": "k", "ك": "k",
-                 "گ": "j", "ل": "l", "م": "m", "ن": "n", "ه": "h"}
-_LATIN_PAIRS = (("ph", "f"), ("kh", "k"), ("gh", "j"), ("sh", "s"), ("th", "t"), ("dh", "d"), ("ck", "k"))
-_LATIN_SAME = str.maketrans({"c": "k", "q": "k", "g": "j", "v": "f", "p": "b", "x": "ks"})
+def fits(said: Any, name: Any) -> str:
+    """How a name that was said fits a name that is written: "full", "part", "near" or "" (``names.fit``).
 
-
-def _bones(word: str) -> str:
-    if _is_arabic(word):
-        out = "".join(_ARABIC_LATIN.get(c, "") for c in word)
-    else:
-        out = word
-        for pair, one in _LATIN_PAIRS:
-            out = out.replace(pair, one)
-        out = "".join(c for c in out.translate(_LATIN_SAME) if c not in "aeiouyw" and c.isalpha())
-    out = re.sub(r"(.)\1+", r"\1", out)
-    return out[:-1] if len(out) > 2 and out.endswith("h") else out
-
-
-def _distance(a: str, b: str, most: int = 2) -> int:
-    """How many letters to change, add or take out to make ``a`` of ``b``; more than ``most`` is told as ``most + 1``."""
-    if abs(len(a) - len(b)) > most:
-        return most + 1
-    row = list(range(len(b) + 1))
-    for i, x in enumerate(a, 1):
-        new = [i]
-        for j, y in enumerate(b, 1):
-            new.append(min(row[j] + 1, new[j - 1] + 1, row[j - 1] + (x != y)))
-        row = new
-    return min(row[-1], most + 1)
-
-
-def alike(a: str, b: str) -> bool:
-    """Two words that are not the same and may be one name: the same consonants, and in one script also the same first
-    letter and at most two letters apart (one letter, when one consonant is all they share: "Ann" and "Anne")."""
-    if a == b or min(len(a), len(b)) < 3:
-        return False
-    bones = _bones(a)
-    if not bones or bones != _bones(b):
-        return False
-    if _is_arabic(a) != _is_arabic(b):
-        return len(bones) >= 2
-    return a[0] == b[0] and _distance(a, b) <= (2 if len(bones) >= 2 else 1)
+    The two may be spelled differently, and one may be in Arabic letters and the other in Latin: "سارة" is "Sara".
+    "Part" is a part that begins the name: "Sara" for "Sara Omar". Words that fit only further on ("Omar" for "Sara
+    Omar", "Ali" for "Mohammed Ali") are "near": someone to offer, never someone to take, since they are as likely
+    another person's first name. So is a name that has more words than the written one ("Sara Ahmed" for a "Sara")."""
+    got = names.fit(str(said or ""), str(name or ""))
+    return got.kind if got is not None else ""
 
 
 def _pair(said: tuple[str, ...], name: tuple[str, ...], near: bool) -> bool:
@@ -173,12 +143,10 @@ def _pair(said: tuple[str, ...], name: tuple[str, ...], near: bool) -> bool:
     return True
 
 
-def fits(said: Any, name: Any) -> str:
-    """How a name that was said fits a name that is written: "full", "part", "near" or "".
-
-    "Part" is a part that begins the name: "Sara" for "Sara Omar". Words that fit only further on ("Omar" for "Sara
-    Omar", "Ali" for "Mohammed Ali") are "near": someone to offer, never someone to take, since they are as likely
-    another person's first name."""
+def fits_written(said: Any, name: Any) -> str:
+    """As ``fits``, by the letters alone: a word counts only when it is written the same, and any other spelling or
+    script is "near". For a name that is read off a page (the calendar's own suggestions, ``skills.guests.judge``):
+    what a page shows is taken only when it is the very name that was asked for."""
     a, b = words(said), words(name)
     if not a or not b:
         return ""
@@ -230,6 +198,37 @@ def find(said: Any, people: Iterable[Person]) -> list[tuple[Person, str]]:
         if best:
             out.append((person, best))
     return out
+
+
+@dataclass(frozen=True)
+class Match:
+    """Who a name that was said means, in a list of people. ``person``: the one who is clearly meant, or None;
+    ``options``: when nobody is, the people to ask about (none: nobody in the list fits)."""
+
+    person: Person | None = None
+    options: tuple[Person, ...] = ()
+
+
+def match(said: Any, people: Iterable[Person]) -> Match:
+    """The one person a name means, or the people to ask about. Strict: someone is taken only when they are clearly
+    the best fit, and nobody is ever guessed.
+
+    * A full name outranks a first name: "Sara" with a "Sara" and a "Sara Omar" in the list is the first.
+    * One person whose whole name it is: taken. Two of them: asked about, and only those two.
+    * Nobody by the whole name, and one person whose name it begins (a first name): taken. Two: asked about.
+    * Anyone who fits only loosely (a later word of the name, a name with more words, a spelling that is merely
+      alike) is offered, never taken.
+
+    A spelling that is merely different does not set two people apart: with a "Sara" and a "Sarah" in the list,
+    either word asks which, because speech-to-text writes either."""
+    found = find(said, people)
+    for kind in (FULL, PART):
+        of_kind = tuple(p for p, how in found if how == kind)
+        if len(of_kind) == 1:
+            return Match(of_kind[0])
+        if of_kind:
+            return Match(None, of_kind)
+    return Match(None, tuple(p for p, _how in found))
 
 
 # --------------------------------------------------------------------------- pasted lines
@@ -411,5 +410,5 @@ class PeopleStore:
         return True
 
 
-__all__ = ["FULL", "NEAR", "PART", "PeopleError", "PeopleStore", "Person", "alike", "box_address", "checked", "find", "fits",
-           "fold", "is_address", "may_be", "parse_lines", "same_address", "store_path", "words"]
+__all__ = ["FULL", "Match", "NEAR", "PART", "PeopleError", "PeopleStore", "Person", "alike", "box_address", "checked", "find",
+           "fits", "fits_written", "fold", "is_address", "match", "may_be", "parse_lines", "same_address", "store_path", "words"]

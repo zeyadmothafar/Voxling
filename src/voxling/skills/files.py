@@ -573,7 +573,7 @@ def _guarded(fn: Callable[[dict[str, Any], SkillContext], Risk]) -> Callable[[di
         except Exception:
             log.exception("checking the risk of a files skill failed")
             # no skippable kind: a call nobody could check must never run unasked
-            return Risk("confirm", N_("Voxling could not check these files first, so it asks."))
+            return Risk("confirm", N_("Voxling could not check these files first, so it asks."), permission="unclear")
 
     return risk
 
@@ -1690,7 +1690,7 @@ def _write_risk(args, ctx):
                                    name=path.name), "command")
     if args.get("overwrite") and path.is_file():
         return Risk("confirm", fmt('This replaces the existing file "{path}" (the old one goes to the Recycle Bin).',
-                                   path=str(path)), "files")
+                                   path=str(path)), "files", permission="overwrite")
     return Risk.safe()
 
 
@@ -1995,7 +1995,8 @@ def _transfer_risk(args, ctx, *, moving: bool) -> Risk:
     if moving:
         n, capped = count_items(sources, cap=COUNT_CAP)
         if n > MANY_ITEMS:
-            return Risk("confirm", fmt("This moves {count} files and folders.", count=_count_text(n, capped)), "files")
+            return Risk("confirm", fmt("This moves {count} files and folders.", count=_count_text(n, capped)), "files",
+                        permission="overwrite")
     secret = next((s for s in sources if is_secret_file(s)), None)
     if secret is not None:
         return Risk("confirm", fmt('"{name}" looks like a key or password store.', name=secret.name), "privacy")
@@ -2010,7 +2011,7 @@ def _transfer_risk(args, ctx, *, moving: bool) -> Risk:
         if clashes:
             return Risk("confirm", fmt_n('This replaces {n} item in "{folder}" (the old one goes to the Recycle Bin).',
                                          'This replaces {n} items in "{folder}" (the old ones go to the Recycle Bin).',
-                                         len(clashes), folder=str(folder)), "files")
+                                         len(clashes), folder=str(folder)), "files", permission="overwrite")
     return Risk.safe()
 
 
@@ -2275,7 +2276,7 @@ def _zip_risk(args, ctx):
                                        path=str(src), area=_area_label(kind)), "privacy")
     if args.get("overwrite") and target.exists():
         return Risk("confirm", fmt('This replaces the existing file "{path}" (the old one goes to the Recycle Bin).',
-                                   path=str(target)), "files")
+                                   path=str(target)), "files", permission="overwrite")
     return Risk.safe()
 
 
@@ -2396,9 +2397,10 @@ def _unzip_risk(args, ctx):
         return denied
     if args.get("overwrite") and folder.exists():
         replaced = Risk("confirm", fmt('Files in "{path}" with the same names are replaced (the old ones go to the '
-                                       'Recycle Bin).', path=str(folder)), "files")
+                                       'Recycle Bin).', path=str(folder)), "files", permission="overwrite")
         if source is not None:
-            return Risk("confirm", join(source.reason, replaced.reason), source.kind)
+            return Risk("confirm", join(source.reason, replaced.reason), source.kind,
+                        permission=source.permission)  # the first question's kind: both are asked every time
         return replaced
     return source or Risk.safe()
 

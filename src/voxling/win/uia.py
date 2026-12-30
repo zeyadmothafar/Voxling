@@ -142,6 +142,16 @@ _ROLE_BY_TYPE: dict[int, str] = {
 _FACE_TYPES = frozenset({CT_BUTTON, CT_SPLITBUTTON, CT_HYPERLINK, CT_MENUITEM, CT_EDIT, CT_COMBOBOX, CT_CHECKBOX, CT_RADIO,
                          CT_TABITEM, CT_MENU, CT_WINDOW})
 
+# What ``document_outline`` reads of a web page: its links, the labels beside them, and what can be pressed.
+_OUTLINE_ROLES: dict[int, str] = {CT_HYPERLINK: "link", CT_TEXT: "text", CT_BUTTON: "button", CT_SPLITBUTTON: "button",
+                                  CT_MENUITEM: "menuitem", CT_TABITEM: "tab", CT_EDIT: "field", CT_COMBOBOX: "field"}
+_OUTLINE_TYPES = tuple(_OUTLINE_ROLES)
+# UI Automation's landmark types (UIA_*LandmarkTypeId); a page's header, footer and sidebar are "custom" ones that
+# say what they are in words.
+_LANDMARKS: dict[int, str] = {80002: "main", 80003: "nav", 80004: "search"}
+_LANDMARK_WORDS = (("banner", "banner"), ("content info", "footer"), ("contentinfo", "footer"), ("footer", "footer"),
+                   ("complementary", "aside"), ("navigation", "nav"), ("main", "main"), ("search", "search"))
+
 # Never listed and never entered.
 _SKIP_TYPES = frozenset({CT_SCROLLBAR, CT_THUMB, CT_SEPARATOR, CT_TOOLTIP, CT_PROGRESSBAR})
 # Controls a person acts on directly.
@@ -2032,6 +2042,81 @@ class UIAElements:
             except (ctx.COMError, OSError, ValueError):
                 continue
         return {"url": page, "links": links}
+
+    def document_outline(self, hwnd: int, limit: int = 5000) -> dict[str, Any]:
+        """The page window ``hwnd`` shows, as the pieces a person tells its parts by, in the page's own order:
+        ``{"url": the page's address, "nodes": [(role, text, address, (left, top, right, bottom), offscreen), ...]}``.
+        Roles: "link" (with its address), "text" (a label such as "Sponsored" or "3 days ago"), "button", "menuitem",
+        "tab", "field", and the page's landmarks "nav", "main", "banner", "footer", "aside" and "search" (their box is
+        the part of the page they hold). Nothing is clicked, focused or scrolled, and no field's value is read."""
+        try:
+            return dict(self._submit(lambda ctx: self._document_outline(ctx, int(hwnd), int(limit)),
+                                     HARD_BUDGET_S * 3 + 3.0) or {})
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("document outline: %s", exc)
+            return {}
+
+    @staticmethod
+    def _document_outline(ctx: _Ctx, hwnd: int, limit: int) -> dict[str, Any]:
+        U, auto = ctx.U, ctx.auto
+        doc = UIAElements._find_document(ctx, hwnd)
+        if not doc:
+            return {}
+        page = ""
+        try:
+            page = str(doc.GetCurrentPropertyValue(ctx.pid["ValueValue"]) or "")
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        landmark_id = int(getattr(U, "UIA_LandmarkTypePropertyId", 30157))
+        said_id = int(getattr(U, "UIA_LocalizedLandmarkTypePropertyId", 30158))
+        req = getattr(ctx, "_req_outline", None)
+        if req is None:
+            req = ctx._request(("ControlType", "Name", "BoundingRectangle", "ValueValue", "IsOffscreen", "IsPassword"),
+                               U.TreeScope_Element)
+            for extra in (landmark_id, said_id):
+                try:
+                    req.AddProperty(extra)
+                except (ctx.COMError, OSError, ValueError):
+                    pass
+            ctx._req_outline = req  # type: ignore[attr-defined]
+        cond = None
+        for ct in _OUTLINE_TYPES:
+            one = auto.CreatePropertyCondition(ctx.pid["ControlType"], ct)
+            cond = one if cond is None else auto.CreateOrCondition(cond, one)
+        try:  # a landmark is a group like any other but for this property
+            marked = auto.CreateNotCondition(auto.CreatePropertyCondition(landmark_id, 0))
+            found = doc.FindAllBuildCache(U.TreeScope_Descendants, auto.CreateOrCondition(cond, marked), req)
+        except (ctx.COMError, OSError, ValueError):
+            found = doc.FindAllBuildCache(U.TreeScope_Descendants, cond, req)
+        nodes: list[tuple[str, str, str, tuple[int, int, int, int], bool]] = []
+        for i in range(min(int(found.Length if found else 0), limit)):
+            try:
+                el = found.GetElement(i)
+                ct = el.CachedControlType
+                if el.CachedIsPassword:
+                    continue
+                role = _OUTLINE_ROLES.get(ct, "")
+                try:
+                    kind = int(el.GetCachedPropertyValue(landmark_id) or 0)
+                except (ctx.COMError, OSError, ValueError, TypeError):
+                    kind = 0
+                if kind:
+                    said = ""
+                    try:
+                        said = str(el.GetCachedPropertyValue(said_id) or "").casefold()
+                    except (ctx.COMError, OSError, ValueError, TypeError):
+                        pass
+                    role = _LANDMARKS.get(kind) or next((r for word, r in _LANDMARK_WORDS if word in said), "") or role
+                if not role:
+                    continue
+                r = el.CachedBoundingRectangle
+                value = el.GetCachedPropertyValue(ctx.pid["ValueValue"]) if role == "link" else ""
+                nodes.append((role, _WS.sub(" ", str(el.CachedName or "")).strip()[:300], str(value or "").strip()[:2048],
+                              (int(r.left), int(r.top), int(r.right), int(r.bottom)), bool(el.CachedIsOffscreen)))
+            except (ctx.COMError, OSError, ValueError):
+                continue
+        return {"url": page, "nodes": nodes}
 
     def page_items(self, hwnd: int, *, page_only: bool = False, limit: int = 4000) -> "PageItems":
         """Everything window ``hwnd`` names, **whether or not it is in view**: a snapshot leaves out whatever is

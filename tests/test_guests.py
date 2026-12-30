@@ -166,16 +166,20 @@ def test_two_mohameds_are_asked_about():
     assert full.address == "m.hassan@example.com"
 
 
-def test_mohamed_and_mohammed_are_alike_and_never_taken_for_each_other():
+def test_mohamed_and_mohammed_are_one_name_and_mahmoud_is_another():
     people("Mohammed Saleh <m.saleh@example.com>")
-    guest, = G.resolve(["Mohamed"])
-    assert guest.state == "which" and not guest.address and [o["address"] for o in guest.options] == ["m.saleh@example.com"]
+    guest, = G.resolve(["Mohamed"])  # speech-to-text writes either spelling: the one saved Mohammed is meant
+    assert guest.state == "ok" and guest.address == "m.saleh@example.com" and guest.source == "list"
+    other, = G.resolve(["محمود"])  # Mahmoud: alike, another name: offered, never taken
+    assert other.state == "which" and not other.address and [o["address"] for o in other.options] == ["m.saleh@example.com"]
 
 
 def test_a_name_in_arabic_script_and_its_latin_spelling():
     people("Sara Ahmed <sara@example.com>")
-    guest, = G.resolve(["سارة"])
-    assert guest.state == "which" and [o["address"] for o in guest.options] == [SARA]  # alike: offered, never taken
+    guest, = G.resolve(["سارة"])  # the same name in the other writing: hers (30 Dec 2026)
+    assert (guest.state, guest.address, guest.source, guest.name) == ("ok", SARA, "list", "Sara Ahmed")
+    near, = G.resolve(["سارا خان"])  # another family name: not her
+    assert near.state == "unknown" and not near.address
     P.PeopleStore().add(P.Person("Omar Khan", OMAR, ("عمر خان",)))  # with its other name it is the same name
     omar, = G.resolve(["عمر خان"])
     assert (omar.address, omar.source, omar.name) == (OMAR, "list", "Omar Khan")
@@ -340,8 +344,9 @@ def test_an_unknown_name_asks_for_the_address_and_nothing_is_saved_without_it(mo
     page = page_of()
     desk, out = make(page, monkeypatch, attendees=["Zed", "omar@example.com"])
     title, detail, _kind = desk.asked[0]
-    assert "Zed (no address yet)" in title and OMAR in title
-    assert detail == f"Voxling has no email address for Zed: type it on the card, or say it. {INVITES}"
+    assert "Zed (not in your people list: no address yet)" in title and OMAR in title
+    assert detail == ("Not in your people list: Zed. Type the email address on the card, or say it. Add them in "
+                      f"Settings > People and the name is enough next time. {INVITES}")
     assert states(desk.cards[0]) == [("Zed", "unknown", "", ""), (OMAR, "ok", OMAR, "given")]
     assert not out["ok"] and out["data"]["reason"] == "guest_address" and 'no email address for "Zed"' in out["summary"]
     assert made(page) is None and not page.invited and not [u for u in page.opened if "action=TEMPLATE" in u]

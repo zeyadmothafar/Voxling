@@ -827,12 +827,61 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
         if gone:  # said once, as what is missing
             out.doubts = [d for d in out.doubts if not any(s.words == d and s.name in CHARTS for s in left)]
             out.visible = [d for d in out.visible if d in out.doubts]
+    _deck_pictures(out, steps, request, also)
     out.there = _made(steps, out.charts, left, out.together)
     out.seconds = time.monotonic() - started
     log.info("end of the job: %d there, %d missing, %d not confirmed, %d did not take, %d settled, %.0f ms%s",
              len(out.there), len(out.missing), len(out.doubts), len(out.failed), len(out.settled), out.seconds * 1000,
              f"; missing: {', '.join(out.short)}" if out.short else "")
     return out
+
+
+DECKS = ("office.ppt_new", "office.ppt_update")
+_LAYOUT_SAID = {"poster": "filling the slide with the slide's words inside the picture",
+                "full": "filling the whole slide", "beside": "beside the text"}
+
+
+def _deck_pictures(out: EndState, steps: list[Step], request: str, also: str) -> None:
+    """A deck's pictures against the user's words: "the text inside the picture" is a poster on every slide that
+    has a picture, "takes the whole slide" a picture that covers it. What the deck skills read back says how each
+    slide stands (``data.layouts``, slide number -> beside, full or poster); a slide that stands otherwise is
+    missing, with the one call that lays it out as asked."""
+    from . import deck_wishes
+
+    wish = deck_wishes.layout(request) or deck_wishes.layout(also)
+    if not wish:
+        return
+    layouts: dict[str, str] = {}
+    name, refused = "", {}
+    for s in steps:
+        if s.name not in DECKS:
+            continue
+        if isinstance(s.data.get("not_poster"), dict):  # also from a call that changed nothing for that reason
+            refused.update({str(k): v for k, v in s.data["not_poster"].items()})
+            name = str(s.data.get("presentation") or name)
+        if not (s.ok or s.there):
+            continue
+        if s.name == "office.ppt_new":
+            layouts, refused = {}, {str(k): v for k, v in (s.data.get("not_poster") or {}).items()}
+        got = s.data.get("layouts")
+        if isinstance(got, dict):
+            layouts.update({str(k): str(v) for k, v in got.items()})
+            name = str(s.data.get("presentation") or name)
+    if wish == "poster":
+        for n in refused:
+            if layouts.get(n) != "poster":
+                layouts.setdefault(n, "")
+    unlike = sorted(int(n) for n, layout in layouts.items() if layout != wish and n.isdigit())
+    if not unlike:
+        out.matched = out.matched or bool(layouts) and not out.missing
+        return
+    which = ", ".join(map(str, unlike))
+    out.missing.append(f"the picture{'s' if len(unlike) != 1 else ''} on slide{'s' if len(unlike) != 1 else ''} "
+                       f"{which} {_LAYOUT_SAID[wish]}")
+    out.short.append(f"deck pictures {len(unlike)}")
+    out.matched = False
+    if not any(str(n) in refused for n in unlike):  # a slide that could not be made one: said, not tried again
+        out.todo.append(("office.ppt_update", {**({"presentation": name} if name else {}), "image_layout": wish}))
 
 
 def _why(step: Step) -> str:

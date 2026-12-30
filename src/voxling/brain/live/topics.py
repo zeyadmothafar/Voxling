@@ -105,6 +105,13 @@ NO_GUESSED_ADDRESSES = (
     "page for X\", \"the official site of Y\"): one web.search with open \"first\", plus section (its heading's "
     "words) and scroll true when the user also asked about one part of it; a plain web.search lists its results' "
     "addresses. Never make up or guess a page's or an article's address.")
+# 30 Dec 2026: "open the first video" was clicked by picture and hit the browser's own tab; before that a search
+# opened the advert above the results.
+ON_A_PAGE = (
+    "- Something ON a web page (a result, the first, third or latest video, a story, a link, the next page) is never "
+    "clicked with act or a screen job: a frame cannot tell it from an advert or a browser tab. Call web.pick (which: "
+    "the user's words); to find and open it, one web.search with open \"first\" or \"latest\"; then "
+    "web.video_summary with no url.")
 HOW_MANY = (
     "- \"How many\" files (\"how many PDFs in Downloads\"): one files.find with count true, folder and extensions or "
     "name; it counts subfolders too (scope current_folder: that folder only). Answer with data.total, never the number "
@@ -129,6 +136,7 @@ _WORKFLOW_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("For \"the presentation in this folder\"", ("files", "decks")),
     ("Opening and reading are separate goals", ("files", "decks", "word")),
     ("To put text you write", ("word",)),
+    ("Who an email is for", ("email",)),
     ("For an Outlook summary draft", ("email",)),
 )
 
@@ -143,7 +151,7 @@ _EXTRA: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 # Rules that stay in the live instruction itself (brain.live.prompt puts them there).
-CORE = (WEB_OPEN, HOW_MANY, NO_GUESSED_ADDRESSES)
+CORE = (WEB_OPEN, HOW_MANY, NO_GUESSED_ADDRESSES, ON_A_PAGE)
 
 
 def workflow_bullets() -> list[str]:

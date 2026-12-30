@@ -13,6 +13,192 @@ updated.
 
 ---
 
+## 2026-12-30: Voxling asked four times for steps that changed nothing
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the skills, the voice, the microphone and the windows (drawn off screen); not tried in a real conversation.
+
+**Seen.** While a demo was filmed in Arabic, Voxling asked "may I make these five images?" once and "may I watch and summarize this
+video?" three times within six minutes. None of those steps changes anything on the PC or sends anything to anyone.
+
+**Why.** Every question was treated alike. A step asked because it costs something and a prompt or a link goes to the AI service, and
+there was no way to say "yes, and stop asking me this". A yes also counted for one step only, so one request could ask the same thing
+again and again.
+
+**Changed.**
+- Every question a background skill asks now has a kind, named in code (`Risk.permission`, `core/standing.py`). Two kinds can be allowed
+  for good: making images and summarizing videos. Fourteen cannot, ever: sending, deleting, writing over data, paying, settings and
+  accounts, passwords and keys, installing, running programs, ending an app or the session, clicking in apps, connected apps, local
+  addresses, "Ask first" apps, and anything without a kind. The table is in `docs/always-allow.md`; a test reads the source and fails
+  when a question has no kind.
+- To a question of the first two kinds the card shows a third button, **Always allow**, and "yes, always" is understood in English,
+  Arabic, Spanish, French and Dutch by the same rules as a plain yes. Voxling then says once what it will no longer ask and where to
+  change it.
+- "Always" said to any other question is a yes for that once, and Voxling says in one sentence that this kind always asks.
+- Settings > Safety has a list, "Done without asking", with "Ask again" for each and "Ask again for everything". Stored per kind in the
+  settings file with a version; an entry for a sensitive kind in an edited file is dropped when the file is read.
+- Guard rails: at most 8 images or 3 videos per request on a standing permission; a subscriber is asked again when 90 % of the month's
+  allowance is used; a permission is for one service (Voxling's, or the user's own key at one provider); private mode pauses them;
+  Practice gives none; blocked and "Ask first" apps keep their rules.
+- Only the user can grant one: the button, or their own line answering the question just asked. The model's tools carry no "always",
+  words on a screen or page are never judged, and a line is not taken as "always" when Voxling's own voice said such words around the
+  question.
+- One request asks at most once per kind, and a job that is known to need images and a summary asks once for both. The log counts the
+  questions of each request.
+- The receipt and History say "Done without asking: you allowed this for good" on such a step.
+
+**Not done.** The look-ahead ("this request also needs…") works in voice conversations, where the worker's reply names its steps; a typed
+request still asks kind by kind (once each). A bare "always" said in a second line, after the yes, is not taken.
+## 2026-12-30: A meeting with two saved people asked for both email addresses again
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the calendar, the mail programs and
+Outlook; not tried in a real calendar. The real-check script has a new step for it (`--people`) that was not run.
+
+**Seen.** "I asked for a meeting with Sara and Ahmed although I have them saved in the people section with their emails but it asked me to
+enter emails again during the conversation."
+
+**Why.** The log has the line `guests: a new event: 2 guest(s): 2 which`: both guests were only "someone like" a saved person, so the guest
+card asked about both. The request was spoken in Arabic, so the two names arrived in Arabic letters, and both people were saved under names in
+Latin letters. The rule that holds a said name against a saved one (`core/people.py`) took a name only when its words were written the same;
+the same name in the other script, or in another spelling ("Mohamed" for a saved "Mohammed"), counted as "alike" and was never taken. The
+splitting of a spoken list was not the cause here: "سارة وأحمد" was already parted at the attached "و".
+
+**Changed.**
+- `core/names.py` and `core/name_table.py` (new, pure logic): is this the same name? A word of a name is the same as another when it is
+  written the same after folding (capital letters, accents, Arabic vowel marks, the forms of alef and hamza, ة and ه, ى and ي, the tatweel);
+  or the table of about 350 common given names has both as spellings of one name (Ahmed, Ahmad, Ahmet, أحمد); or two Latin spellings differ
+  only in ways that make no other name (Sara and Sarah, Nour and Noor, Karim and Kareem); or the Latin word is a way to write the sound of
+  the Arabic one, by a rule built from the Arabic letters (consonants as they are written in Latin letters, short vowels free, long vowels
+  required and of the right kind). Where the table has two words as different names they are never the same, which keeps Omar (عمر) apart
+  from Amr (عمرو), Mohamed from Mahmoud and Adel from Adele. Names that are only alike are offered, never taken.
+- Who is taken from the list (`people.match`): the one person whose whole name was said; else the one person whose name begins with what was
+  said (a first name). Two who fit equally are both named and the user chooses. A later word of a name (a family name alone), more words than
+  the saved name has, or a name that is only alike is offered ("Did you mean ...?") and never taken. The spelling never decides between two
+  people: a voice does not spell.
+- A spoken list of names (`skills/guests.py`): also parted at "y", "e", "et", "en" and "ثم"; "و", "ل", "ب" and "يا" written onto a name are
+  taken off ("لسارة", "وأحمد") while a name that begins with that letter is kept ("وليد"); two names that arrived as one ("Sara Ahmed") come
+  apart only when the user's own words had "and", a comma or an attached "و" between them. A name is never translated, dropped or merged.
+- Email drafts (`skills/recipients.py`, new): `web.mail_draft`, `web.email` and `office.outlook_draft` take a name in to, cc and bcc and put
+  the saved address in the field. Two who fit, or nobody: nothing is opened and the user is asked, by name. Outlook on this PC keeps a name
+  nobody in the list has, since its own address book may know it. The live instruction tells the model to pass names as they were said.
+- The questions: a guest who is not saved reads "Zed (not in your people list: no address yet)", and the line under it names them and says
+  that adding them in Settings > People makes the name enough next time. One person whose name is only close: "... is not in your people
+  list. Did you mean ...?". When every guest is found there is no extra question: the event's own question shows each name with its address.
+- Names read off the calendar's own suggestions are still held letter by letter (`people.fits_written`): nothing from a page is taken more
+  loosely than before, and no address is ever taken from the screen for a name.
+- `scripts/real_checks/google_calendar.py --people` (not run): two made-up people in a people list of the check's own, asked for in another
+  writing; the skill's question is counted and answered no, so nothing is saved and nobody is invited.
+
+**Decided.** Lena, Lina and Lana, or Jensen and Jansen, are not taken for each other although a voice may confuse them: they are offered. A
+first name that two saved people share always asks, however each of them spells it.
+
+**Left open.** A name that is in neither the table nor readable by the sound rule (a rare Western name said in Arabic letters with an unusual
+spelling) is offered or asked about, not taken. The Mac preview has its own check of whether a name was said (`mac/people.py`), which still
+compares exact words; it can use `names.stands_in`.
+
+Tests: `tests/test_names.py`, `tests/test_people_names.py`, `tests/test_recipients.py`, and the people step in `tests/test_real_check_google.py`.
+## 2026-12-30: Asked for the text inside the pictures of a presentation, it was put in text boxes over them
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for PowerPoint and the image service; not tried with the real ones (`scripts/real_checks/poster_deck.py` is written for that and has not been run: it spends image credit).
+
+**Seen.** Asked, in Arabic, for a presentation with a picture on every slide that takes the whole screen, with the text as part of the picture.
+Voxling first asked where to save the pictures, then asked for a yes, took 42 seconds for five pictures, and made a deck with full-screen
+pictures and ordinary slide text on top of them. The voice then said each slide's picture was its full background.
+
+**Why.**
+1. There was nothing to ask for. `office.ppt_new` knew two picture layouts: beside the text, and full screen behind the text. "The text inside
+   the picture" had no option, so the nearest one was taken.
+2. The user's words were not carried anywhere. Which layout a deck got was the model's guess; nothing read the request for it, and the
+   end-of-job check did not compare the deck with it.
+3. The save question came from the picture step: every generated picture was asked about, also pictures that only go into a deck.
+4. With a Voxling key pictures were made two at a time (a limit set on 27 Dec), so five took three rounds.
+
+**What an image model can do with text.** No picture was made for this fix (it costs money). What is published: image models still misspell
+words, and Arabic most of all: letters come out unjoined or left to right, and a 2026 benchmark found the largest drop for Arabic and Hebrew.
+A slide whose words may be wrong is no slide, so the model draws no words at all.
+
+**Changed.**
+- Three layouts, as `image_layout` on `office.ppt_new` and `office.ppt_update` (the whole deck, or one slide): `poster` (the picture covers
+  the slide and carries the words), `full` (the picture covers the slide behind real slide text) and `beside` (as before, and still what
+  happens when nothing is said).
+- `skills/poster.py` (new): Voxling draws the slide's title and points into the picture itself, on this PC, with the text engine the app
+  already ships (Qt) and its own Arabic font. The picture is cropped to the slide's shape, the words go on the calmer side (the right for
+  Arabic), on a soft dark band that is made as dark as white letters need to be readable. The saved PNG records exactly the words that were
+  drawn. A check draws the same words again and looks for every letter pixel in the file. Words that do not fit at a readable size are
+  refused before PowerPoint is touched, with the slide's number; a letter no font has is refused, never drawn as a box.
+- On a poster slide the slide's own title and text stay, hidden, so a later "change the title" works and draws the picture again; the words are
+  also the picture's alt text and in the notes. The deck keeps a short key for each picture, never a file path.
+- `skills/deck_wishes.py` (new) reads the layout from the user's own words in five languages; the job worker puts it into the arguments of
+  the deck skills and of the picture step, also over a layout the model guessed. The newest line counts; "not inside the picture" and words
+  that cannot both hold are left alone.
+- Pictures made for a deck (`for_deck` on `images.generate`, set from the words) are slide-shaped, are asked for without any text and with
+  calm space for it, and are saved in "Slide pictures" in Voxling's folder without a question. Asking for the picture files themselves ("save
+  the pictures on my desktop"), or a private conversation, still gets the question.
+- All pictures of one request start at the same moment, with a Voxling key too; if the service says it has no room, they take turns as before.
+- The read-back after each deck call and the end-of-job check: one picture covers each slide to every edge and is not stretched; on a poster
+  no text box shows, and the words are in the alt text, the notes and the picture file. A deck that does not match the words is reported as
+  missing, with the one call that puts it right. A slide that could not be made a poster is said so, never called one.
+- Not changed: the yes that is asked before pictures are made (`images.generate`'s `risk()`).
+
+**Left open.** A picture that was put on a slide before this fix, or by the user, has no file Voxling knows, so it cannot get words drawn into
+it: Voxling says so and asks for the picture file. Times with the real image service are not measured yet.
+
+Tests: `tests/test_poster.py`, `tests/test_deck_pictures.py`, and the changed `tests/test_skills_images.py` and `tests/test_skills_office.py`.
+
+---
+## 2026-12-30: A search opened an advert, "the first video" hit the browser's tab, and five news stories came back as four
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the browser, YouTube, the web and
+the video service (`tests/test_web_navigation.py`, `tests/test_real_check_web_navigation.py`). YouTube's own page data was read from the
+real site once, without a browser. Not tried in a real browser: `scripts/real_checks/web_navigation.py` is written for that and was not run.
+
+**Seen.** In a spoken demo: (A) "the latest interview with ... on YouTube" opened the advert above the results. (B) Its summary failed with
+"Voxling's service is busy right now", and a second try was recorded as refused 1.8 s after the question, though the user had refused
+nothing. (C) With the results in front, "open the first video and summarise it" was clicked by picture and hit the browser's own tab; the
+summary was then called with arguments that do not exist, and twice on a page that was not a video. (D) Five news stories were asked for;
+the search gave links that only forward through Google News, none of the five could be read, and a second try ended with four.
+
+**Why.**
+- A. `web.search` with "open" took the first link of the results page as the browser listed it. On YouTube that is the advert: nothing told
+  adverts, shorts, channels and playlists from videos, and nothing looked at dates, so "latest" meant "first".
+- B. The video that was sent for a summary was that advert. Adverts are usually unlisted videos, which the video service cannot watch; its
+  refusal reached the user as "busy", a message that says neither what happened nor what to do. That this is what happened is likely, not
+  proven: the service's own records are not on this PC. The "no" after 1.8 s came from the question card (its "Not now" button, or Esc):
+  no spoken or typed answer was recorded for it. The card's Allow button waits half a second before it counts; "Not now" does not. Which
+  of the two it was could not be told, because the answer's source was not written to the log.
+- C. Nothing offered "the first video on this page" as a skill, so the voice clicked what it saw in a small, blurry frame. The page's own
+  links had been read in a tenth of a second, and were not used. The summary skill refused any argument it did not know, and looked only
+  at the tab in front.
+- D. Google News links are not the publisher's address, and the newer ones cannot be turned into it. The reader could not match such a tab
+  to its story, and when one story could not be read nothing took its place.
+
+**Changed.**
+- `skills/web_page.py` (new): what a page holds, from its links, its labels and its landmarks. Each card has a kind (video, short, channel,
+  playlist, news story, product, search result, plain link), whether it is an advert (by its address, by the block it sits in, by a
+  "Sponsored" label next to it, in five languages), whether it is part of the page's menus or footer, and its age when the page says it
+  ("3 days ago", "قبل يومين", "28 Dec 2026", a date in the address). "First", "third", "last", "latest" and "the one about X" are read in
+  English, Arabic, Spanish, French and Dutch, and count only real items. On a right-to-left page the first of a row is the one at the right.
+- `skills/web_go.py` (new): the skill `web.pick`. It opens an item by its address in a new tab (never a click), reads the tab's address
+  back, tries once more if the tab shows something else, and then says so honestly. It also lists what a page holds, goes to the next or
+  previous page by the list's own link, searches a site with the search the site declares, and presses a control only when the control
+  merely moves about the page ("Show more", a tab, a menu). Anything that could buy, send, sign in or save is left to the on-screen worker
+  and its questions. It says what it chose, why, and what it passed over.
+- `skills/youtube.py` (new): YouTube's results are read from the page's own data, where adverts, shorts, channels, playlists and shelves
+  are told apart for certain. "Latest" asks for this week's uploads, then this month's, this year's, then all, and takes the newest that is
+  about the request. The video's watch page says whether it is public, and its date.
+- `web.search`: `open` takes "first" or "latest", and `nth` a number. On YouTube the video is opened in one tab, in one step. On other
+  sites adverts are left out of the results. A news search now uses the search engine's news results, whose links are the publishers' own.
+- `web.video_summary`: any argument a model sends becomes a valid call. With no address it takes the video this job just opened, whatever
+  tab is in front. A video that is not public is not sent at all, and the reason is said. A busy service is asked once more after two
+  seconds with a key of one's own; with a Voxling key it is not asked twice, and the message says what happened and what to do. Its
+  question to the user is unchanged.
+- `web.read`: when several pages were asked for and one cannot be read, the next results of the same search are read in its place (four
+  tries at most), and the answer names what was replaced. A page the user named themselves is never replaced.
+- `win/uia.py`: `document_outline`, one reading of a page's links, texts, buttons and landmarks. A browser that does not give it still
+  gives its links; on a YouTube results page a video that stands above the results and is not in YouTube's own list for the same search
+  is then taken for an advert.
+- The voice and the job worker are told to use these skills for anything on a web page, and never a click. The live instruction grew by 410
+  bytes (25,657 to 26,067).
+- Every answer to a question is now written to the log with where it came from (card, voice, key, time limit) and after how long.
+
+**Left open.** The question card's "Not now" still counts at once (the "always allow" work owns that card). The service still reports a
+video it cannot watch as "busy" (the service is not in this repository). A page drawn as one picture (a map, a canvas app) and anything
+behind a sign-in cannot be read this way; `web.pick` says so and the on-screen worker takes over.
 ## 2026-12-29: Mac preview 3, read by someone else before it was published
 Status: Pushed to `macos/preview` only (branch `claude/mac-version-08bfcf`). Tested with stand-ins on this PC. Not tried on a real Mac yet.
 Windows is unchanged.

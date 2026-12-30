@@ -3772,7 +3772,9 @@ def _normalize(args: dict[str, Any]) -> dict[str, Any]:
 
 _FILES = {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024}, "maxItems": MAX_FILES,
           "description": "Full paths of the files to attach (a file Voxling just made: data.path of its result)."}
-_ADDRESS_LIST = {"type": "array", "items": {"type": "string", "minLength": 3, "maxLength": 254}, "maxItems": 20}
+_ADDRESS_LIST = {"type": "array", "items": {"type": "string", "minLength": 2, "maxLength": 254}, "maxItems": 20}
+# Who it is for: an address, or a name as it was said, which ``recipients`` looks up in the user's people list.
+_TO_LIST = {**_ADDRESS_LIST, "description": "Addresses, or names as the user said them (\"Sara\"): Voxling takes a name's address from the user's people list. Never an address you made up."}
 
 
 def _describe_draft(a: dict[str, Any]) -> str:
@@ -3796,7 +3798,7 @@ _DRAFT = FunctionSkill(
     "a second one): its text, files, language (translate_to) or direction (rtl). Never sends it.",
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK], "default": GMAIL},
-        "to": _ADDRESS_LIST, "cc": _ADDRESS_LIST, "bcc": _ADDRESS_LIST,
+        "to": _TO_LIST, "cc": _ADDRESS_LIST, "bcc": _ADDRESS_LIST,
         "subject": {"type": "string", "maxLength": 300},
         "body": {"type": "string",
                  "description": "The whole text, as long as it needs to be. Light Markdown makes the layout: ## for a "
@@ -3876,5 +3878,9 @@ def _mail_programs(args: dict[str, Any], ctx: SkillContext) -> list[str]:
 
 
 app_rules.judge_by("web.mail_draft", _mail_programs)
+
+from . import recipients  # noqa: E402 - after the skill it serves is registered
+
+recipients.serve("web.mail_draft")  # "email Sara": her address from the user's people list
 app_rules.judge_by("web.mail_attach", lambda args, ctx: app_rules.reads_in())
 app_rules.judge_by("web.mail_read", lambda args, ctx: app_rules.reads_in())

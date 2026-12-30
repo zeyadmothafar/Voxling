@@ -48,6 +48,8 @@ import contextvars
 import ctypes
 import datetime as _dt
 import decimal
+import hashlib
+import json
 import logging
 import math
 import os
@@ -409,7 +411,7 @@ def _formula_risk(texts: Any) -> Risk | None:
         elif network is None and (_NETWORK_FUNCS.search(text) or _REMOTE_REF.search(text)):
             network = N_("A formula reaches a web address or a network share.")
     if network:
-        return Risk("confirm", network, "network")
+        return Risk("confirm", network, "network", permission="local_network")
     return None
 
 
@@ -1917,7 +1919,7 @@ def _save_risk(label: str, allowed: tuple[str, ...]):
             return Risk("confirm", fmt("Saves a file into {area} ({folder}).", area=_area_label(kind),
                                        folder=str(p.parent)), "privacy")
         if p.exists() and not _made_here(p, ctx):
-            return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files")
+            return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files", permission="overwrite")
         return SAFE
 
     return risk
@@ -2495,7 +2497,8 @@ def _formula_column_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if r:
         return r
     if args.get("replace"):
-        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files",
+                    permission="overwrite")
     return SAFE
 
 
@@ -5059,7 +5062,8 @@ def _fill_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if r:
         return r
     if args.get("replace"):
-        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files",
+                    permission="overwrite")
     return SAFE
 
 
@@ -5949,9 +5953,9 @@ def _slides(args: dict[str, Any], *, updating: bool = False) -> dict[int, dict[s
             slide["image"] = str(item["image"])
         layout = str(item.get("image_layout") or "").strip().lower()
         if layout:
-            slide["image_layout"] = _IMAGE_LAYOUTS.get(layout, layout)
-            if slide["image_layout"] not in ("auto", "full"):
-                raise OfficeError(fmt("{layout} is not a picture layout. Use full or auto.", layout=layout[:20]))
+            slide["image_layout"] = picture_layout(layout) or layout
+            if slide["image_layout"] not in ("auto", "full", "poster"):
+                raise OfficeError(fmt("{layout} is not a picture layout. Use beside, full or poster.", layout=layout[:20]))
         if not slide:
             raise OfficeError(fmt("Give the text to update on slide {number}.", number=number))
         if item.get("rtl") is not None:
@@ -6034,7 +6038,8 @@ def _write_ppt_slide(pres: Any, slide: Any, content: dict[str, Any]) -> None:
         shape.TextFrame.TextRange.Text = text
 
 
-def _add_ppt_slide(pres: Any, number: int, content: dict[str, Any], rtl: bool | None = None) -> Any:
+def _add_ppt_slide(pres: Any, number: int, content: dict[str, Any], rtl: bool | None = None,
+                   pictures: "_DeckPictures | None" = None) -> Any:
     text = any(role in content for role in _PP_TEXT_ROLES)
     if content.get("bullets"):
         layout = _PP_LAYOUT_TEXT
@@ -6045,29 +6050,138 @@ def _add_ppt_slide(pres: Any, number: int, content: dict[str, Any], rtl: bool | 
     else:
         layout = _PP_LAYOUT_TITLE_ONLY if text else _PP_LAYOUT_BLANK
     slide = pres.Slides.Add(number, layout)
-    _fill_ppt_slide(pres, slide, content, rtl)
+    _fill_ppt_slide(pres, slide, content, rtl, pictures, number)
     return slide
 
 
-def _fill_ppt_slide(pres: Any, slide: Any, content: dict[str, Any], rtl: bool | None) -> None:
-    """The slide's text, then its picture laid out around that text."""
-    if any(role in content for role in _PP_TEXT_ROLES):
+def _fill_ppt_slide(pres: Any, slide: Any, content: dict[str, Any], rtl: bool | None,
+                    pictures: "_DeckPictures | None" = None, number: int = 0) -> bool:
+    """The slide's text, then its picture laid out around that text (or with the text drawn into it). True: its
+    picture was placed or laid out."""
+    wrote = any(role in content for role in _PP_TEXT_ROLES)
+    if wrote:
         _write_ppt_slide(pres, slide, content)
-    layout = content.get("image_layout", "auto")
+    direction = content.get("rtl", rtl)
+    was = next((_tag(s, _TAG_LAYOUT) for s in slide.Shapes if getattr(s, "Name", "") == _PP_IMAGE_NAME), "")
+    layout = content.get("image_layout") or was or "auto"
     if "image" in content:
-        _place_ppt_image(pres, slide, content["image"], bool(content.get("rtl", rtl)), layout)
-    elif "image_layout" in content:
-        _relayout_slide_picture(pres, slide, bool(content.get("rtl", rtl)), layout)
+        _place_ppt_image(pres, slide, content["image"], bool(direction), layout, pictures, number, direction)
+        return True
+    if "image_layout" in content:
+        return _relayout_slide_picture(pres, slide, bool(direction), layout, pictures, number, direction)
+    if was == "poster" and (wrote or "rtl" in content):  # its words changed: they are drawn into its picture again
+        return _relayout_slide_picture(pres, slide, bool(direction), "poster", pictures, number, direction)
+    return False
 
 
 _PP_IMAGE_NAME = "Voxling slide image"
 _MSO_AUTOSIZE_TEXT_TO_FIT = 2  # msoAutoSizeTextToFitShape: shrink the text, never the shape onto the picture
 
 
-_IMAGE_LAYOUTS = {"full": "full", "fullscreen": "full", "full screen": "full", "full-screen": "full", "cover": "full",
-                  "background": "full", "fill": "full", "auto": "auto", "beside": "auto", "side": "auto",
-                  "below": "auto", "normal": "auto"}
+# The three ways a slide's picture and its words go together, and the names models reach for:
+#   auto ("beside"): the picture beside the text, or large under the title;
+#   full: the picture covers the whole slide, behind real slide text on dark see-through bands;
+#   poster: the picture covers the whole slide and carries the words, drawn into the picture file itself
+#           (``skills.poster``); the slide's own text stays, hidden, for screen readers and later changes.
+_IMAGE_LAYOUTS = {"full": "full", "fullscreen": "full", "full screen": "full", "cover": "full", "full bleed": "full",
+                  "fullbleed": "full", "background": "full", "fill": "full", "behind": "full", "behind text": "full",
+                  "auto": "auto", "beside": "auto", "side": "auto", "below": "auto", "normal": "auto",
+                  "next to text": "auto", "beside text": "auto",
+                  "poster": "poster", "text in picture": "poster", "text in image": "poster", "in picture": "poster",
+                  "in image": "poster", "text inside": "poster", "inside": "poster", "baked": "poster",
+                  "text in the picture": "poster", "text in the image": "poster", "text inside picture": "poster",
+                  "text inside image": "poster", "words in picture": "poster", "embedded": "poster"}
 _MSO_PICTURE, _MSO_LINKED_PICTURE, _MSO_SEND_TO_BACK = 13, 11, 1
+_TAG_LAYOUT, _TAG_KEY, _TAG_SIZE, _TAG_NOTES = "VOXLINGLAYOUT", "VOXLINGPICTURE", "VOXLINGSIZE", "VOXLINGNOTES"
+
+
+def picture_layout(value: Any) -> str:
+    """auto, full or poster for a layout however it was written ("Full-screen", "text_in_image"); "" when none."""
+    words = " ".join(re.sub(r"[^a-z]+", " ", str(value or "").lower()).split())
+    return _IMAGE_LAYOUTS.get(words, "")
+
+
+def _tag(obj: Any, name: str) -> str:
+    try:
+        return str(obj.Tags.Item(name) or "")
+    except Exception:  # noqa: BLE001 - an object without tags
+        return ""
+
+
+def _set_tag(obj: Any, name: str, value: Any) -> None:
+    try:
+        obj.Tags.Add(name, str(value))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _rgb_of(color: int | None) -> tuple[int, int, int] | None:
+    return None if color is None else (color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF)
+
+
+class _DeckPictures:
+    """The poster slides of one call: draws a slide's words into its picture, and keeps what it made."""
+
+    def __init__(self, ctx: SkillContext, accent: int | None = None) -> None:
+        self.ctx, self.accent = ctx, _rgb_of(accent)
+        self.files: dict[int, Path] = {}  # slide number -> the picture file with its words
+        self.problems: dict[int, str] = {}  # slide number -> why it is no poster
+        self.seconds = 0.0
+
+    def _folder(self, source: Path) -> Path:
+        """Beside the picture; where Voxling may not write, its own folder."""
+        from ..core import save_place
+        from .files import _deny_write
+
+        try:
+            if _deny_write(source.parent, self.ctx) is None and os.access(source.parent, os.W_OK):
+                return source.parent
+        except OSError:
+            pass
+        return save_place.default_folder(self.ctx.settings, self.ctx) / save_place.SLIDE_PICTURES
+
+    def make(self, number: int, source: Path, words: Any, rtl: bool | None, ratio: float) -> Path:
+        """The picture at ``source`` with ``words`` drawn into it. ``poster.PosterError``: it cannot be drawn."""
+        from . import poster
+
+        started = time.perf_counter()
+        source = Path(source)
+        already = poster.read(source)
+        if already is not None:  # a picture that carries words already: the one without them is drawn on
+            clean = poster.source_of(source)
+            if clean is None:
+                if poster.words_in(source) == words:
+                    self.files[number] = source
+                    return source
+                raise poster.PosterError(N_("That picture already has words drawn into it. Give the picture without them."))
+            source = clean
+        direction = poster.is_rtl(" ".join(words.all())) if rtl is None else bool(rtl)
+        mark = hashlib.sha1(json.dumps([words.as_dict(), direction, round(ratio, 3), self.accent],
+                                       ensure_ascii=False).encode("utf-8")).hexdigest()[:8]
+        dest = self._folder(source) / f"{source.stem} - poster {mark}.png"
+        record = poster.read(dest) if dest.is_file() else None
+        if not (record and poster.words_in(dest) == words and bool(record.get("rtl")) == direction):
+            poster.compose(source, dest, words, rtl=direction, ratio=ratio, accent=self.accent, number=number)
+        poster.remember(source, dest)
+        self.files[number] = dest
+        self.seconds += time.perf_counter() - started
+        return dest
+
+    def prepare(self, slides: dict[int, dict[str, Any]], rtl: bool | None, ratio: float = 16 / 9) -> None:
+        """Draw every poster slide before PowerPoint is touched: words that do not fit stop the call there."""
+        from . import poster
+
+        for number, content in slides.items():
+            if content.get("image_layout") != "poster" or "image" not in content:
+                continue
+            words = poster.Words.of(content.get("title"), content.get("subtitle"), content.get("bullets", ""))
+            if not words:
+                continue
+            try:
+                self.make(number, content["image"], words, content.get("rtl", rtl), ratio)
+            except poster.PosterError as exc:
+                raise OfficeError(exc.message) from None
+
 
 
 def _slide_pictures(slide: Any) -> list[Any]:
@@ -6080,18 +6194,103 @@ def _slide_pictures(slide: Any) -> list[Any]:
     return sorted(pictures, key=lambda s: -float(s.Width) * float(s.Height))
 
 
-def _relayout_slide_picture(pres: Any, slide: Any, rtl: bool, layout: str) -> bool:
-    """Lay out the picture already on a slide again (e.g. "make the pictures full screen"). False: none there."""
-    pictures = _slide_pictures(slide)
-    if not pictures:
+def _relayout_slide_picture(pres: Any, slide: Any, rtl: bool, layout: str, pictures: "_DeckPictures | None" = None,
+                            number: int = 0, direction: bool | None = None) -> bool:
+    """Lay out the picture already on a slide again (e.g. "make the pictures full screen", "put the text inside the
+    pictures"). False: none there, or it could not be done (``pictures.problems`` says why)."""
+    from . import poster
+
+    found = _slide_pictures(slide)
+    if not found:
         return False
-    _layout_ppt_picture(pres, slide, pictures[0], rtl, layout)
+    picture = found[0]
+    was = _tag(picture, _TAG_LAYOUT)
+    if layout == "poster" or was == "poster":
+        # The picture file itself changes: the one with the words drawn in, or the one without them again.
+        if layout == "poster" and not _slide_words(slide):
+            _set_tag(picture, _TAG_LAYOUT, layout)
+            _layout_ppt_picture(pres, slide, picture, rtl, layout)
+            return True
+        source = poster.recall(_tag(picture, _TAG_KEY))
+        if source is None:
+            if pictures is not None:
+                pictures.problems[number] = (
+                    "Voxling has no file of this slide's picture without words; give its picture file as image"
+                    if layout == "poster" else "the picture without its words is no longer on this PC; give a picture file as image")
+            return False
+        _place_ppt_image(pres, slide, source, rtl, layout, pictures, number, direction)
+        return True
+    _set_tag(picture, _TAG_LAYOUT, layout)
+    _layout_ppt_picture(pres, slide, picture, rtl, layout)
     return True
 
 
-def _cover_slide(pres: Any, slide: Any, picture: Any) -> None:
+def _text_shapes(slide: Any) -> list[tuple[str, Any]]:
+    """The slide's own text: its title, subtitle and body, each with the shape that holds it."""
+    out = []
+    for shape in slide.Shapes:
+        if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) is not None:
+            out.append((role, shape))
+    return out
+
+
+def _slide_words(slide: Any) -> Any:
+    """What the slide says (``poster.Words``), from its text shapes, shown or hidden."""
+    from . import poster
+
+    found: dict[str, str] = {}
+    for role, shape in _text_shapes(slide):
+        if role not in found:
+            found[role] = str(shape.TextFrame.TextRange.Text or "")
+    return poster.Words.of(found.get("title"), found.get("subtitle"),
+                           found.get("bullets", "").replace("\x0b", "\r").replace("\n", "\r").split("\r"))
+
+
+def _show_text(slide: Any, shown: bool) -> None:
+    """Show or hide the slide's own text boxes. Hidden text is still the slide's title and text for a screen reader
+    and for a later change; an empty placeholder is hidden with them (it would say "Click to add text")."""
+    for _role, shape in _text_shapes(slide):
+        try:
+            shape.Visible = _MSO_TRUE if shown else _MSO_FALSE
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _notes_range(slide: Any) -> Any:
+    """The text of the slide's notes, or None when it has no notes box."""
+    try:
+        shapes = slide.NotesPage.Shapes
+        for shape in shapes:
+            if (shape.Type == _MSO_PLACEHOLDER and shape.PlaceholderFormat.Type in _PP_BODY_PLACEHOLDERS
+                    and shape.HasTextFrame == _MSO_TRUE):
+                return shape.TextFrame.TextRange
+        return shapes.Placeholders(2).TextFrame.TextRange
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _note_words(slide: Any, words: str) -> None:
+    """The slide's words in its notes: what Voxling wrote there before is replaced, the user's own notes are kept."""
+    notes = _notes_range(slide)
+    if notes is None:
+        return
+    try:
+        now, before = str(notes.Text or ""), _tag(slide, _TAG_NOTES)
+        if not _ppt_clean(now) or _ppt_clean(now) == _ppt_clean(before):
+            notes.Text = words.replace("\n", "\r")
+        elif before and before.replace("\n", "\r") in now:
+            notes.Text = now.replace(before.replace("\n", "\r"), words.replace("\n", "\r"))
+        elif _ppt_clean(words) not in _ppt_clean(now):
+            notes.Text = now.rstrip("\r") + "\r" + words.replace("\n", "\r")
+        _set_tag(slide, _TAG_NOTES, words)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cover_slide(pres: Any, slide: Any, picture: Any, bands: bool = True) -> None:
     """The picture fills the whole slide (cropped to the slide's shape, never stretched), behind the text,
-    and the text gets a dark see-through band so it stays readable over any picture."""
+    and the text gets a dark see-through band so it stays readable over any picture (``bands`` False: a poster,
+    whose words are in the picture)."""
     width, height = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
     try:
         crop = picture.PictureFormat
@@ -6116,6 +6315,8 @@ def _cover_slide(pres: Any, slide: Any, picture: Any) -> None:
         picture.ZOrder(_MSO_SEND_TO_BACK)
     except Exception:  # noqa: BLE001
         pass
+    if not bands:
+        return
     for shape in slide.Shapes:
         if shape.HasTextFrame == _MSO_TRUE and _ppt_text_role(shape) is not None and shape.TextFrame.HasText == _MSO_TRUE:
             try:
@@ -6173,26 +6374,79 @@ def _remove_scrims(pres: Any, slide: Any) -> None:
 
 
 def _layout_ppt_picture(pres: Any, slide: Any, picture: Any, rtl: bool, layout: str = "auto") -> None:
+    if layout == "poster":  # the words are in the picture: it covers the slide, and no text box shows
+        _remove_scrims(pres, slide)
+        _cover_slide(pres, slide, picture, bands=False)
+        _show_text(slide, False)
+        words = _slide_words(slide).spoken()
+        if words:
+            picture.AlternativeText = words  # a screen reader says the words the picture shows
+            _note_words(slide, words)
+        return
+    _show_text(slide, True)
     if layout == "full":
         _cover_slide(pres, slide, picture)
+        title = _ppt_clean(_slide_words(slide).title)
+        if title:
+            picture.AlternativeText = title
         return
     _beside_text(pres, slide, picture, rtl)
 
 
-def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool, layout: str = "auto") -> Any:
-    """Put a picture on a slide without covering its text, keeping the picture's shape.
+def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool, layout: str = "auto",
+                     pictures: "_DeckPictures | None" = None, number: int = 0, direction: bool | None = None) -> Any:
+    """Put a picture on a slide: beside its text, keeping the picture's shape (``auto``), over the whole slide
+    behind the text (``full``), or over the whole slide with the slide's words drawn into the picture (``poster``).
 
-    Under the title (and subtitle): with body text, the text takes one half and the picture the other (the picture
-    on the left for right-to-left text); without, the picture is large below the title. A picture Voxling placed
-    before on this slide is replaced, not stacked.
+    Beside: under the title (and subtitle); with body text, the text takes one half and the picture the other (the
+    picture on the left for right-to-left text); without, the picture is large below the title. A picture Voxling
+    placed before on this slide is replaced, not stacked. A poster whose words do not fit, or cannot be drawn, is
+    laid out ``full`` instead, and ``pictures.problems`` says so.
     """
+    from . import poster
+
     shapes = slide.Shapes
     for old in [s for s in shapes if s.Name == _PP_IMAGE_NAME]:
         old.Delete()
-    picture = shapes.AddPicture(str(path), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)  # not linked, saved in the deck
+    shown, source = Path(path), Path(path)
+    if layout == "poster":
+        words = _slide_words(slide)
+        if words and pictures is not None:
+            ratio = float(pres.PageSetup.SlideWidth) / float(pres.PageSetup.SlideHeight)
+            try:
+                shown = pictures.make(number, source, words, direction, ratio)
+                source = poster.source_of(shown) or source
+            except poster.PosterError as exc:
+                pictures.problems[number] = exc.message
+                layout = "full"
+        elif words:
+            layout = "full"
+    picture = shapes.AddPicture(str(shown), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)  # not linked, saved in the deck
     picture.Name = _PP_IMAGE_NAME
+    _set_tag(picture, _TAG_LAYOUT, layout)
+    _set_tag(picture, _TAG_SIZE, f"{float(picture.Width):.3f},{float(picture.Height):.3f}")
+    _set_tag(picture, _TAG_KEY, poster.remember(source, shown if shown != source else None))
     _layout_ppt_picture(pres, slide, picture, rtl, layout)
     return picture
+
+
+def _picture_covers(pres: Any, picture: Any) -> str:
+    """"" when the picture covers the whole slide in its own proportions; else what is wrong, in a few words."""
+    width, height = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+    left, top, w, h = float(picture.Left), float(picture.Top), float(picture.Width), float(picture.Height)
+    if left > .75 or top > .75 or left + w < width - .75 or top + h < height - .75:
+        return "its picture does not cover the whole slide"
+    natural = _tag(picture, _TAG_SIZE).split(",")
+    if len(natural) == 2:
+        nw, nh = float(natural[0]), float(natural[1])
+        try:
+            crop = picture.PictureFormat
+            nw, nh = nw - float(crop.CropLeft) - float(crop.CropRight), nh - float(crop.CropTop) - float(crop.CropBottom)
+        except Exception:  # noqa: BLE001 - no crop: the whole picture shows, part of it past the slide's edges
+            pass
+        if nw > 0 and nh > 0 and h > 0 and abs((nw / nh) / (w / h) - 1) > 0.01:
+            return "its picture is stretched"
+    return ""
 
 
 def _beside_text(pres: Any, slide: Any, picture: Any, rtl: bool) -> None:
@@ -6315,11 +6569,14 @@ def _ppt_undo_entry(app: Any) -> None:
 async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     slides = _slides(args)
     theme, rtl = _ppt_theme(args), args.get("rtl")
-    deck_layout = _IMAGE_LAYOUTS.get(str(args.get("image_layout") or "").strip().lower(), "")
+    deck_layout = picture_layout(args.get("image_layout"))
     if deck_layout:
         for content in slides.values():
             content.setdefault("image_layout", deck_layout)
     images = await _slide_images(slides, ctx)
+    pictures = _DeckPictures(ctx, theme.get("accent"))
+    # A poster's words are drawn into its picture before PowerPoint is touched: words that do not fit stop here.
+    await asyncio.to_thread(pictures.prepare, slides, rtl)
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, POWERPOINT, start=True)
@@ -6327,7 +6584,7 @@ async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             app.Visible = _MSO_TRUE
         pres = app.Presentations.Add(_MSO_FALSE if com.private else _MSO_TRUE)  # WithWindow
         for number, content in slides.items():
-            _add_ppt_slide(pres, number, content, rtl)
+            _add_ppt_slide(pres, number, content, rtl, pictures)
         _apply_ppt_style(pres, theme, rtl, len(slides))
         _apply_slide_directions(pres, slides)
         if not com.private:
@@ -6336,20 +6593,69 @@ async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             except Exception:  # noqa: BLE001
                 pass
         return {"presentation": pres.Name, "slides": len(slides), "images": images,
-                _READ_BACK: _look("office.ppt_new", lambda: _deck_seen(pres, len(slides), slides))}
+                **_picture_facts(pres, len(slides), pictures),
+                _READ_BACK: _look("office.ppt_new", lambda: _deck_seen(pres, len(slides), slides, pictures))}
 
     data = await _job("PowerPoint", work)
     back = _read_back(data)
+    if pictures.files:
+        log.info("office.ppt_new: the words of %d slide(s) drawn into their pictures in %.0f ms", len(pictures.files),
+                 pictures.seconds * 1000)
     return SkillResult(True, f"Created {data['presentation']} in PowerPoint with {data['slides']} slides"
-                       + (f" and {_count(images, 'picture')}." if images else "."), data, **back)
+                       + (f" and {_count(images, 'picture')}." if images else ".") + _layouts_said(data), data, **back)
+
+
+def _picture_facts(pres: Any, count: int, pictures: "_DeckPictures") -> dict[str, Any]:
+    """How each slide's picture is laid out now (``layouts``: slide number -> beside, full or poster), the picture
+    files with the words drawn in (``posters``), and the slides that could not be made posters (``not_poster``)."""
+    layouts: dict[str, str] = {}
+    for number in range(1, count + 1):
+        try:
+            mine = [s for s in pres.Slides.Item(number).Shapes if getattr(s, "Name", "") == _PP_IMAGE_NAME]
+        except Exception:  # noqa: BLE001
+            continue
+        if mine:
+            layouts[str(number)] = {"auto": "beside", "": "beside"}.get(_tag(mine[0], _TAG_LAYOUT), _tag(mine[0], _TAG_LAYOUT))
+    out: dict[str, Any] = {"layouts": layouts} if layouts else {}
+    if pictures.files:
+        out["posters"] = [str(path) for _n, path in sorted(pictures.files.items())]
+    if pictures.problems:
+        out["not_poster"] = {str(n): why for n, why in sorted(pictures.problems.items())}
+    return out
+
+
+def _slide_numbers(numbers: list[int]) -> str:
+    return ", ".join(map(str, sorted(numbers)))
+
+
+def _layouts_said(data: dict[str, Any], only: set[int] | None = None) -> str:
+    """One or two sentences for the model about how the pictures are laid out, so it tells the user the truth."""
+    by: dict[str, list[int]] = {}
+    for number, layout in (data.get("layouts") or {}).items():
+        if only is None or int(number) in only:
+            by.setdefault(layout, []).append(int(number))
+    said = ""
+    if by.get("poster"):
+        said += (f" On slide{'s' if len(by['poster']) != 1 else ''} {_slide_numbers(by['poster'])} the picture fills the slide "
+                 "and carries the slide's words, drawn into the picture file itself (data.posters); no text box "
+                 "shows, and the words are also in the alt text and the notes.")
+    if by.get("full"):
+        said += (f" On slide{'s' if len(by['full']) != 1 else ''} {_slide_numbers(by['full'])} the picture fills the slide "
+                 "behind the slide's text.")
+    for number, why in (data.get("not_poster") or {}).items():
+        said += f" Slide {number} is NOT a poster: {why} Tell the user."
+    return said
 
 
 def _ppt_clean(text: Any) -> str:
     return " ".join(str(text or "").replace("\r", " ").replace("\n", " ").replace("\x0b", " ").split())
 
 
-def _slide_seen(slide: Any, content: dict[str, Any]) -> tuple[bool, str]:
-    """Read one written slide back: each text it was given, in the shape that holds it, and its picture."""
+def _slide_seen(slide: Any, content: dict[str, Any], pres: Any = None, pictures: "_DeckPictures | None" = None,
+                number: int = 0) -> tuple[bool | None, str]:
+    """Read one written slide back: each text it was given, in the shape that holds it, and its picture: one that
+    covers the slide in its own proportions where it should, and for a poster no text box showing, the words in
+    the alt text and the notes, and the words really in the picture file."""
     wanted = {role: content[role] for role in _PP_TEXT_ROLES if role in content}
     found: dict[str, str] = {}
     if wanted:
@@ -6359,29 +6665,78 @@ def _slide_seen(slide: Any, content: dict[str, Any]) -> tuple[bool, str]:
     for role, text in wanted.items():
         if _ppt_clean(found.get(role, "")) != _ppt_clean(text):
             return False, f"its {role} reads {_excerpt(found.get(role, ''), 30)!r}"
-    if "image" in content and not any(getattr(s, "Name", "") == _PP_IMAGE_NAME for s in slide.Shapes):
+    mine = [s for s in slide.Shapes if getattr(s, "Name", "") == _PP_IMAGE_NAME]
+    if "image" in content and not mine:
         return False, "it has no picture from Voxling"
+    layout = (_tag(mine[0], _TAG_LAYOUT) if mine else "") or content.get("image_layout", "")
+    if mine and layout in ("full", "poster") and ("image" in content or "image_layout" in content or layout == "poster"):
+        if len(mine) != 1:
+            return False, f"it has {len(mine)} pictures from Voxling"
+        wrong = _picture_covers(pres, mine[0]) if pres is not None else ""
+        if wrong:
+            return False, wrong
+        if layout == "poster":
+            return _poster_seen(slide, mine[0], pictures, number)
+        return True, "its picture covers the whole slide, behind its text"
     if "title" in found:
         return True, f"its title reads {_excerpt(found['title'], 30)!r}"
     return True, ""
 
 
-def _deck_seen(pres: Any, count: int, slides: dict[int, dict[str, Any]]) -> tuple[bool | None, str]:
+def _poster_seen(slide: Any, picture: Any, pictures: "_DeckPictures | None", number: int) -> tuple[bool | None, str]:
+    """A poster slide read back: no text box shows; its words are in the alt text, the notes and the picture file."""
+    from . import poster
+
+    for role, shape in _text_shapes(slide):
+        try:
+            hidden = shape.Visible == _MSO_FALSE
+        except Exception:  # noqa: BLE001
+            hidden = False
+        if not hidden:
+            return False, f"its {role} still shows in a text box"
+    words = _slide_words(slide)
+    if not words:
+        return True, "its picture covers the whole slide; it has no words"
+    said = _ppt_clean(words.spoken())
+    if said not in _ppt_clean(getattr(picture, "AlternativeText", "")):
+        return False, "its picture's alt text does not have its words"
+    notes = _notes_range(slide)
+    if notes is not None and said not in _ppt_clean(notes.Text):
+        return False, "its notes do not have its words"
+    path = (pictures.files.get(number) if pictures is not None else None) or poster.recall(_tag(picture, _TAG_KEY), made=True)
+    if path is None:
+        return None, "its picture covers the whole slide and no text box shows; the picture file was not read again"
+    holds, seen = poster.verify(path, words)
+    if holds is False:
+        return False, f"the words are not in its picture ({seen})"
+    if holds is None:
+        return None, f"its picture covers the whole slide and no text box shows; {seen}"
+    return True, "its picture covers the whole slide and carries its words; no text box shows"
+
+
+def _deck_seen(pres: Any, count: int, slides: dict[int, dict[str, Any]],
+               pictures: "_DeckPictures | None" = None) -> tuple[bool | None, str]:
     """Read a deck back: its slide count and each slide that was written."""
     now = int(pres.Slides.Count)
     seen = f"{pres.Name} has {now} slide{'s' if now != 1 else ''}"
-    verified = now == count
-    notes = []
+    verified: bool | None = now == count
+    notes, bad = [], []
     for number, content in sorted(slides.items()):
         if number > now:
             continue
-        holds, said = _slide_seen(pres.Slides.Item(number), content)
-        if not holds:
+        holds, said = _slide_seen(pres.Slides.Item(number), content, pres, pictures, number)
+        if holds is False:
             verified = False
-            notes.append(f"slide {number}: {said}")
+            bad.append(f"slide {number}: {said}")
+        elif holds is None:
+            verified = None if verified else verified
+            bad.append(f"slide {number}: {said}")
         elif said and len(notes) < 2:
             notes.append(f"slide {number}: {said}")
-    return verified, "; ".join([seen, *notes[:4]])
+    if pictures is not None and pictures.problems:  # asked to carry its words, and it does not
+        verified = False
+        bad += [f"slide {n}: its words are not in its picture" for n in sorted(pictures.problems)]
+    return verified, "; ".join([seen, *(bad + notes)[:4]])
 
 
 def _count(n: int, noun: str) -> str:
@@ -6407,7 +6762,7 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     edits = _slides(args, updating=True)
     name, count = _str(args, "presentation"), args.get("slide_count")
     theme, rtl = _ppt_theme(args), args.get("rtl")
-    deck_layout = _IMAGE_LAYOUTS.get(str(args.get("image_layout") or "").strip().lower(), "")
+    deck_layout = picture_layout(args.get("image_layout"))
     last_edit = max(edits, default=0)
     if count is not None and last_edit > count:
         raise OfficeError(N_("A slide to update is beyond the requested slide count."))
@@ -6418,6 +6773,7 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if "image" in content:
                 content.setdefault("image_layout", deck_layout)
     images = await _slide_images(edits, ctx)
+    pictures = _DeckPictures(ctx, theme.get("accent"))
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, POWERPOINT, start=False)
@@ -6431,25 +6787,37 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                   count=target))
         _ppt_undo_entry(app)
         side = rtl if rtl is not None else _deck_rtl(pres)  # which side a picture goes beside the text
+        laid_out = []
         for number, content in edits.items():
             if number <= original:
-                _fill_ppt_slide(pres, pres.Slides.Item(number), content, side)
+                done = _fill_ppt_slide(pres, pres.Slides.Item(number), content, side, pictures, number)
+                if done and "image" not in content:
+                    laid_out.append(number)
         for number in range(original + 1, target + 1):
-            _add_ppt_slide(pres, number, edits.get(number, {}), side)
+            _add_ppt_slide(pres, number, edits.get(number, {}), side, pictures)
         _apply_ppt_style(pres, theme, rtl, target)
         _apply_slide_directions(pres, {n: c for n, c in edits.items() if n <= target})
         for number in range(original, target, -1):
             pres.Slides.Item(number).Delete()
-        laid_out = []
-        if deck_layout:  # "make the pictures full screen": every slide's picture, except ones just placed
+        if deck_layout:  # "make the pictures full screen": every slide's picture, except ones just placed or laid out
             for number in range(1, target + 1):
-                if "image" in edits.get(number, {}):
+                if "image" in edits.get(number, {}) or number in laid_out:
                     continue
-                if _relayout_slide_picture(pres, pres.Slides.Item(number), side, deck_layout):
+                if _relayout_slide_picture(pres, pres.Slides.Item(number), side, deck_layout, pictures, number,
+                                           None if rtl is None and deck_layout == "poster" else side):
                     laid_out.append(number)
-        laid_out += [n for n, c in edits.items() if "image_layout" in c and "image" not in c and n <= target]
+        if rtl is not None and not deck_layout:  # the text's direction changed: posters are drawn again that way
+            for number in range(1, target + 1):
+                if number in edits or number in laid_out:
+                    continue
+                slide = pres.Slides.Item(number)
+                if any(_tag(s, _TAG_LAYOUT) == "poster" for s in slide.Shapes if getattr(s, "Name", "") == _PP_IMAGE_NAME) \
+                        and _relayout_slide_picture(pres, slide, side, "poster", pictures, number, side):
+                    laid_out.append(number)
+        laid_out = [n for n in laid_out if n <= target and n not in pictures.problems]
         out = {"presentation": pres.Name, "slides": target, "slides_updated": sorted(edits),
-               "added": max(0, target - original), "removed": max(0, original - target)}
+               "added": max(0, target - original), "removed": max(0, original - target),
+               **_picture_facts(pres, target, pictures)}
         if images:
             out["images"] = images
         if laid_out:
@@ -6457,7 +6825,10 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
         def read() -> tuple[bool | None, str]:
             verified: bool | None
-            verified, seen = _deck_seen(pres, target, {n: c for n, c in edits.items() if n <= target})
+            checked = {n: c for n, c in edits.items() if n <= target}
+            for n in laid_out:  # a picture laid out again is read back too
+                checked.setdefault(n, {"image_layout": out.get("layouts", {}).get(str(n), "")})
+            verified, seen = _deck_seen(pres, target, checked, pictures)
             if rtl is not None:
                 holds = _deck_rtl(pres) == bool(rtl)
                 seen += f"; text runs {'right to left' if _deck_rtl(pres) else 'left to right'}"
@@ -6468,8 +6839,6 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                          if int(scheme.Colors(_THEME_COLORS[role]).RGB) != color]
                 seen += f"; theme colours {'not ' + ', '.join(wrong) if wrong else 'as given'}"
                 verified = verified and not wrong
-            if verified and laid_out and not edits:  # pictures moved, which this does not read back
-                verified = None
             return verified, seen
 
         out[_READ_BACK] = _look("office.ppt_update", read)
@@ -6485,22 +6854,31 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         changes.append(f"{_count(data['added'], 'slide')} added")
     if data["removed"]:
         changes.append(f"{_count(data['removed'], 'slide')} removed")
+    how = {"full": "full screen", "poster": "full screen with the slide's words drawn into the picture",
+           "beside": "beside the text"}
+    layouts = data.get("layouts") or {}
+    touched = {n for n, c in edits.items() if "image" in c} | set(data.get("pictures_laid_out") or [])
     if images:
-        full = any(c.get("image_layout") == "full" for c in edits.values() if "image" in c)
-        changes.append(f"{_count(images, 'picture')} placed" + (" full screen" if full else ""))
+        placed = {layouts.get(str(n), "beside") for n, c in edits.items() if "image" in c}
+        changes.append(f"{_count(images, 'picture')} placed" + (f" {how[next(iter(placed))]}" if len(placed) == 1
+                       and placed != {"beside"} else ""))
     if data.get("pictures_laid_out"):
-        changes.append(f"pictures on slides {', '.join(map(str, data['pictures_laid_out']))} laid out "
-                       f"{'full screen' if deck_layout == 'full' or any(e.get('image_layout') == 'full' for e in edits.values()) else 'beside the text'}")
+        kinds = {layouts.get(str(n), "beside") for n in data["pictures_laid_out"]}
+        changes.append(f"pictures on slides {_slide_numbers(data['pictures_laid_out'])} laid out "
+                       + (how[next(iter(kinds))] if len(kinds) == 1 else "as asked (data.layouts)"))
     if theme:
         changes.append("colours applied")
     if rtl is not None:
         changes.append("text direction set")
+    problems = "".join(f" Slide {n} is NOT a poster: {why}" for n, why in (data.get("not_poster") or {}).items())
     if not changes:
-        hint = (" There were no pictures to lay out." if deck_layout else "")
+        hint = problems or (" There were no pictures to lay out." if deck_layout else "")
         return SkillResult(False, f"Nothing in {data['presentation']} changed.{hint} Tell the user; don't say it's done.",
                            data)
-    return SkillResult(True, f"Updated {data['presentation']}: {'; '.join(changes)}. It has {data['slides']} slides.",
-                       data, **back)
+    said = _layouts_said({k: v for k, v in data.items() if k != "not_poster"},
+                         {n for n in touched if layouts.get(str(n)) == "poster"})
+    return SkillResult(True, f"Updated {data['presentation']}: {'; '.join(changes)}. It has {data['slides']} slides."
+                       + said + (problems + " Tell the user." if problems else ""), data, **back)
 
 
 def _ppt_update_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -6557,14 +6935,19 @@ _PPT_SLIDE_TEXT = {"title": {"type": "string"}, "bullets": {"type": "array", "it
                    "subtitle": {"type": "string"},
                    "image": {"type": "string", "description": "A local picture for this slide, e.g. one of the paths "
                                                              "images.generate returned. Placed beside the bullets, or "
-                                                             "large under the title."},
+                                                             "large under the title, unless image_layout says more."},
                    "rtl": {"type": "boolean", "description": "This slide only: right-to-left text, picture on the "
                                                             "left."},
-                   "image_layout": {"type": "string", "enum": ["auto", "full"],
-                                    "description": "full: the picture fills the whole slide behind the text."}}
-_PPT_IMAGE_LAYOUT_PARAM = {"type": "string", "enum": ["auto", "full"],
-                           "description": "For every slide's picture: full fills the slide behind the text "
-                                          "(\"make the pictures full screen\"); auto puts it beside the text."}
+                   "image_layout": {"type": "string", "enum": ["beside", "full", "poster", "auto"],
+                                    "description": "This slide only; see the deck's image_layout."}}
+_PPT_IMAGE_LAYOUT_PARAM = {
+    "type": "string", "enum": ["beside", "full", "poster", "auto"],
+    "description": "How every slide's picture and words go together. poster: the picture fills the whole slide "
+                   "and the slide's words are drawn INTO the picture (\"the text inside the picture\", \"text as "
+                   "part of the image\"); still give title and bullets, Voxling draws exactly those words, so "
+                   "the picture itself must have no words. full: the picture fills the whole slide behind the "
+                   "slide's text (\"full screen\", \"as the background\"). beside (the default, also auto): "
+                   "the picture next to the text."}
 _PPT_THEME_PARAM = {"type": "object", "properties": {
     role: {"type": "string", "description": "Six-digit hex color, e.g. #F57C00."} for role in _THEME_COLORS
 }}
@@ -6580,7 +6963,8 @@ def _describe_pictures(args: dict[str, Any]) -> str:
 _add("office.ppt_new",
      "Create a new PowerPoint presentation in one call: every slide with its title, bullets, optional subtitle and "
      "optional image. Give each slide its picture as image (a local path, e.g. images.generate's data.paths[i]) in "
-     "this same call, never one picture at a time. Supports right-to-left text and a whole-deck color theme.",
+     "this same call, never one picture at a time. image_layout says how picture and words go together (beside, "
+     "full, or poster: the words drawn into the picture). Supports right-to-left text and a whole-deck color theme.",
      {"type": "object", "properties": {
          "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {
              "type": "object", "properties": _PPT_SLIDE_TEXT, "required": ["title"]}},
@@ -6593,8 +6977,9 @@ _add("office.ppt_new",
 
 _add("office.ppt_update",
      "Revise the same open PowerPoint presentation. Set slide text, slide pictures (image on a slide replaces the "
-     "picture Voxling put there before), slide count, right-to-left text, or whole-deck theme colors. Pictures for "
-     "several slides go in one call. Use remove_extra when the user asks to remove trailing slides.",
+     "picture Voxling put there before), how pictures and words go together (image_layout: beside, full, or "
+     "poster with the words drawn into the picture), slide count, right-to-left text, or whole-deck theme colors. "
+     "Pictures for several slides go in one call. Use remove_extra when the user asks to remove trailing slides.",
      {"type": "object", "properties": {
          "presentation": _PPT_PRESENTATION_PARAM,
          "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {"type": "object", "properties": {
@@ -6757,8 +7142,26 @@ def _normalize_add_image(args: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
+_LAYOUT_ALIASES = ("picture_layout", "pictures_layout", "images_layout", "image_style", "picture_style", "layout")
+
+
+def _normalize_layout(item: dict[str, Any]) -> dict[str, Any]:
+    """The picture layout under another name ("picture_layout") or written another way ("Full-screen")."""
+    if "image_layout" not in item:
+        alias = next((a for a in _LAYOUT_ALIASES if isinstance(item.get(a), str) and picture_layout(item[a])), None)
+        if alias:
+            item = {**{k: v for k, v in item.items() if k != alias}, "image_layout": item[alias]}
+    if isinstance(item.get("image_layout"), str) and picture_layout(item["image_layout"]):
+        known = picture_layout(item["image_layout"])
+        item = {**item, "image_layout": "beside" if known == "auto" else known}
+    return item
+
+
 def _normalize_slides(args: dict[str, Any]) -> dict[str, Any]:
-    """A slide's picture under another name ("image_path", "picture", "path") is its image."""
+    """A slide's picture under another name ("image_path", "picture", "path") is its image; so with the layout."""
+    if not isinstance(args, dict):
+        return args
+    args = _normalize_layout(args)
     slides = args.get("slides")
     if isinstance(slides, list):
         fixed = []
@@ -6767,7 +7170,7 @@ def _normalize_slides(args: dict[str, Any]) -> dict[str, Any]:
                 alias = next((a for a in ("image_path", "picture", "path") if a in slide), None)
                 if alias:
                     slide = {**{k: v for k, v in slide.items() if k != alias}, "image": slide[alias]}
-            fixed.append(slide)
+            fixed.append(_normalize_layout(slide) if isinstance(slide, dict) else slide)
         args["slides"] = fixed
     return args
 
@@ -6941,6 +7344,7 @@ REGISTRY["office.excel_chart"].normalize = _normalize_chart  # type: ignore[attr
 REGISTRY["office.excel_chart_update"].normalize = _normalize_chart  # type: ignore[attr-defined]
 REGISTRY["office.add_image"].normalize = _normalize_add_image  # type: ignore[attr-defined]
 REGISTRY["office.ppt_new"].normalize = _normalize_slides  # type: ignore[attr-defined]
+REGISTRY["office.ppt_update"].normalize = _normalize_slides  # type: ignore[attr-defined]
 REGISTRY["office.excel_read"].normalize = (  # type: ignore[attr-defined]
     lambda a: {**{k: v for k, v in a.items() if k != "path"}, "workbook": a["path"]}
     if isinstance(a.get("path"), str) and not a.get("workbook") else a)
@@ -7728,7 +8132,10 @@ _add("office.outlook_draft",
      "Draft one Outlook email. Opens one filled email draft in Classic Outlook: pass the finished message as body in "
      "this call. Recipients are optional. edit=true changes the draft already open instead. It is never sent here.",
      {"type": "object", "properties": {
-         "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
+         "to": {"type": "array", "items": {"type": "string"},
+                "description": "Addresses, or names as the user said them (\"Sara\"): Voxling takes a name's address "
+                               "from the user's people list. Never an address you made up."},
+         "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
          "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
          "attachments": {"type": "array", "items": {"type": "string"},
@@ -7739,6 +8146,12 @@ _add("office.outlook_draft",
          "rtl": {"type": "boolean",
                  "description": "A right-to-left body (an Arabic body is by default)."}}},
      _outlook_draft, _describe_draft, _sources_risk, _prepare_attachments)
+
+from . import recipients  # noqa: E402 - after the skill it serves is registered
+
+# "Email Sara": her address from the user's people list. A name the list does not have stays as it was said, for
+# Outlook's own address book.
+recipients.serve("office.outlook_draft", keep_unknown=True)
 
 
 # =========================================================================== reading presentations and documents

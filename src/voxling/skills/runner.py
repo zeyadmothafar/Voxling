@@ -26,6 +26,13 @@ money, credentials, personal data or files leaving the PC, security, unclear),
 which ask whatever ``confirmations`` says; a call done without its question is
 marked so in the job's receipt. Settings > Apps "Ask first" always asks.
 
+Standing permissions (``core.standing``): a question of a kind that is not sensitive
+(making images, summarizing a video) carries an offer, and the user may answer
+"always" to it, on the card or in their own words. From then on that kind runs
+without its question, within its bound, and the receipt says so. One request asks
+at most once per such kind: a yes covers what the same request still needs of it.
+A sensitive kind never carries the offer and never runs on one.
+
 One INFO line per call: the skill, its risk level, how long, ok or why not (for invalid arguments, the
 field's name and the kind of problem), and any fixed slips by field name. Never an argument's value or the result.
 """
@@ -33,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import dataclasses
 import hashlib
 import json
 import logging
@@ -43,9 +51,9 @@ import traceback
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from ..core import addresses, save_place
-from ..core.text import N_, fmt, join
-from . import chart_wishes, one_each
+from ..core import addresses, save_place, standing
+from ..core.text import N_, fmt, join, marked
+from . import chart_wishes, deck_wishes, one_each
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
 from .counted import (EACH, NUMBER_WORDS, ONE, OPEN, Spread, items_asked, names_one_file, one_or_each, rest_of_sentence,
                       spread)
@@ -57,7 +65,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_797  # bytes of skill catalogue in a prompt (room for office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+CATALOGUE_BUDGET = 7_872  # bytes of skill catalogue in a prompt (room for web.pick, images.generate's for_deck, office.calendar_check, office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 SEVERAL_IN_ONE = N_("This would put several of them in one document, and you asked for one each.")  # tr: why a step did not work
@@ -65,6 +73,9 @@ SEVERAL_IN_ONE = N_("This would put several of them in one document, and you ask
 Confirm = Callable[[dict], Awaitable[bool]]
 # The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
 _UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("voxling_skill_unasked", default=None)
+# What standing permissions did for the call ``call`` is running (``core.standing``): ``ran`` ("always" or "request",
+# with the kind) when it ran without its question, ``tell`` (the one sentence the user is owed after they said always).
+_STANDING: contextvars.ContextVar[dict | None] = contextvars.ContextVar("voxling_skill_standing", default=None)
 # What ``_call`` did to the arguments of the call ``call`` is running: ``fixes``, ``problems`` (a refused
 # field and the kind of problem) and ``args`` (the fixed arguments, when there were fixes).
 _ARGS_INFO: contextvars.ContextVar[dict | None] = contextvars.ContextVar("voxling_skill_args_info", default=None)
@@ -106,6 +117,8 @@ NO_GUEST_CARD = N_("Voxling could not show the guest list to ask you, so nothing
 INTERNAL_ERROR = N_("That did not work because of a problem inside Voxling.")  # tr: why a step did not work
 TIMEOUT_ERROR = N_("That took too long, so Voxling stopped waiting for it.")  # tr: why a step did not work
 BAD_ARGS_ERROR = N_("Voxling could not do that as it was asked.")  # tr: why a step did not work
+# Under a question that is asked once for several things the request is known to need (``SkillRunner.foresee``).
+ALSO_COVERS = N_("This request also needs: {what} ({n}). Your yes covers that too.")  # tr: under a question; {what} is a kind of step such as "Making images", {n} how many of them
 NOT_CHANGED_ERROR = N_("Voxling checked afterwards, and the change was not there.")  # tr: why a step did not work: the skill said it worked, but reading the result back showed nothing changed
 # For the model, with a change that was not read back (``voxling.brain.evidence``).
 UNCONFIRMED_HINT = ("Voxling did not read this change back. Before telling the user it is done, confirm it on the "
@@ -734,6 +747,7 @@ class DraftTracker:
         text = " ".join(request.casefold().replace("’", "'").split())
         self.request = text
         self.lines = [text] if text else []  # what was said for it, one by one (``goes_on``, ``add``)
+        self.consent = standing.RequestConsent()  # what the user said yes to in this request (``core.standing``)
         self.deck_created = ""
         self.deck_pending = False
         self.deck_revision = bool(re.search(
@@ -855,6 +869,7 @@ class DraftTracker:
         new.lines = [*self.lines, *new.lines][-12:]
         new.save = self.save
         new.save.go_on(line, rest=rest_of_sentence(line))
+        new.consent = self.consent  # the same request: what they said yes to still stands, and is not asked again
         return new
 
     def add(self, line: str) -> None:
@@ -1151,6 +1166,8 @@ class SkillRunner:
         out: dict | None = None
         unasked: list = []
         token = _UNASKED.set(unasked)
+        allowed: dict = {}
+        allowed_token = _STANDING.set(allowed)
         info: dict = {"fixes": [], "problems": [], "args": None}
         info_token = _ARGS_INFO.set(info)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
@@ -1161,6 +1178,7 @@ class SkillRunner:
         try:
             out = await self._call(name, args, mode, confirm)
             out = await self._repeat_done(name, args, out, mode)
+            out = self._standing_told(out, allowed)
             level = out.get("risk") or "-"
             if info["fixes"]:  # a copy (a result may be kept for a repeat call); its undo steps move with it
                 undo = self._undo_for.pop(id(out), None)
@@ -1191,9 +1209,11 @@ class SkillRunner:
             STEP.reset(step)
             save_place.JOB.reset(job)
             _UNASKED.reset(token)
+            _STANDING.reset(allowed_token)
             _ARGS_INFO.reset(info_token)
             undo = self._undo_for.pop(id(out), None) if out is not None else None
-            self._note(name, args if info["args"] is None else info["args"], out, undo, unasked=bool(unasked))
+            self._note(name, args if info["args"] is None else info["args"], out, undo, unasked=bool(unasked),
+                       standing_ran=allowed.get("ran"))
             took = time.perf_counter() - started
             status = (out or {}).get("status", FAILED)
             ok = status in (DONE, PRACTICE)
@@ -1598,7 +1618,8 @@ class SkillRunner:
                  len(matches), len(unsaved))
         return self._result("files.find", "safe", DONE, SkillResult(True, " ".join(parts), data))
 
-    def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None, *, unasked: bool = False) -> None:
+    def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None, *, unasked: bool = False,
+              standing_ran: tuple[str, str] | None = None) -> None:
         """Put a finished call in the receipt of the job it belongs to (``voxling.brain.receipt``)."""
         from ..brain.receipt import CURRENT
 
@@ -1612,7 +1633,7 @@ class SkillRunner:
             ledger.skill(skill, self.describe(skill, parsed or {}), out, undo,
                          read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo.")
                          or out.get("read_only") is True,
-                         unasked=unasked)
+                         unasked=unasked, standing=standing_ran)
         except Exception:  # noqa: BLE001 - the receipt must never break a call
             log.debug("noting a skill call for the receipt failed", exc_info=True)
 
@@ -1706,6 +1727,13 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
+        if name in ("office.ppt_new", "office.ppt_update", "images.generate") and isinstance(args, dict) \
+                and ("for_deck" if name == "images.generate" else "image_layout") in ((skill.params or {}).get("properties") or {}):
+            # "The text inside the picture", "the picture takes the whole slide": the user's own words choose how
+            # a deck's pictures and words go together (30 Dec 2026: they were said and never reached the skill).
+            args, put = deck_wishes.settle(name, args, self.lines or (getattr(drafts, "request", "") or "",))
+            if put:
+                log.info("%s: %s, as the user's words ask", name, put)
         same = False  # "the same event": its day and time are the ones of the event made last
         if name == "office.calendar_event" and isinstance(args, dict):
             from .calendar_check import same_event
@@ -1870,11 +1898,14 @@ class SkillRunner:
             return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
         if limit.decision == "confirm" and risk.level != "deny":
             reasons = (limit.reason, risk.reason) if risk.level == "confirm" and risk.reason else (limit.reason,)
-            risk = Risk("confirm", join(*reasons), risk.kind if risk.level == "confirm" else "app")
+            risk = Risk("confirm", join(*reasons), risk.kind if risk.level == "confirm" else "app",
+                        permission=standing.ASK_FIRST.id)  # the user's own rule: it asks every time
         if mode == "dry-run":
             note = ""
             if risk.level == "deny":
                 note = f" It would be refused: {risk.reason}"
+            elif risk.level == "confirm" and self._standing_for(risk, limit_asks).run:
+                note = " It would run without asking: the user allowed this kind of step."
             elif risk.level == "confirm":
                 note = f" It would ask the user first: {risk.reason}"
             return self._result(name, risk.level, PRACTICE, SkillResult(
@@ -1893,14 +1924,26 @@ class SkillRunner:
                     self._made_answered.add(key)
                     return self._made_answer(args, saved, unsaved)
         if risk.level == "confirm":
-            ask, category = self._question(skill, name, args, risk, limit_asks)
-            if ask:
+            verdict = self._standing_for(risk, limit_asks)
+            ask, category = (False, "") if verdict.run else self._question(skill, name, args, risk, limit_asks)
+            if verdict.run:
+                # A kind the user allowed for good, or said yes to earlier in this request: no question, and the
+                # receipt says on what it ran.
+                self._consent().take(verdict.kind, verdict.scope, verdict.size, from_yes=verdict.run == "request")
+                ran = _STANDING.get()
+                if ran is not None:
+                    ran["ran"] = (verdict.run, verdict.kind.id)
+                log.info("skill %s: no question (%s, %s)", name,
+                         "a standing permission" if verdict.run == "always" else "this request's yes", verdict.kind.id)
+            elif ask:
                 if category:  # Allow everything or "Ask before risky actions" off, and this one is protected
                     from ..core.allow_all import note
 
-                    risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
-                                risk.kind, risk.spoken)
-                answer = await self._ask(skill, name, what, risk, confirm, args)
+                    risk = dataclasses.replace(risk, reason=note(category, risk.reason,
+                                                                  confirmations_off=not self._allow_all()))
+                if verdict.note:  # allowed for good, and asked all the same: the question says why
+                    risk = dataclasses.replace(risk, reason=join(risk.reason, verdict.note))
+                answer = await self._ask(skill, name, what, risk, confirm, args, verdict)
                 if answer is not True:
                     return answer
             elif self._allow_all():
@@ -1994,7 +2037,7 @@ class SkillRunner:
             if drafts.read_document and not str(args.get("body") or "").strip() and not args.get("attachments"):
                 return self._refuse(name, risk.level, INVALID,
                                     "No window was opened. Provide the full summary in the body field and "
-                                    "include the subject in the same call. Omit unknown recipients.")
+                                    "include the subject in the same call. Omit recipients the user did not name.")
             key = drafts.fingerprint(args)
             if key in drafts.opened:
                 return self._result(name, risk.level, DONE, SkillResult(
@@ -2438,10 +2481,150 @@ class SkillRunner:
             risk = skill.risk(args, ctx)
         except Exception as exc:
             log.warning("skill %s: risk check failed: %s at %s", skill.name, type(exc).__name__, _where(exc))
-            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."))
+            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."),
+                        permission=standing.UNCLEAR.id)
         if not isinstance(risk, Risk) or risk.level not in ("safe", "confirm", "deny"):
-            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."))
+            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."),
+                        permission=standing.UNCLEAR.id)
         return risk
+
+    # ------------------------------------------------------------------ standing permissions (core.standing)
+
+    def _consent(self) -> "standing.RequestConsent":
+        """What the user said yes to in the request now (one per request: ``DraftTracker.goes_on`` keeps it)."""
+        drafts = self.drafts
+        held = getattr(drafts, "consent", None)
+        if held is None:
+            held = standing.RequestConsent()
+            try:
+                drafts.consent = held
+            except Exception:  # noqa: BLE001 - a stand-in request that cannot hold it: every call asks for itself
+                pass
+        return held
+
+    def _standing_for(self, risk: Risk, limit_asks: bool) -> "standing.Decision":
+        """How the user's standing permissions bear on this question. A check that fails asks, with no offer."""
+        from ..core import private
+
+        try:
+            return standing.decide(self.settings, self.secrets, self._consent(), risk, user_rule=limit_asks,
+                                   private_mode=private.active())
+        except Exception as exc:  # noqa: BLE001
+            log.warning("the standing-permission check failed: %s", type(exc).__name__)
+            return standing.Decision(standing.UNCLEAR)
+
+    def foresee(self, calls: Any, mode: str = "background") -> int:
+        """The steps a job is known to take next (the calls of one plan): what they would ask of a kind that is not
+        sensitive is asked once, together with the first of them. Nothing runs and nothing is asked here. Returns
+        how many such questions were foreseen."""
+        found: list[tuple[standing.Kind, str, int]] = []
+        try:
+            for name, args in list(calls or ())[:12]:
+                skill = self._skill(str(name or ""))
+                parsed, error = parse_args_text(args)
+                if skill is None or error or parsed is None:
+                    continue
+                settled = settle_args(skill, parsed)
+                if settled.error:
+                    continue
+                risk = self._risk(skill, settled.args, SkillContext(
+                    settings=self.settings, secrets=self.secrets, mode=mode, events=self.events, home=self.home,
+                    request=getattr(self.drafts, "request", "") or "", lines=self.lines))
+                kind = standing.of(risk)
+                if risk.level == "confirm" and kind.always:
+                    found.append((kind, risk.scope or standing.VOXLING, max(1, int(risk.size or 1))))
+        except Exception as exc:  # noqa: BLE001 - foresight is a courtesy: without it each step asks for itself
+            log.warning("looking ahead at a job's questions failed: %s", type(exc).__name__)
+            found = []
+        self._consent().expect(found)
+        return len(found)
+
+    def _also(self, verdict: "standing.Decision") -> list[tuple["standing.Kind", str, int]]:
+        """What else the request is known to need that would ask, of other kinds that are not sensitive: one yes
+        covers it. Summed per kind and service; nothing that is allowed for good or already covered, nothing over
+        its bound (that asks for itself), and never while a permission could not be used (``verdict.offer``)."""
+        if not verdict.kind.always:
+            return []
+        from ..core import private
+
+        if private.active():
+            return []
+        consent, sums = self._consent(), {}
+        for kind, scope, size in consent.foreseen:
+            if kind is verdict.kind and scope == verdict.scope:
+                continue
+            sums[(kind.id, scope)] = (kind, scope, sums.get((kind.id, scope), (kind, scope, 0))[2] + size)
+        return [(k, s, n) for k, s, n in sums.values()
+                if n <= k.most and not consent.covered(k, s, n) and not standing.granted(self.settings, k, s)]
+
+    def _standing_answer(self, verdict: "standing.Decision", part: dict, also: list) -> None:
+        """The user said yes to a question: what it covers in this request, and what their "always" means."""
+        from ..core import private
+
+        consent = self._consent()
+        consent.said_yes(verdict.kind, verdict.scope, verdict.size)
+        for kind, scope, size in also:
+            consent.cover(kind, scope, size)
+        how = standing.taken(part)
+        if not how:
+            return
+        held = _STANDING.get()
+        if verdict.note in (standing.LARGE, standing.NEARLY):
+            return  # already allowed for good; the question said why it asked this time, and that stays so
+        if not verdict.offer or private.active() or not self._usable():
+            # A sensitive kind, a rule of the user's own, or private mode: their yes counts for this once.
+            if held is not None:
+                held["tell"] = standing.PRIVATE_ONCE if private.active() and verdict.kind.always else standing.ONCE_ONLY
+            log.info("skill: an \"always\" to a question that asks every time counted as a yes for this once (%s)",
+                     verdict.kind.id)
+            return
+        if not standing.grant(self.settings, verdict.kind, verdict.scope, how):
+            return
+        self._save_standing()
+        if held is not None:
+            held["tell"] = verdict.kind.stops
+            held["granted"] = verdict.kind.id
+
+    def _usable(self) -> bool:
+        """Practice and "Show me how" give no standing permission: nothing runs there."""
+        return getattr(self.settings, "mode", "background") not in ("guide", "dry-run")
+
+    def _save_standing(self) -> None:
+        """Keep the settings (the controller's way when there is one), and tell the user's screen."""
+        changed = getattr(self.events, "standing_changed", None)
+        try:
+            if callable(changed):
+                changed()
+            else:
+                from ..core.config import save_settings
+
+                save_settings(self.settings)
+        except Exception as exc:  # noqa: BLE001 - it holds until Voxling closes, and asks again after
+            log.warning("a standing permission could not be saved: %s", type(exc).__name__)
+
+    def _standing_told(self, out: dict, allowed: dict) -> dict:
+        """What the result says about standing permissions: on what the call ran without its question, and the one
+        sentence the user is owed after they said always (for whoever tells them how the step ended)."""
+        ran, tell = allowed.get("ran"), allowed.get("tell")
+        if not isinstance(out, dict) or not (ran or tell):
+            return out
+        undo = self._undo_for.pop(id(out), None)
+        out = dict(out)
+        if ran and out.get("status") in (DONE, PRACTICE):
+            out["standing"] = ran[1] if ran[0] == "always" else "request"
+        if tell:
+            out["tell_user"] = str(tell)
+            out["summary"] = (f"{out.get('summary', '')} Also tell the user this once, in their language, in one "
+                              f"sentence: \"{tell}\"").strip()
+            notice = getattr(self.events, "notice", None)
+            if callable(notice):
+                try:
+                    notice("info", tell, "")
+                except Exception:  # noqa: BLE001 - the voice still says it
+                    log.debug("showing what a standing permission means failed", exc_info=True)
+        if undo is not None:
+            self._undo_for[id(out)] = undo
+        return out
 
     def _limits(self, name: str, args: dict, mode: str) -> Any:
         """The safety gate's verdict on the user's limits for this skill (allow when there is no gate)."""
@@ -2492,15 +2675,25 @@ class SkillRunner:
             return "unclear"
 
     async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None,
-                   args: dict | None = None) -> bool | dict:
+                   args: dict | None = None, verdict: "standing.Decision | None" = None) -> bool | dict:
         """True on a yes; otherwise the refusal to return."""
         if confirm is None:
             return self._refuse(name, "confirm", DECLINED, "Not done: it needs the user's yes and there was no "
                                 "way to ask.", NO_WAY_TO_ASK)
+        verdict = verdict or standing.Decision(standing.of(risk))
+        also = self._also(verdict) if verdict.offer or verdict.note else []
+        detail = join(risk.reason or "", *(fmt(ALSO_COVERS, what=marked(k.name), n=n) for k, _s, n in also)) \
+            if also else risk.reason or ""
         request = {
-            "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
+            "kind": risk.kind or "risk", "title": what, "detail": detail,
             "x": None, "y": None, "skill": name,
+            # The user's "always" travels on this (``core.standing``): the card offers the button only where
+            # ``offer`` is true, and only the answer to this very question is taken.
+            "standing": standing.offer(verdict.kind, verdict.scope, offered=verdict.offer and self._usable()),
         }
+        part = request["standing"]
+        self._consent().asked += 1
+        self._count_question(verdict.kind.id)
         if risk.spoken:
             request["say"] = risk.spoken
         try:
@@ -2540,23 +2733,39 @@ class SkillRunner:
             approved = await asyncio.wait_for(confirm(request), limit)
         except asyncio.TimeoutError:
             guest_card.drop(token)
+            standing.drop(part)
             return self._refuse(name, "confirm", DECLINED, "Not done: nobody answered in time.", NO_ANSWER_ERROR)
         except asyncio.CancelledError:
             guest_card.drop(token)
+            standing.drop(part)
             raise
         except Exception as exc:
             log.warning("skill %s: asking the user failed: %s", skill.name, type(exc).__name__)
             approved = False
         if approved is not True:
             guest_card.drop(token)
+            standing.drop(part)
             return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
+        self._standing_answer(verdict, part, also)
         return True
+
+    @staticmethod
+    def _count_question(kind: str) -> None:
+        """One more question in the job's count (``JobLedger.questions``: the log says how many each request asked)."""
+        from ..brain.receipt import CURRENT
+
+        ledger = CURRENT.get()
+        note = getattr(ledger, "question", None)
+        if callable(note):
+            note(kind)
 
     async def _ask_more(self, name: str, title: Any, detail: Any, confirm: Confirm) -> bool:
         """A skill's own question in the middle of its run (``ASK``): True only for a yes to this very question."""
         usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
         request = {"kind": "send", "title": title, "detail": detail, "x": None, "y": None, "skill": name,
                    "aloud": True}  # in a conversation the voice reads it out (``LiveTools._say_question``)
+        self._consent().asked += 1
+        self._count_question(standing.SEND.id)  # a skill's own question is about who is told: it never carries an offer
         try:
             approved = await asyncio.wait_for(confirm(request), min(usual, ASK_MORE_S))
         except asyncio.TimeoutError:

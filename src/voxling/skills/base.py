@@ -12,7 +12,11 @@ Rules for every skill:
   ("safe"), needs the user's yes ("confirm") or must not run ("deny"), with a
   plain reason the user reads. Deleting, sending, paying, changing security or
   network settings, installing, running commands and touching system folders
-  are never "safe".
+  are never "safe". Every "confirm" has a permission kind (``Risk.permission``,
+  ``core.standing``): only a kind marked not sensitive there can be allowed
+  for good, and a skill may return such a kind only when the cost or the AI
+  service is its one reason to ask (a question that is also about anything
+  else names the sensitive kind).
 * ``run(args, ctx)`` does the work off the event loop (``asyncio.to_thread``
   for blocking calls), never shows a console window, never takes focus unless
   the skill is about focus, and returns a ``SkillResult`` with a short English
@@ -76,6 +80,15 @@ class Risk:
     # The question in the fewest true words, for the voice that asks it (``brain.live.app_voice``): "Run ipconfig." The
     # card shows ``reason``. "" where the title and the reason are read out.
     spoken: str = ""
+    # The permission kind of a question (``core.standing.KINDS``): what a yes to it is a yes to, and whether the user
+    # may allow it for good. "" takes the kind the risk kind stands for (``standing.FROM_RISK_KIND``: delete, send,
+    # command, install, privacy, power, quit); "files", "system" and "network" say too little, so a question of
+    # those names its kind here. Anything without one is "unclear", which always asks.
+    permission: str = ""
+    # For a kind the user may allow for good: the service it goes to ("voxling", or "key:<provider>": allowing it
+    # for one does not allow it for another) and how many units this call takes (images, videos), for the bound.
+    scope: str = ""
+    size: int = 1
 
     @staticmethod
     def safe() -> "Risk":
@@ -418,14 +431,14 @@ def groups() -> dict[str, list[Skill]]:
 # every background skill would silently vanish. tests/test_packaging.py keeps it equal to the folder.
 SKILL_MODULES: tuple[str, ...] = (
     "apps", "calendar_check", "calendar_event", "chains", "clipboard", "command", "connect", "draw", "events", "files", "images",
-    "media", "office", "office_model", "system", "video", "web", "web_links", "web_read", "webmail", "winget",
+    "media", "office", "office_model", "system", "video", "web", "web_go", "web_links", "web_read", "webmail", "winget",
     "word_rewrite",
 )
-NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
+NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "deck_wishes", "docx_write",
                                      "counted", "drawn", "end_state", "event_form", "event_words", "google_calendar", "guests",
                                      "mail_translate", "news_sites",
-                                     "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",
-                                     "web_results", "web_tabs", "when", "xlsx_text")  # the machinery, not skills
+                                     "new_window", "one_each", "poster", "progress", "recipients", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",
+                                     "web_page", "web_results", "web_tabs", "when", "xlsx_text", "youtube")  # the machinery, not skills
 
 _loaded = False
 _load_lock = threading.Lock()

@@ -25,8 +25,8 @@ OWN-WORLD: surfaces are real glass over the user's desktop: the backdrop is
 captured, blurred and made more vivid, bent at a thick lens rim, lit by a
 specular edge from the top left and a soft caustic at the bottom. Continuous
 large radii: capsules, squircles of 22 to 30 px. Neutral glass tint, light or
-dark with the system. One accent, lapis blue; an aurora of blue, cyan and
-violet lives only inside the orb. Segoe UI Variable.
+dark with the system. One accent, the orange of the logo; the molten orange
+liquid lives only inside the orb. Segoe UI Variable.
 
 STORY: I press the shortcut, the orb wakes and listens; it moves with my voice;
 it answers aloud; I watch it work and can stop it.

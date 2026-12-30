@@ -60,7 +60,7 @@ def test_a_title_may_hold_with_and_a_name():
     assert plan.subject == "Lunch" and plan.guests == (("Sara Ahmed", "sara@example.com"),)
 
 
-@pytest.mark.parametrize("name, reason", [("Omar", "Omar Hassan"), ("Sarah", "Sara Ahmed"), ("Nora", "no email address"),
+@pytest.mark.parametrize("name, reason", [("Omar", "Omar Hassan"), ("Ahmed", "Sara Ahmed"), ("Nora", "no email address"),
                                           ("nora@example", "not a whole")])
 def test_nobody_is_guessed(name, reason):
     with pytest.raises(MacActionError, match=reason):
