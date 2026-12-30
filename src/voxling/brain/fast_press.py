@@ -45,7 +45,12 @@ log = logging.getLogger("voxling.worker")
 SURE_AT = 0.90  # P(this control) the quick step needs (python -m voxling.bench.press_check)
 DONE_AT = 0.90  # P(finished) for the check to be asked without the screen model saying so
 TOLD_AT = 0.5  # P(the user wants an answer in words): then the screen model ends the job
-TIMEOUT_S = 1.5  # no answer by then: the screen model takes the step
+# No answer by then: the screen model takes the step. (1.5 s until 31 Dec 2026. Through Voxling's own service an answer
+# took 1.05 to 1.47 s, so two in eleven came a moment late, and the screen model's reply that then took the step was
+# about 5 s: waiting a second longer costs a second where no answer comes at all, and saves five where it does.)
+TIMEOUT_S = 2.5
+RETRY_WITHIN_S = 0.8  # a call that FAILED this soon is made once more (a connection that had died); a late one is not
+NO_ANSWER, CALL_FAILED = "no answer in time", "the call failed"  # why a step had no answer, for the job's account
 EDGE = 1280  # longest side of the picture it gets
 # The decision models these numbers were measured with. Another one's 0.9 means something else, so with it the screen
 # model takes every step, as it does without one.
@@ -65,7 +70,9 @@ class Pick:
     action: str = ""  # invoke | select | toggle | expand
     sure: float = 0.0  # how sure it is of its choice, whatever it is
     done: bool = False  # the job looks finished, and asked for no answer in words
-    why: str = ""  # why there is no control to press: other | unsure | failed | careful
+    # Why there is no control to press: other | unsure | careful | no answer in time | the call failed | failed (no
+    # decision model, or nothing to choose from).
+    why: str = ""
 
 
 # What a person presses. A text box, a slider or a picture can also say that it takes an "invoke", which then does nothing.
@@ -232,15 +239,22 @@ class Presser:
         self.asked += 1
         began = time.perf_counter()
         jpeg = await asyncio.to_thread(small_jpeg, image)
-        try:
-            got = await asyncio.wait_for(ask_or_none(backend, jpeg, request(job, history, note), questions(options)),
-                                         self.timeout_s)
-        except asyncio.TimeoutError:
-            got = None
+        text, asked = request(job, history, note), questions(options)
+        got, why = None, CALL_FAILED
+        for _try in (1, 2):
+            sent = time.perf_counter()
+            left = self.timeout_s - (sent - began)
+            try:
+                got = await asyncio.wait_for(ask_or_none(backend, jpeg, text, asked), max(0.05, left))
+            except asyncio.TimeoutError:
+                why = NO_ANSWER
+                break
+            if got is not None or time.perf_counter() - sent > RETRY_WITHIN_S:
+                break  # an answer; or a failure that took its time, which a second call would only double
         if got is None:
             self.failed += 1
-            log.info("quick step: no answer (%.0f ms)", (time.perf_counter() - began) * 1000)
-            return Pick(why="failed")
+            log.info("quick step: %s (%.0f ms)", why, (time.perf_counter() - began) * 1000)
+            return Pick(why=why)
         self.failed = 0
         out = self.read(got, ids, acts)
         log.info("quick step: %s %.2f%s (%.0f ms, %d controls)", "press" if out.element is not None else out.why, out.sure,

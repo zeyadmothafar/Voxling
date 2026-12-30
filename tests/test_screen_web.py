@@ -1656,3 +1656,113 @@ def test_the_gates_question_for_a_page_press_names_the_control_in_its_title(name
     m.go("look at the page")
     (asked,) = m.events.confirms
     assert asked.get("risk") == risk and name in asked["title"] and "mouse button" not in asked["title"]
+
+
+# --------------------------------------------------------------------------- the second speed step (31 Dec 2026)
+# The real run of the first: "switch to the Talk tab" was one quick press, then a second decision answer ("other",
+# not sure it was finished) and a reply of the screen model of 4.9 s only to say "finished"; the menu was opened and
+# a model then looked at pictures for 2.7 s. A job that is ONE press of a control it names ends with what the page
+# shows of that press. A search that the models had to finish ends by the page's address.
+
+
+def _article(menu_opens: bool = True) -> Page:
+    page = Page()
+    menu = page.add("button", "Main menu", 20, x=600, w=120, opened="closed")
+    if menu_opens:
+        menu.press = lambda p: p.add("link", "Random article", 60, x=900, address="https://wiki.example.com/random")
+    page.add("link", "Talk", 100, x=100, w=80, address="https://wiki.example.com/talk/Lighthouse")
+    page.add("checkbox", "Hide redirects", 140, state="off")
+    for i in range(6):
+        page.add("link", f"Section {i + 1}", 200 + 40 * i, address=f"https://wiki.example.com/Lighthouse/{i + 1}")
+    return page
+
+
+def test_a_job_that_is_one_press_of_a_control_it_names_ends_with_what_the_page_shows_of_that_press():
+    page = _article()
+    quick = Decisions(("Talk", 0.99))
+    m = make(page, [[GIVE_UP]], decisions=quick)
+    asked = counted(m)
+    out = m.go("Switch to the Talk tab of this article.")
+    assert out.state == "done" and out.checked == "yes" and "another address" in out.summary and '"Talk"' in out.summary
+    assert page.pressed == ["Talk"] and m.lists == [] and asked == []  # no screen model, no look at pictures
+    assert len(quick.seen) == 1 and quick.checks == 0  # and no second decision answer
+    assert m.w.counts["page_checks"] == 1 and ("check", "the page shows it") in [(w, h) for w, _s, h in m.w.timeline]
+    # The screen model's own press, with "finished" in the same reply: the menu that opened is what the page shows.
+    page = _article()
+    m = make(page, [[ctl("c:Main menu"), FINISH]])
+    asked = counted(m)
+    out = m.go("Open the main menu of this page.")
+    assert out.state == "done" and out.checked == "yes" and "1 of its buttons and links are new" in out.summary
+    assert page.pressed == ["Main menu"] and asked == [] and len(m.lists) == 1
+
+
+def test_a_job_that_may_ask_for_more_than_that_one_press_goes_on_with_the_models():
+    def went_on(job, said, turns=None, page=None):
+        page = page or _article()
+        quick = Decisions(said) if said else None
+        m = make(page, turns or [[GIVE_UP]], decisions=quick)
+        asked = counted(m)
+        out = m.go(job)
+        return m, quick, out, asked, page
+
+    # Another thing is named: the menu is only the way to it.
+    m, quick, out, _asked, page = went_on("open settings in the main menu", ("Main menu", 0.99))
+    assert page.pressed == ["Main menu"] and len(quick.seen) == 2 and len(m.lists) == 1 and out.state != "done"
+    # A job of two parts.
+    m, quick, out, _asked, page = went_on("Switch to the Talk tab and read it to me", ("Talk", 0.99))
+    assert page.pressed == ["Talk"] and len(quick.seen) == 2 and m.w.counts["page_checks"] == 0
+    # A box that is ticked: which way it went is the job, and that is a look's to say.
+    m, quick, out, _asked, page = went_on("Tick the Hide redirects box on this page.", ("Hide redirects", 0.99))
+    assert page.pressed == ["Hide redirects"] and len(quick.seen) == 2
+    # A press the page shows nothing of.
+    m, quick, out, _asked, page = went_on("Open the main menu of this page.", ("Main menu", 0.99), page=_article(False))
+    assert page.pressed == ["Main menu"] and len(quick.seen) == 2 and m.w.counts["page_checks"] == 0
+    # A reply that holds another step after it: the model meant more.
+    m, _q, out, _asked, page = went_on("Open the main menu of this page.", None,
+                                       turns=[[ctl("c:Main menu"), ctl("c:Talk")], [GIVE_UP]])
+    assert page.pressed[0] == "Main menu" and out.state != "done" and m.w.counts["page_checks"] == 0
+    # A second press that the page shows something of: not one press any more.
+    m, _q, out, asked, page = went_on("Open the main menu of this page.", None,
+                                      turns=[[ctl("c:Talk")], [ctl("c:Main menu")], [FINISH]])
+    assert page.pressed == ["Talk", "Main menu"] and out.state == "done"
+    assert out.turns == 3  # it ended with the model's own "finished" in a reply of its own, as before
+
+
+@pytest.mark.parametrize("job, name, only", [
+    ("Switch to the Talk tab of this article.", "Talk", True),
+    ("Open the main menu of this page.", "Main menu", True),
+    ("Click the Talk link", "Talk", True),
+    ("open settings in the main menu", "Main menu", False),  # another thing to press
+    ("Go to the next page of these search results.", "Next page", False),  # more words than the control: a model's
+    ("Open the Talk tab, what does it say?", "Talk", False),
+    ("Show more", "Show more of my saved cards", False),  # not named at all
+    ("Ga naar het tabblad Overleg van dit artikel.", "Overleg", True),
+    ("Open instellingen in het menu", "Menu", False),
+    ("Abre la pestaña Discusión de este artículo.", "Discusión", True),
+    ("Abre los ajustes en el menú", "Menú", False),
+    ("Ouvre l'onglet Discussion de cet article.", "Discussion", True),
+    ("Ouvre les réglages dans le menu", "Menu", False),
+    ("افتح علامة التبويب نقاش في هذه الصفحة", "نقاش", True),
+    ("افتح الإعدادات في القائمة الرئيسية", "القائمة الرئيسية", False),
+])
+def test_whether_a_job_is_one_press_of_the_control_it_names_is_told_in_five_languages(job, name, only):
+    m = make(_article(), [[GIVE_UP]])
+    m.w.begin_job(job)  # the job's words, as the worker takes them
+    assert page_view.only_names(m.w._job_words, name) is only
+
+
+def test_a_search_that_the_models_had_to_finish_ends_by_the_pages_address(monkeypatch):
+    monkeypatch.setattr(sw, "SEARCHED_S", 0.2)
+    page = _search_shop()
+    next(t for t in page.things if t.name == "Search the shop").enter = lambda p, words: None  # Enter does nothing here
+    m = make(page, [[ctl("p:Search")], [FINISH]], listed=False)
+    asked = counted(m)
+    out = m.go("Search this site for oolong.")
+    assert out.state == "done" and out.checked == "yes" and page.url == RESULTS + "oolong" and m.mouse.typed == "oolong"
+    assert asked == [] and m.w.counts["page_checks"] == 1 and out.turns == 2  # the model's "finished", no pictures
+    # An address that does not show the search: a model looks at the pictures, as before.
+    page = _search_shop(button=False)
+    next(t for t in page.things if t.name == "Search the shop").enter = lambda p, words: None
+    m = make(page, [[FINISH]], listed=False)
+    asked = counted(m)
+    assert m.go("Search this site for oolong.").state == "done" and len(asked) == 1 and m.w.counts["page_checks"] == 0

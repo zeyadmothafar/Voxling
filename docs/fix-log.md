@@ -148,6 +148,27 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **The second speed step (31 Dec 2026), from the real run of the first** (six jobs in the background, all passed, no
+  question; 3.3 to 14.1 s).
+  - *"quick: failed" on the menu and the next-page job (1.57 and 1.53 s, then a reply of the screen model of about 5 s).*
+    It was the time limit and nothing else: `fast_press.TIMEOUT_S` was 1.5 s, and the nine answers that did come in that
+    run took 1.05 to 1.47 s, so two in eleven were cut off a moment before they came. The limit is 2.5 s now: a second
+    more where no answer comes at all, five saved where it does. The account says which it was (`no answer in time`,
+    `the call failed`), and a call that FAILS within 0.8 s is made once more within the same limit (a connection that
+    had died); a late answer is not asked for twice.
+  - *A reply of the screen model only to hear "finished" (the tab job: 4.9 s), and a model's look at pictures after a menu
+    had opened (2.7 s).* A job that is ONE press of a control it names ends right after that press with what the page
+    shows of it (`ScreenWorker._one_press`): the job is one thing, it names the control, and every other word of it is
+    one for pressing, for a kind of thing or for "this page" (`page_view.only_names`, five languages); the reply holds
+    no further step; nothing else in the job was typed or changed the page; and the page shows another address, or
+    buttons and links that came or went. Left to a look as before: a control that only says something else now (a
+    ticked box, "Play" that reads "Pause": which way it went is the job), and any job with a word the list does not
+    know ("open settings in the menu" must not end with the menu open). A word the list lacks costs a second
+    decision answer, never a wrong "done".
+  - *The search's look at the end (2.7 s) where the models had to finish it.* A model's "finished", said on a look at
+    the result, is decided by the page where its address is another one that carries the searched words
+    (`_search_shows`). The search itself needs no model since the second review (`_site_search`).
+  - Expected, not measured: menu and tab about 3 to 3.5 s, next about 4 s, search 4 to 6 s.
 - **The second review (31 Dec 2026): seven of the twelve closed, five partly, eight defects; and the site search as one
   flow.** Each trigger of the review is a test in `tests/test_screen_web.py`. Two rules measured every change: nothing
   may run with no question that asked in 0.6.9, and nothing may ask where 0.6.9 asked nothing on an ordinary page.

@@ -2230,7 +2230,7 @@ class ScreenWorker:
                     if not success:
                         return WorkerOutcome(state="failed", turns=turn_no,
                                              summary=summary or "Voxling could not do this on the screen.")
-                    told = self._page_shows(a, acted)
+                    told = self._page_shows(a, acted) or self._search_shows(job, a, acted, first, shot)
                     if told:
                         # A model called it finished on a look at the result, and the page itself shows what the
                         # last press did: no second model has to look at the pictures (2 to 10 s each time).
@@ -2430,6 +2430,15 @@ class ScreenWorker:
                                      self._page_effect(a, seen, shot, new))
                 changed_now = changed_now or box is not None
                 shot = new
+                told = self._one_press(job, a, seen, steps)
+                if told:
+                    # The job was one press of a control it names, that press is made, and the page itself shows
+                    # what it did: no model has to be asked whether anything is left (a decision answer, and where
+                    # that one was not sure a reply of the screen model, only to hear "finished": 31 Dec 2026).
+                    self._spend("check", 0.0, "the page shows it")
+                    self.counts["page_checks"] += 1
+                    self.progress("Done, and checked on the screen.", force=True)
+                    return WorkerOutcome(state="done", turns=turn_no, checked="yes", summary=told)
                 if rest is not None and a.by == QUICK and seen is not None and seen.role in _OFFERED and not cut \
                         and _press_key(seen) not in {_press_key(e) for e in _elements(new)}:
                     # The decision model picked the line and the list is gone: the reply that was waiting goes on,
@@ -2505,6 +2514,44 @@ class ScreenWorker:
             return ""
         return self._effects[-1] or ""
 
+    def _one_press(self, job: str, a: Action, seen: Element | None, steps: list[Action]) -> str:
+        """What the web page shows of a job that was ONE press of a control the job names, right after that press;
+        or "": then the models go on, as always.
+
+        Only where all of this holds: the job is one thing and names this control and nothing else to do
+        (``page_view.only_names``); the reply holds no further step; every step of the job was a plain press or a
+        scroll on the page, and this press is the only one the page shows an effect of; and that effect is another
+        address, or buttons and links that came or went. A control that only says something else now (a box that
+        is ticked, "Play" that reads "Pause") is left to a look at the picture: which way it went is the job."""
+        told = self._effects[-1] if self._effects else None
+        if not told or seen is None or a.by == KEYS or self.hand.down or self.stray is not None \
+                or _SEVERAL.search(job) or any(e is None for e in self._effects) \
+                or sum(1 for e in self._effects if e) != 1 or _NOW_SAYS in told:
+            return ""
+        after = False
+        for b in steps:
+            if after and b.name != FINISH:
+                return ""
+            after = after or b is a
+        return told if page_view.only_names(self._job_words, seen.name) else ""
+
+    def _search_shows(self, job: str, a: Action, acted: bool, first: Shot, shot: Shot) -> str:
+        """What the web page shows of a search of the site that a model has just called finished on a look at the
+        result, or "": the page's address is another one, and it (or the window's title) carries the words the
+        job asked to search for. Text was typed in such a job, which ``_page_shows`` leaves to the pictures; where
+        the page went says it here."""
+        if acted or a.by == KEYS:
+            return ""
+        was, now = getattr(first, "page", None), getattr(shot, "page", None)
+        if was is None or now is None or was.hwnd != now.hwnd or _SEVERAL.search(job):
+            return ""
+        here = page_view.address(was)
+        text = page_view.search_words(job, here) if here else ""
+        title = (shot.window.title if shot.window is not None else "") or ""
+        if not text or not page_view.went_to_results(here, page_view.address(now), title, text):
+            return ""
+        return f'Searched the site for "{text}": the window now says "{one_line(title)[:120]}".'
+
     def _page_effect(self, a: Action, seen: Element | None, shot: Shot, new: Shot) -> str | None:
         """What a step changed on a web page, as the page itself tells it: "" when nothing it tells changed; None for
         a step that is no plain press or scroll on a page."""
@@ -2526,7 +2573,7 @@ class ScreenWorker:
                 f': the window now says "{title}".' if title else ".")
         before, after = _value_on(shot, seen), _value_on(new, seen)
         if before is not None and after is not None and before != after:
-            return f'"{name}" was pressed, and it now says "{after[:40]}" (before: "{before[:40]}").'
+            return f'"{name}" was pressed, {_NOW_SAYS} "{after[:40]}" (before: "{before[:40]}").'
         came, went = page_view.came_and_went(was, now)
         if came or went:
             return (f'"{name}" was pressed, and the page changed: {came} of its buttons and links are new, and '
@@ -2596,6 +2643,7 @@ _KEY_ACTIONS = frozenset({"press_key", "key_down", "key_up", "hotkey"})
 # Keys that leave what is picked as it is: what they do is done to that very thing.
 _KEEPS_PICK = frozenset({"escape", "delete", "enter", "f2", "apps", "menu", "contextmenu", "shift", "ctrl", "alt"})
 READ_AGAIN_S = 0.4
+_NOW_SAYS = "and it now says"  # in what a page shows of a press: the control's own state or words changed
 _GONE = "The screen changed and that element is gone or has moved."  # for the model, never shown
 # For the model, about a web page (never shown):
 COVERED = ("Not clicked: the page did not say that this control is what is at its place. Something may lie over it (a "

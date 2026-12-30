@@ -337,7 +337,7 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
   made only at P >= 0.90 (`fast_press.SURE_AT`), on a control with exactly one
   press (invoke, select, toggle or expand), and through the same gate. The
   computer-use model takes the step when the answer is unsure, "none of these",
-  an error or later than 1.5 seconds; for typing, dragging, scrolling and keys;
+  an error or later than 2.5 seconds; for typing, dragging, scrolling and keys;
   when several controls have that name; for buttons that agree, order, send, pay,
   sign in, share, call, reset or clear, and the "OK" of a question; and right after a quick
   press that did not do what that control does. The same press is never made

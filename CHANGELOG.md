@@ -42,6 +42,11 @@ draft releases only.
   inside a link, also when it has the link's own name, and a control that is gone is
   never pressed again by its name alone. More card fields are known as fields Voxling
   never types into, and more keys count as typing there.
+- A job that is one press of a button or link the request names ("switch to the Talk
+  tab") is finished the moment the page shows what the press did, without a model being
+  asked whether anything is left. The quick step now waits a second longer for its
+  answer before the slower screen model takes over: on a slow connection two in eleven
+  answers came just too late.
 - "Search this site for ..." is done in one go: the words go into the site's own search
   box once, are read back, are sent, and Voxling says it is done when the page's address
   shows the results. No question is asked for it.

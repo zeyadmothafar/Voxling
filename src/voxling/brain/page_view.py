@@ -98,6 +98,33 @@ def names(job_words: frozenset[str], name: Any) -> bool:
     return hits == len(said) if len(said) <= 2 else 3 * hits >= 2 * len(said)
 
 
+# Words of a job that name no second thing to do: what is done to a control, what kind of thing it is, and where
+# ("this page"). A word that is not here may be another thing to press ("settings" in "open settings in the menu"),
+# so this list is kept short on purpose: a word it lacks only costs the job a second look by a model.
+_NO_MORE = frozenset(_fold(w) for w in (
+    "click press tap hit push open goto switch select choose pick use show view see visit follow activate toggle "
+    "tick check tab tabs button link menu box checkbox option item entry control icon page site website article "
+    "the this that these those here there now please just "
+    "klik druk tik kies selecteer open naar toon bekijk volg gebruik vink knop koppeling tabblad vakje optie pagina "
+    "website artikel het een van dit deze die dat voor met hier daar graag "
+    "haz clic pulsa presiona toca abre elige selecciona usa muestra sigue marca botón enlace pestaña casilla opción "
+    "página sitio artículo los las del una esta este para con por aquí ahora favor "
+    "clique cliquez appuie appuyez ouvre ouvrez choisis choisissez utilise affiche suis coche bouton lien onglet case "
+    "page site article les des une cet cette ces dans sur pour avec ici maintenant "
+    "انقر اضغط افتح اختر انتقل اذهب استخدم اعرض زر رابط تبويب علامة التبويب قائمة مربع خيار صفحة الصفحة موقع الموقع "
+    "مقال المقال مقالة المقالة هذه هذا هنا الآن إلى على").split())
+
+
+def only_names(job_words: frozenset[str], name: Any) -> bool:
+    """Is pressing this ONE control all the job asks for? The job names it (``names``), and every other word of
+    the job is one for pressing, for a kind of thing or for "this page" (``_NO_MORE``). "Switch to the Talk tab of
+    this article" is that for "Talk"; "open settings in the menu" is not that for "Menu"."""
+    if not names(job_words, name):
+        return False
+    said = _words(name)
+    return all(word in _NO_MORE or any(_alike(word, other) for other in said) for word in job_words)
+
+
 def _own_risk(role: str, name: Any, cls: str, around: Any) -> bool | None:
     """Do the control's OWN words name the risk of class ``cls`` (one of ``ASKS``)? Not when the class is only the
     page's (a sign-in or a payment page), or what the control sits in; and not for the everyday controls above.

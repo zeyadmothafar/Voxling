@@ -194,7 +194,35 @@ def test_a_decision_model_that_does_not_answer_in_time_is_left_waiting_and_soon_
     assert run(w.run("Apply the settings")).state == "done"
     assert app.pressed == ["Apply", "Notifications"] and len(client.seen) == 3
     assert len(d.seen) == sw.QUICK_FAILS  # twice without an answer: not again in this job
-    assert fp.TIMEOUT_S == 1.5
+    # Longer than an answer takes through Voxling's own service (1.05 to 1.47 s in the real run of 31 Dec 2026, where
+    # a limit of 1.5 s cut two of eleven off), and much shorter than the screen model's reply that takes the step then.
+    assert 2.0 <= fp.TIMEOUT_S <= 3.0
+
+
+def test_why_a_quick_step_had_no_answer_is_said_and_a_call_that_failed_at_once_is_made_once_more(monkeypatch):
+    from PIL import Image
+
+    picture = Image.new("RGB", (64, 64))
+    apply = Element(1, "button", "Apply", actions=("invoke",))
+
+    def pick(d, **how):
+        p = fp.Presser(lambda: d, **how)
+        return run(p.pick("Apply the settings", [], {"c1": apply}, {"c1": 'button "Apply"'}, picture)), p
+
+    d = Decisions(30)
+    got, p = pick(d, timeout_s=0.05)
+    assert got.why == fp.NO_ANSWER == "no answer in time" and got.element is None
+    assert len(d.seen) == 1 and p.failed == 1  # a late answer is not asked for again: both would be waited for
+    d = Decisions(ProviderError("gone"), ("Apply", 0.99))
+    got, p = pick(d)
+    assert got.element is apply and len(d.seen) == 2 and p.failed == 0  # failed at once: once more, and that counts
+    d = Decisions(ProviderError("gone"), RuntimeError("x"), ("Apply", 0.99))
+    got, p = pick(d)
+    assert got.why == fp.CALL_FAILED == "the call failed" and len(d.seen) == 2 and p.failed == 1  # never a third
+    monkeypatch.setattr(fp, "RETRY_WITHIN_S", -1.0)  # a failure that took its time
+    d = Decisions(ProviderError("gone"), ("Apply", 0.99))
+    got, p = pick(d)
+    assert got.why == fp.CALL_FAILED and len(d.seen) == 1
 
 
 def test_without_a_decision_model_the_screen_model_does_every_step():
