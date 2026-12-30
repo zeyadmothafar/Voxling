@@ -209,7 +209,8 @@ def test_the_keyboard_types_only_the_checks_own_words_and_presses_only_its_own_k
     h.post([ev("key_down", key="ctrl"), ev("key_down", key="a"), ev("key_up", key="a"), ev("key_up", key="ctrl"),
             ev("text", text=jobs.QUERY), ev("key_down", key="enter"), ev("key_up", key="enter")])
     assert h.typed == 1 and h.keys == ["ctrl", "a", "enter"] and len(real.posted) == 7
-    for bad in ([ev("text", text="sam@example.com")], [ev("key_down", key="a")], [ev("key_down", key="f4")],
+    for bad in ([ev("text", text="sam@example.com")], [ev("text", text="")], [ev("key_down", key="a")],
+                [ev("key_down", key="f4")],
                 [ev("key_down", key="v")], [ev("paste")]):
         h, real = hands(jobs)
         h.new_job(True)
@@ -219,6 +220,45 @@ def test_the_keyboard_types_only_the_checks_own_words_and_presses_only_its_own_k
     h, real = hands(jobs)  # Enter sends: only in a job that may send its search
     with pytest.raises(jobs.Refused):
         h.post([ev("key_down", key="enter")])
+
+
+def test_the_checks_own_words_are_taken_in_any_case_and_with_enter_and_nothing_else(jobs):
+    """31 Dec 2026, a real run: the screen model typed the words another way, and the whole run stopped."""
+    q = jobs.QUERY
+    for text in (q, q.lower(), q.upper(), q + "\n", q + "\r\n", "  " + q + " ", f'"{q}"', q[:7], q[7:], "\n"):
+        assert jobs.text_kind(text)[0], text
+    refused = {q + " lighthouse": "after", "the " + q: "before", "the " + q + " lighthouse": "before and after"}
+    for text, where in refused.items():
+        may, what = jobs.text_kind(text)
+        assert not may and what.endswith(where + " them") and "more characters" in what
+        assert q.casefold() not in what.casefold()  # the kind, never the text
+    may, what = jobs.text_kind("sam@example.com")
+    assert not may and what.startswith("other words (15 characters") and "sam" not in what
+    assert jobs.text_kind("") == (False, "no text")
+    h, real = hands(jobs)
+    h.new_job(True)
+    h.post([ev("text", text=q.lower() + "\n")])
+    assert h.typed == 1 and len(real.posted) == 1
+    with pytest.raises(jobs.Refused):
+        h.post([ev("text", text=q + " and more")])
+    assert h.refused == "text that is not the check's own: the check's words and 9 more characters after them"
+    h, real = hands(jobs)  # a job that types nothing
+    with pytest.raises(jobs.Refused):
+        h.post([ev("text", text=q)])
+    assert h.refused == "text in a job that types nothing" and real.posted == []
+
+
+def test_how_a_job_ended_is_kept_as_a_kind(jobs):
+    kind = jobs.ending_kind
+    assert kind("done", "", "yes", 1, "The menu is open.") == "done"
+    assert kind("stopped", "", "", 0, "") == "stopped" and kind("declined", "", "", 1, "x") == "declined"
+    assert kind("failed", "gave_up", "", 3, "Voxling stopped trying.").startswith("gave up")
+    assert kind("failed", "", "no", 2, "It could not confirm.") == "said done, and its own look at the end said no"
+    assert kind("failed", "", "", 0, "I cannot find a box with that name on this page.") == \
+        "said it cannot be done before any step"
+    assert kind("failed", "", "", 2, "There is no such link here.") == "said it cannot be done"
+    assert kind("failed", "", "", 0, "Which box do you mean?") == "asked something back before any step"
+    assert kind("failed", "", "", 0, "") == "ended as failed before any step"
 
 
 def test_a_job_has_a_limit_on_its_inputs(jobs):

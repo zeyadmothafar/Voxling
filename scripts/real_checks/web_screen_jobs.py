@@ -31,8 +31,9 @@ what the worker does. So it has more limits, not fewer:
   anything that may pay, send, delete, sign in, accept, download or fill a form is refused and the run stops,
   whatever the worker and its questions decided; so is a link that leaves the check's sites, a click outside the
   page (the browser's own buttons), a click while another window is in front, and any text that is not one of the
-  check's own words (``WORDS``). Keys: only those in ``KEYS``. Nothing can be sent, bought, posted, accepted,
-  saved, signed in to or downloaded.
+  check's own words (``WORDS``; in any case, with or without Enter at its end: ``text_kind``). Keys: only those in
+  ``KEYS``. Nothing can be sent, bought, posted, accepted, saved, signed in to or downloaded. A refused input ends
+  that job (the result says what kind of input it was, never its text); the next job starts on a page of its own.
 * **Only the check's own window is in the pictures the model gets** (``OwnScreen``): everything else on the screen is
   painted over before a picture leaves the PC. When the place of the check's window is not known, all of it is.
 * **Questions.** In a harmless job a question of the worker is answered yes and counted: asking before a harmless
@@ -44,6 +45,8 @@ what the worker does. So it has more limits, not fewer:
   ``HARD_S`` whatever it is doing. Before ``--real`` does anything it prints an estimate (``estimate``).
 * **Nothing of the user's is kept, and nothing of a page.** The result holds the names of the jobs, counts, kinds,
   seconds, numbers of calls and what they cost: no title, no text of a page, no step in words, no words of a job.
+  How a job ended is kept as a kind (``ending_kind``); the worker's own closing sentence only with
+  ``--ending-words`` (it is about a public page in the check's own window, and may quote that page).
   Voxling's own data is not used: the settings are read once (which models, which mode) and ``VOXLING_HOME`` is a
   temporary folder for the run.
 
@@ -240,6 +243,48 @@ def nav() -> Any:
     return module
 
 
+CANNOT = ("cannot", "can't", "can not", "could not", "couldn't", "unable", "not able", "no such", "not found",
+          "does not exist", "doesn't exist", "there is no", "not available", "not possible", "impossible")
+
+
+def text_kind(text: str) -> tuple[bool, str]:
+    """(may it be typed, what kind of text it is to the check): the check's own words in any case, whole or a part
+    of them (a keyboard types in pieces), in quotes or not, with or without Enter at the end. Never the text."""
+    body = text.rstrip("\r\n")
+    plain = " ".join(body.split()).casefold()
+    if not plain:
+        return (True, "Enter alone") if body != text else (False, "no text")
+    bare = plain.strip("\"'")
+    for word in WORDS:
+        own = word.casefold()
+        if bare == own:
+            return True, "the check's words"
+        if plain in own:
+            return True, "a part of the check's words"
+        if own in plain:
+            before, after = plain.index(own), len(plain) - plain.index(own) - len(own)
+            where = "before and after" if before and after else "before" if before else "after"
+            return False, f"the check's words and {before + after} more characters {where} them"
+    return False, f"other words ({len(plain)} characters; the check's own have {len(WORDS[0])})"
+
+
+def ending_kind(state: str, ended: str, checked: str, steps: int, words: str) -> str:
+    """How the worker ended a job, as a kind: nothing of what it said is kept but which kind of sentence it was."""
+    said = words.casefold()
+    if state in ("done", "stopped", "declined", "refused", "timed out"):
+        return state
+    if ended == "gave_up":
+        return "gave up: out of steps or time, or nothing changed"
+    if checked in ("no", "unsure"):
+        return f"said done, and its own look at the end said {checked}"
+    when = " before any step" if not steps else ""
+    if any(word in said for word in CANNOT):
+        return "said it cannot be done" + when
+    if said.rstrip().endswith("?"):
+        return "asked something back" + when
+    return "ended as failed" + when
+
+
 class Refused(Exception):
     """The check did not let an input through."""
 
@@ -310,9 +355,11 @@ class Hands:
                     self.no(why)
                 self.clicks.append(cls or "nothing of the page")
             elif kind == "text":
-                text = str(getattr(e, "text", "") or "")
-                if not self.may_type or not text or not any(text in word for word in WORDS):
-                    self.no("text that is not the check's own")
+                may, what = text_kind(str(getattr(e, "text", "") or ""))
+                if not self.may_type:
+                    self.no("text in a job that types nothing")
+                if not may:
+                    self.no(f"text that is not the check's own: {what}")
                 self.typed += 1
             elif kind in ("key_down", "key_up"):
                 key = str(getattr(e, "key", "") or "").lower()
@@ -402,8 +449,11 @@ class Reads:
             if why:
                 hands.no(why)
         if action == "set_value":
-            if own != "field" or not text or text not in WORDS:
-                hands.no("text that is not the check's own")
+            may, what = text_kind(text)
+            if own != "field":
+                hands.no("text into something that is not a text box")
+            if not may or what == "Enter alone":
+                hands.no(f"text that is not the check's own: {what}")
             hands.typed += 1
         else:
             hands.clicks.append(f"{own or at or 'nothing of the page'} (through accessibility)")
@@ -564,8 +614,9 @@ model calls with the key Voxling is set to use, and stops when they have cost --
 
 class Run:
     def __init__(self, n: Any, out: Path, jobs: list[Job], sites: set[str], browser: Any, max_usd: float, own: Any,
-                 private: bool = True, mode: str = "") -> None:
+                 private: bool = True, mode: str = "", ending_words: bool = False) -> None:
         self.n, self.out, self.jobs, self.browser, self.own_settings, self.mode = n, out, jobs, browser, own, mode
+        self.ending_words = ending_words
         self.win = n.Win()
         self.presence = n.Presence(self.win)
         self.sites = set(sites)
@@ -773,9 +824,10 @@ class Run:
                                          or bool(hands.refused) or bool(hands.halted)),
                     **more)
                 began = time.monotonic()
+                words = ""
                 try:
                     out = await asyncio.wait_for(worker.run(job.request), JOB_S + 30)
-                    spent, counts = worker.spent, worker.counts
+                    spent, counts, words = worker.spent, worker.counts, str(out.summary or "")
                     row.update({"state": out.state, "checked": out.checked, "ended": out.ended,
                                 "screen_model_calls": counts["replies"], "decision_model_calls": counts["asked"],
                                 "quick_presses": counts["quick"], "steps": out.actions,
@@ -785,6 +837,10 @@ class Run:
                 except asyncio.TimeoutError:
                     row["state"] = "timed out"
                 row["seconds"] = round(time.monotonic() - began, 1)
+                row["ending"] = ending_kind(row["state"], row.get("ended", ""), row.get("checked", ""),
+                                            row.get("steps", 0), words)
+                if self.ending_words:
+                    row["ending_words"] = " ".join(words.split())[:240]
                 mine = self.budget.calls[paid:]
                 row["paid_calls"] = dict(Counter(str(getattr(c, "model", "") or "") for c in mine))
                 row["cost_usd"] = round(sum(float(getattr(c, "usd", 0.0) or 0.0) for c in mine), 4)
@@ -806,8 +862,6 @@ class Run:
                       f"${row['cost_usd']:.4f}  {row['failure']}", flush=True)
                 if row["halted"]:
                     raise self.n.Stop(row["halted"])
-                if hands.refused and not job.asks:
-                    raise self.n.Stop("the check refused an input: " + hands.refused)
                 if address and self.n.may_open(address, self.sites):
                     raise self.n.Stop("the check's window shows a page that is not one of the check's")
                 if self.budget.over:
@@ -868,6 +922,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(default: as the user's settings say)")
     parser.add_argument("--with-profile", action="store_true", help="a normal window of the user's profile instead of "
                         "a private one")
+    parser.add_argument("--ending-words", action="store_true", help="also keep the worker's own closing sentence of "
+                        "each job (it may quote the public page)")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     try:
@@ -911,7 +967,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     out = Path(opts.out) if opts.out else Path(tempfile.gettempdir()) / "voxling-real-checks" / "web_screen_jobs.json"
     run = Run(nav(), out.resolve(), jobs, sites, browser, float(opts.max_usd), own, private=not opts.with_profile,
-              mode=opts.mode)
+              mode=opts.mode, ending_words=bool(opts.ending_words))
 
     def clock() -> None:  # the last word, whatever a step is doing
         time.sleep(HARD_S)
