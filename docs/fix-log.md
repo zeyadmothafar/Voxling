@@ -50,7 +50,7 @@ Tests: `tests/test_mac_videos.py`, and more in `tests/test_mac_drafts.py` and `t
 ---
 
 ## 2026-12-30: Voxling asked four times for steps that changed nothing
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for the skills, the voice, the microphone and the windows (drawn off screen); not tried in a real conversation.
+Status: Fixed and merged, in version 0.6.8. An independent review of the first version found eight faults (one serious: some lines that meant no were taken as a yes to a sensitive question); all eight are fixed and tested. Tested with stand-ins for the skills, the voice, the microphone and the windows; not tried in a real conversation with a real microphone.
 
 **Seen.** While a demo was filmed in Arabic, Voxling asked "may I make these five images?" once and "may I watch and summarize this
 video?" three times within six minutes. None of those steps changes anything on the PC or sends anything to anyone.
@@ -65,27 +65,64 @@ again and again.
   accounts, passwords and keys, installing, running programs, ending an app or the session, clicking in apps, connected apps, local
   addresses, "Ask first" apps, and anything without a kind. The table is in `docs/always-allow.md`; a test reads the source and fails
   when a question has no kind.
-- To a question of the first two kinds the card shows a third button, **Always allow**, and "yes, always" is understood in English,
-  Arabic, Spanish, French and Dutch by the same rules as a plain yes. Voxling then says once what it will no longer ask and where to
-  change it.
-- "Always" said to any other question is a yes for that once, and Voxling says in one sentence that this kind always asks.
+- To a question of the first two kinds the card shows a third button, **Always allow**. Pressing it gives the permission, and Voxling
+  says once what it will no longer ask and where to change it. "Yes, always" is understood in English, Arabic, Spanish, French and
+  Dutch as a yes to the step; Voxling then asks about the permission itself, in the app's own voice, and only a yes to that gives it.
+- Any other question is judged exactly as before this work. "Always" words change nothing about it.
 - Settings > Safety has a list, "Done without asking", with "Ask again" for each and "Ask again for everything". Stored per kind in the
   settings file with a version; an entry for a sensitive kind in an edited file is dropped when the file is read.
-- Guard rails: at most 8 images or 3 videos per request on a standing permission; a subscriber is asked again when 90 % of the month's
-  allowance is used; a permission is for one service (Voxling's, or the user's own key at one provider); private mode pauses them;
-  Practice gives none; blocked and "Ask first" apps keep their rules.
-- Only the user can grant one: the button, or their own line answering the question just asked. The model's tools carry no "always",
-  words on a screen or page are never judged, and a line is not taken as "always" when Voxling's own voice said such words around the
-  question.
-- One request asks at most once per kind, and a job that is known to need images and a summary asks once for both. The log counts the
+- Guard rails: at most 8 images or 3 videos per request on a standing permission, and at most 16 images in ten minutes or 24 in an
+  hour (6 and 9 videos); a subscriber is asked when 90 % of the month's allowance is used, or when the allowance cannot be checked; a
+  permission is for one service (Voxling's, or the user's own key at one provider); private mode pauses them; Practice gives none;
+  blocked and "Ask first" apps keep their rules.
+- Only the user can grant one: the button, or a yes to Voxling's own question. The model's tools carry no "always" and cannot answer
+  that question, words on a screen or page are never judged, and a line is not taken as "always" when Voxling's own voice said such
+  words around the question or when it was begun before the card came up.
+- A plain yes covers the call it was asked for. A job that is known to need several images and a summary says so in numbers on its
+  first question ("Making images (5), Watching and summarizing videos (1)"), and the yes covers exactly those. The log counts the
   questions of each request.
-- The receipt and History say "Done without asking: you allowed this for good" on such a step.
+- The receipt and History say "Done without asking: you allowed this for good" on such a step, and "Started without asking" on one
+  that failed.
 
-**Not done.** The look-ahead ("this request also needs…") works in voice conversations, where the worker's reply names its steps; a typed
-request still asks kind by kind (once each). A bare "always" said in a second line, after the yes, is not taken.
+**Fixed after an independent review (30 Dec 2026).** The first version had eight defects; each was reproduced, fixed and given a test
+in `tests/test_standing.py`.
+1. High: a pending send, delete or command ran on "ok, don't ask me again", "always confirm" or "always.", lines that were a no, a
+   change or no answer before. A question without the Always allow button is now judged by the old rules only.
+2. "Always." said to the model's own unrelated question gave the permission. A spoken "always" now gives nothing by itself: it needs
+   a yes beside it, and then Voxling asks its own question, which the app says itself.
+3. "Always confirm", "yes, as always", "oui toujours", "sure, I always do" gave the permission. The rules are strict now, and a
+   doubtful line is a plain yes for this once.
+4. A line begun before the card came up, but written out late, gave the permission. The start of the speech must now be heard after
+   the card.
+5. A yes to one image let seven more run in the same request. A yes now covers its own call, or exactly the numbers on its card.
+6. The bound of 8 was not held (22 images with 3 questions in one request; 32 with none over several lines). It now counts what the
+   request already made, and a second bound over time cannot be reset by a new line.
+7. With the subscriber's allowance not known, steps ran. Now Voxling reads it again first and asks when it still cannot tell.
+8. A step that ran on a permission and failed had no mark in the receipt. It has one now.
+
+**Fixed after the second review (30 Dec 2026).** The reviewer found all eight closed, and five new points around Voxling's own
+question. Each was reproduced, fixed and given a test in `tests/test_standing.py`.
+- A (medium). A yes-word beside words of the app's own sentence gave the permission ("OK, in settings"), and so did that sentence
+  itself when the microphone heard it ("You can change this…": "you can" is a yes), because the question counted as said while
+  "Shall I?" was still playing. Now the question is judged as an empty one, so only a yes on its own counts; the sentence was
+  reworded in five languages so that no part of it is a yes ("To change this later: Settings, then Safety."), and a test runs every
+  part of it through the answer rules; and it counts as said only when "Shall I?" has played.
+- B. A line begun before the second question still gave the permission when it was written out more than 3 s late. For this
+  question the user must be heard to begin after it; otherwise only the button gives it.
+- C. With no voice on the PC the user was told to "press Allow", a button that card does not have. It now says "press Always
+  allow", translated. A permission given with that card's button is stored as given by the button, not by voice.
+- D. A subscriber status with no usable number for what is used (missing, empty, text, not a real number) counted as nothing
+  used, and an inactive plan ran too. Both are "not known" now: Voxling asks.
+- E. "Yes, always" to an image or video question that offers no button (private mode, an unusually large request, an allowance
+  nearly used or unknown) ran nothing, and the voice gave a wrong reason. It is a yes for this once now, with the true reason.
+- "D'accord, ne me demande plus" was a yes with "always" where "ok, don't ask me again" was a no. A line with "don't ask me again"
+  never asks for the permission now, in any language; it is what the plain rules say (a no, or in French a change), so nothing runs.
+
+**Not done.** The numbers on the first card ("this request needs…") work in voice conversations, where the worker's reply names its
+steps; a typed request asks call by call. Voxling's own question about the permission is asked before the step runs, so a user who
+walks away after "yes, always" delays that step until the question runs out. Not tried with a real microphone.
 ## 2026-12-30: A meeting with two saved people asked for both email addresses again
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for the calendar, the mail programs and
-Outlook; not tried in a real calendar. The real-check script has a new step for it (`--people`) that was not run.
+Status: Fixed and merged, in version 0.6.8. Tested with stand-ins, and on 30 Dec in the real Google Calendar with `scripts/real_checks/google_calendar.py --people`: two made-up saved people, said in Arabic letters and in another Latin spelling, were both found in the list (the question was answered no: nothing saved, nobody invited). Not tried by voice.
 
 **Seen.** "I asked for a meeting with Sara and Ahmed although I have them saved in the people section with their emails but it asked me to
 enter emails again during the conversation."
@@ -131,7 +168,7 @@ compares exact words; it can use `names.stands_in`.
 
 Tests: `tests/test_names.py`, `tests/test_people_names.py`, `tests/test_recipients.py`, and the people step in `tests/test_real_check_google.py`.
 ## 2026-12-30: Asked for the text inside the pictures of a presentation, it was put in text boxes over them
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for PowerPoint and the image service; not tried with the real ones (`scripts/real_checks/poster_deck.py` is written for that and has not been run: it spends image credit).
+Status: Fixed and merged, in version 0.6.8. Tested with stand-ins, and on 30 Dec with the real image service and a real PowerPoint (`scripts/real_checks/poster_deck.py --real --arabic`): three poster slides came out, Arabic words in the pictures, three pictures in 12 s. Not tried by voice.
 
 **Seen.** Asked, in Arabic, for a presentation with a picture on every slide that takes the whole screen, with the text as part of the picture.
 Voxling first asked where to save the pictures, then asked for a yes, took 42 seconds for five pictures, and made a deck with full-screen
@@ -179,9 +216,7 @@ Tests: `tests/test_poster.py`, `tests/test_deck_pictures.py`, and the changed `t
 
 ---
 ## 2026-12-30: A search opened an advert, "the first video" hit the browser's tab, and five news stories came back as four
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for the browser, YouTube, the web and
-the video service (`tests/test_web_navigation.py`, `tests/test_real_check_web_navigation.py`). YouTube's own page data was read from the
-real site once, without a browser. Not tried in a real browser: `scripts/real_checks/web_navigation.py` is written for that and was not run.
+Status: Fixed and merged, in version 0.6.8. Tested with stand-ins, and on 30 Dec in a real, private browser window (`scripts/real_checks/web_navigation.py --real`): the first real video, the third result, a news site's top story and page two of a results list all came out; search and open of the first video took about 4 s. The video summary and the news replacement were not tried with the real services.
 
 **Seen.** In a spoken demo: (A) "the latest interview with ... on YouTube" opened the advert above the results. (B) Its summary failed with
 "Voxling's service is busy right now", and a second try was recorded as refused 1.8 s after the question, though the user had refused

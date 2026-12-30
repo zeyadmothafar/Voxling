@@ -20,16 +20,27 @@ from voxling.core.text import N_
 
 log = logging.getLogger("voxling.live.app_voice")
 
-GUARDED = ("command", "install", "pay", "credentials", "privacy")
+# "standing": Voxling's own question whether a kind of step shall run without asking from now on (``core.standing``).
+GUARDED = ("command", "install", "pay", "credentials", "privacy", "standing")
 _FROM_RISK = {"system": "command", "pay": "pay", "credentials": "credentials", "privacy": "privacy",
               "command": "command", "install": "install"}  # the safety gate's words for a step on the screen
 _FROM_FACTS = {"pay": "pay", "secret": "credentials"}  # a connected app's tool (``connections.policy.classify``)
 
+GUARDED_STANDING = "standing"
 LEAD = N_("Permission needed:")  # tr: said aloud by Voxling, then what it wants to do; as short as it can be
 # Not "Allow?": a microphone that hears it writes "Allow", which is a yes.
 TAIL = N_("Shall I?")  # tr: said aloud by Voxling at the end of its question; as short as it can be, and never a word that means yes
 TOO_LONG = N_("This is too long to read out. Read the card, and press Allow there if you want it.")  # tr: said aloud by Voxling; Allow is the button on the question card
 PRESS_ALLOW = N_("Voxling cannot take a spoken answer for this one. Read the card on the screen, and press Allow there if you want this.")  # tr: said aloud; Allow is the button on the question card
+# The same for Voxling's own question about a standing permission: its card's yes is "Always allow".
+PRESS_ALWAYS = N_("Voxling cannot take a spoken answer for this one. Read the card on the screen, and press Always allow there if you want this.")  # tr: said aloud; Always allow is the button on the question card
+
+
+def press_sentence(kind: str) -> str:
+    """What the user hears when only a click answers a guarded question: it names the button its card has."""
+    return PRESS_ALWAYS if kind == "standing" else PRESS_ALLOW
+
+
 _QUOTED = re.compile("[\"\u201c\u00ab]\\s*(.+?)\\s*[\"\u201d\u00bb]")
 
 SPOKEN_MAX = 330  # characters of what will happen that are read out; more is read on the card
@@ -80,7 +91,7 @@ def words(request: dict, kind: str) -> tuple[list[tuple[str, str, str]], bool]:
         facts = say(LEAD)
         for part in _facts(request, say) if whole else ():
             facts += " " + " ".join(part.split()).rstrip(". ") + "."
-        out.append((lang, facts, say(TAIL) if whole else say(TOO_LONG)))
+        out.append((lang, facts, say(TAIL) if whole else say(PRESS_ALWAYS if kind == "standing" else TOO_LONG)))
     return out, whole
 
 

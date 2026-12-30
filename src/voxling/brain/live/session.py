@@ -4397,7 +4397,10 @@ class LiveSession:
                 heard, end = position() if callable(position) else (self.clock() - began, 0.0)
                 if end < ends - 0.05 or (self._voice_cut_at or 0.0) > began:
                     return "cut"  # stopped: the user spoke, or the service said so
-                if heard - (ends - total if callable(position) else 0.0) >= (length if whole else total):
+                # A question about a standing permission counts as said only when all of it was heard, its closing
+                # "Shall I?" included: a yes begun while that still plays is not an answer to it yet.
+                if heard - (ends - total if callable(position) else 0.0) >= (
+                        length if whole and pc.guarded != "standing" else total):
                     break
         except asyncio.CancelledError:  # answered on the card, or the conversation ends: the rest is not said
             if self._speaker_has_audio():

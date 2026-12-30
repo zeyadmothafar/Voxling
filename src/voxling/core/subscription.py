@@ -43,6 +43,11 @@ def _number(value: Any) -> float:
     return v if math.isfinite(v) and v > 0 else 0.0
 
 
+def _is_number(value: Any) -> bool:
+    """A real, finite number that is not below zero (never True or False, never text that only looks like one)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
 @dataclass(frozen=True)
 class FirstDays:
     """The first days of a new plan: only a part of the month can be used until the rest opens."""
@@ -91,6 +96,9 @@ class SubscriptionStatus:
     by_kind: Mapping[str, float] = field(default_factory=dict)
     first_days: FirstDays | None = None  # only in the first days of a new plan
     ends_at: datetime | None = None  # the plan was cancelled: it works until then and does not renew (UTC)
+    # False when the backend's reply gave no usable number for what is used (missing, null, text, not finite): the
+    # share above is then 0 only for want of one, and nothing may run on it without asking (``core.standing``).
+    used_known: bool = True
 
     @property
     def last_month(self) -> bool:
@@ -135,7 +143,8 @@ class SubscriptionStatus:
         shares = {str(k)[:40]: min(1.0, _number(v)) for k, v in by_kind.items() if _number(v) > 0}
         return cls(plan=plan.strip()[:60], used_share=min(1.0, _number(data.get("used_percent")) / 100), resets_on=resets,
                    active=data.get("active", True) is not False, can_manage=data.get("can_manage") is True, by_kind=shares,
-                   first_days=FirstDays.from_json(data.get("first_days")), ends_at=moment(data.get("ends_at")))
+                   first_days=FirstDays.from_json(data.get("first_days")), ends_at=moment(data.get("ends_at")),
+                   used_known=_is_number(data.get("used_percent")))
 
 
 def hours_left(status: SubscriptionStatus, share_per_hour: float | None) -> float | None:
@@ -205,6 +214,7 @@ class Subscription:
         self._status: SubscriptionStatus | None = None
         self._key = ""
         self._at = -math.inf
+        self._status_at = -math.inf  # when the held status itself was read (a fetch that failed keeps the old one)
         self._busy = False
         self._problem: ProviderError | None = None
 
@@ -223,6 +233,16 @@ class Subscription:
         """A status just fetched for ``key`` (the check of a key being saved)."""
         with self._lock:
             self._status, self._key, self._at, self._problem = status, key.strip(), self.clock(), None
+            self._status_at = self._at
+
+    def known(self, secrets: Any = None) -> tuple[SubscriptionStatus | None, float]:
+        """(the last status for the key saved now, how many seconds ago the service gave it). ``(None, inf)`` when
+        none is held. A fetch that failed leaves the older status standing, and its age keeps growing."""
+        key = voxling_key(secrets) if secrets is not None else self._key
+        with self._lock:
+            if not key or key != self._key or self._status is None:
+                return None, math.inf
+            return self._status, max(0.0, self.clock() - self._status_at)
 
     def cached(self, secrets: Any = None) -> SubscriptionStatus | None:
         """The last status, for the key saved now (None after the key changed or went)."""
@@ -238,6 +258,7 @@ class Subscription:
         if not key:
             with self._lock:
                 self._status, self._key, self._at, self._problem = None, "", -math.inf, None
+                self._status_at = -math.inf
             if done is not None:
                 done(None)
             return
@@ -267,6 +288,7 @@ class Subscription:
                 self._busy = False
                 if status is not None or key != self._key or getattr(problem, "code", "") == "voxling_key_unknown":
                     self._status = status  # otherwise the last one stands: the service could not be asked
+                    self._status_at = self.clock() if status is not None else -math.inf
                 self._problem = problem
                 self._key, self._at = key, self.clock()
                 status = self._status
