@@ -17,6 +17,10 @@ draft releases only.
   look: how far down the page is, how many links, buttons and fields it has, and its
   things by name and kind, also those that are scrolled out of view, what the job names
   first. Before, it had the picture and a short list of what was in view.
+- A control of a web page that the on-screen worker chose is scrolled into view in one
+  step, checked for anything lying over it, and pressed with one real click; text goes
+  into a field of a page by a real click and the keyboard, and is read back. A scroll in a
+  browser moves the page in one step by its own position instead of wheel steps.
 - Pressing and typing on a web page by the page's structure (`web.press`, `web.type`)
   stay switched off, and that route is parked: pressing and typing on web pages is the
   on-screen worker's. What was changed before it was parked: a control of a page is

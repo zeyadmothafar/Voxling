@@ -65,6 +65,32 @@ what was built and proven for reading pages. `web.press` and `web.type` stay swi
   *The real measure will show:* how long the reading adds to each look on real pages, and whether the model chooses from the
   list instead of the picture.
 
+**Piece 3: a press, typed text and a scroll the way that works on a real page** (`brain/screen_worker.py`).
+- *Before:* points 5, 6 and 7 above: wheel steps, a press through UI Automation that never asked what lies over the control,
+  a field's value set from outside.
+- *Now, for a control of the page that the model chose from the list* (a `p` line, or a line of the window's list that stands
+  on the page and is one of the page's own things): if it is out of view the page scrolls to it by the control's own "scroll
+  into view" (one step, no wheel, no keys), the page is read again and the control is found in it; then the page is asked
+  whether that control is what is at its middle (the hit test of the parked press, which asks twice because a Chromium page
+  answers the first time from what it knew). Covered, or not told: nothing is clicked and the model hears why. Free: one
+  click of the real mouse at its middle, through the executor like any click, so the gate, the questions and the modes apply.
+  What changed is then seen and told as after any step.
+- *Text into a field of the page:* the same real click into the field, the keyboard has to be seen in that very field, then
+  Ctrl+A and the text by keyboard, and the worker's own reading back of what the field holds (`brain/typed.py`). Nothing is set
+  from outside. Not seen in the field: nothing is typed.
+- *A scroll in a browser:* the page moves by its own scroll position in ONE step, however far the model asked (up to 30
+  screens), and the model is told from which percent to which, or that the page is at its end. The wheel is still used where
+  that is right: a sideways scroll, a point outside the page or over a list, a box or a slider that scrolls by itself, a held
+  button, and a page that gives no scroll position.
+- *What did not change:* a press through UI Automation stays for everything that is not a page's own button, link, tab, menu
+  item, checkbox, radio button or list box (the browser's own buttons, every other app). "In the background" without the
+  user's yes to the mouse keeps the old way for page controls too, and no new question about the mouse was added. A click the
+  model makes at a place of the picture goes as before.
+- *Proven by stand-ins only:* all of it (`tests/test_screen_web.py`): the stand-in page takes real mouse and keyboard events and
+  answers the hit test. **No real run has shown yet that a real click after the hit test works on a real page**, nor that the
+  elements the page reader gives are accepted by the executor's "is it still there" check (they come from the reader's own
+  UI Automation client; both run in the same threading model, so they should be). *The real measure will show* exactly these.
+
 ## 2026-12-30: The wheel was turned over whatever stood in the middle of a web page
 Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages; found by the third review by reading
 the code, not seen on a real page.

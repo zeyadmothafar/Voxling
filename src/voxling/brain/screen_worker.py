@@ -877,6 +877,12 @@ class ScreenWorker:
             return ActionResult(False, error="no_element", detail=f"There is no control {cid or '(none)'} in the list.")
         if action not in CONTROL_ACTIONS:
             return ActionResult(False, error="bad_command", detail=f"Unknown control action {action}.")
+        page = shot.page
+        if page is not None and self.pages is not None and page.holds(element) and action in (*_PICKS, "set_value"):
+            done = await self._on_page(shot, page, element, action, value)
+            if done is not None:
+                return done
+            shot = _with(shot, element)  # (the checks below look the control up in the window's list)
         # The safety gate judges it as the click or typing it stands for, through the executor's own checks
         # (the mode, the copy-only rule, the gate with the same context, the question, the mode again after it,
         # whether the control is still there). The command is built, never parsed from text: any quote or line
@@ -933,21 +939,87 @@ class ScreenWorker:
             return await self._type_into(shot, element, value)
         return result
 
-    async def _type_into(self, shot: Shot, box: Element, text: str) -> ActionResult:
+    async def _on_page(self, shot: Shot, page: Any, element: Element, action: str, value: str) -> ActionResult | None:
+        """A press or a typed value on a web page, the way that works on a real page: a real click at the control's
+        middle, after the page itself said that this control is what is at that point (a banner or a box may lie
+        over it); for text, a click into the field, then the keyboard, then a look at what the field holds. The
+        click and the keys go through the executor like any step, so its gate, its questions and the modes apply.
+
+        None: this step goes the way it always went (through the app's accessibility): the control is not one of
+        the page's own things, or the job runs "in the background" and the user has not allowed the mouse for it."""
+        thing = page.item(element)
+        typing = action == "set_value"
+        if thing is None or thing.role != ("field" if typing else thing.role) \
+                or (not typing and (thing.role not in page_view.CLICKED or value.strip())):
+            return None  # not one of the page's own things, or not one that a single click or typed text works
+        if self.settings.mode == "background" and not self.pointer_ok:
+            return None
+        with self._timed("look"):
+            free = await asyncio.to_thread(self.pages.on_top, page, thing)
+        if free is False:
+            log.info("screen job: a control of a web page is covered, or the page did not say; not clicked")
+            return ActionResult(False, error="failed", detail=COVERED)
+        there = _with(shot, thing)
+        if typing:
+            return await self._type_into(there, thing, value, real=True)
+        return await self._by_hand(there, *thing.center)
+
+    async def _scroll_page(self, shot: Shot, direction: str, args: dict) -> tuple[ActionResult, str] | None:
+        """A scroll of a web page in ONE step, by the page's own scroll position, however far it goes (the wheel
+        takes a step for every few lines, and a look after each). None: this scroll is the wheel's, as before: no
+        page, a page that does not say where it is, a sideways scroll, a point outside the page or over a thing
+        that scrolls by itself, or a held button."""
+        page = shot.page
+        if page is None or self.pages is None or page.place is None or direction not in ("up", "down") or self.hand.down:
+            return None
+        vx, vy, vw, vh = page.view
+        if vw <= 0 or vh <= 0:
+            return None
+        if "x" in args and "y" in args:
+            px, py = Hand._pt(shot, args["x"], args["y"])
+            if not (vx <= px < vx + vw and vy <= py < vy + vh):
+                return None
+            for e in (*_elements(shot), *page.items):
+                x, y, w, h = e.rect
+                if e.role in _OWN_SCROLL and e.n not in page.off and x <= px < x + w and y <= py < y + h \
+                        and w * h < 0.9 * vw * vh:  # (the page's own frame is as large as the page: that is the page)
+                    return None
+        ctx = self._ctx(shot)
+        stop = await self.executor.guard(Command("scroll", raw="scroll 0 1", dy=1), ctx, None) \
+            or await self._held_by_user(ctx)
+        if stop is not None:
+            return stop, ""
+        asked = float(args.get("magnitude_in_pixels") or 300)
+        scale = self._scale()
+        pixels = asked * shot.frame.height / scale if scale else asked
+        screens = max(0.1, min(PAGE_SCREENS, pixels / vh)) * (1 if direction == "down" else -1)
+        got = await asyncio.to_thread(self.pages.scroll, page, screens)
+        if "at" not in got:
+            return None
+        was, at = round(got["was"]), round(got["at"])
+        if abs(got["at"] - got["was"]) < 0.05:
+            end = "bottom" if direction == "down" else "top"
+            return ActionResult(True, via="uia-scroll"), f" (The page did not move: it is at its {end}, {at}% of its length.)"
+        log.info("screen job: a web page was scrolled in one step")
+        return ActionResult(True, via="uia-scroll"), f" (The page went from {was}% to {at}% of its length in one step.)"
+
+    async def _type_into(self, shot: Shot, box: Element, text: str, real: bool = False) -> ActionResult:
         """Put ``text`` into a text box with the mouse and keyboard: click it, and type over what it held. Nothing is
         typed before the keyboard is seen to be in that very box: keys that go anywhere else are shortcuts of the
-        app (a letter can archive a mail), and Ctrl+A there would select a whole page."""
-        r = await self.hand.click(shot, *box.center)
+        app (a letter can archive a mail), and Ctrl+A there would select a whole page. ``real``: the first click is
+        the real mouse's already (a field of a web page)."""
+        r = await (self._by_hand(shot, *box.center) if real else self.hand.click(shot, *box.center))
         if not r.ok:
             return r
         if not await self._keyboard_in(shot, box):
-            # A click made through the app's accessibility may put no keyboard there: the real mouse does.
-            r = await self.hand.press(shot, *box.center)
-            if r.ok:
-                r = await self.hand.release(shot, *box.center)
-            if not r.ok:
-                return r
-            if not await self._keyboard_in(shot, box):
+            if not real:
+                # A click made through the app's accessibility may put no keyboard there: the real mouse does.
+                r = await self.hand.press(shot, *box.center)
+                if r.ok:
+                    r = await self.hand.release(shot, *box.center)
+                if not r.ok:
+                    return r
+            if real or not await self._keyboard_in(shot, box):
                 return ActionResult(False, error="failed", detail=(
                     f'Voxling clicked into "{_short(box.name)}" and could not see the keyboard go into it, so it '
                     "typed nothing. Click into the box yourself, see that it has the keyboard, then type."))
@@ -1033,6 +1105,9 @@ class ScreenWorker:
                 return await self.run_command("press " + "+".join(names), shot), ""
             if n == "scroll":
                 d = str(args.get("direction") or "down")
+                fast = await self._scroll_page(shot, d, args)
+                if fast is not None:
+                    return fast
                 notches = max(1, min(15, round(float(args.get("magnitude_in_pixels") or 300) / 100)))
                 dx, dy = {"up": (0, -notches), "down": (0, notches), "left": (-notches, 0),
                           "right": (notches, 0)}.get(d, (0, notches))
@@ -1133,13 +1208,25 @@ class ScreenWorker:
         if stop is not None:
             return shot, None, stop.detail or stop.error
         began = time.monotonic()
+        page = shot.page
+        on_page = page is not None and self.pages is not None and e.n in page.own
         with self._timed("act"):
-            r = await asyncio.to_thread(self.elements.act, e, "scroll", "")
+            if on_page:
+                shown = await asyncio.to_thread(self.pages.show, page, e)
+                r = ActionResult(True, via="uia-scroll") if shown else \
+                    ActionResult(False, error="failed", detail="The page did not scroll to it.")
+            else:
+                r = await asyncio.to_thread(self.elements.act, e, "scroll", "")
         if not r.ok:
             return shot, None, r.detail or r.error
         self._hidden -= {cid}
         now = await self._own(shot, began)
-        there = _the_one(e, now)
+        if on_page:
+            there = now.page.again(e, page) if now.page is not None else None
+            if there is not None and not now.page.shown(there):
+                return now, None, "Voxling scrolled the page, and it is still out of view. Look at the picture."
+        else:
+            there = _the_one(e, now)
         if there is None:
             return now, None, "Voxling scrolled to it, but cannot tell it from the rest there. Look at the picture."
         log.info("screen job: a control was scrolled into view")
@@ -2009,6 +2096,12 @@ _KEY_ACTIONS = frozenset({"press_key", "key_down", "key_up", "hotkey"})
 _KEEPS_PICK = frozenset({"escape", "delete", "enter", "f2", "apps", "menu", "contextmenu", "shift", "ctrl", "alt"})
 READ_AGAIN_S = 0.4
 _GONE = "The screen changed and that element is gone or has moved."  # for the model, never shown
+# For the model, about a web page (never shown):
+COVERED = ("Not clicked: the page did not say that this control is what is at its place. Something may lie over it (a "
+           "banner, a box, a menu), or it is drawn another way. Look at the picture: close what covers it, or click "
+           "where you see it.")
+PAGE_SCREENS = 30.0  # the most screens one scroll of a web page goes
+_OWN_SCROLL = frozenset({"list", "tree", "combobox", "slider", "field", "document", "menu"})  # these take a scroll for themselves
 AGAIN_S = 1.0  # before a question to the screen model that broke off is asked once more
 NAMED_S = 1.5  # looking for the controls a job names outside the list: not found by then, the list has to do
 NAMED_WORDS = 6  # the job's longest words looked for
@@ -2047,6 +2140,23 @@ def _control_id(a: Action) -> str:
     if re.fullmatch(r"#?p\d+", cid):  # a thing of a web page, from the page's own part of the list
         return cid.lstrip("#")
     return "c" + cid.lstrip("#e") if cid and not cid.startswith("c") else cid
+
+
+def _with(shot: Shot, e: Element) -> Shot:
+    """The same look, with this thing of a web page among the window's controls: the executor's checks look a step's
+    control up there (its name is what the safety gate reads), and a page's own thing may not be in that list."""
+    import copy
+
+    table = shot.table
+    if table is not None and table.get(e.n) is not None:
+        return shot
+    out = copy.copy(shot)
+    out.table = ElementTable(elements=[*(table.elements if table is not None else ()), e],
+                             window=table.window if table is not None else shot.window,
+                             frame_seq=table.frame_seq if table is not None else shot.frame.seq,
+                             truncated=bool(table is not None and table.truncated),
+                             scrolls=bool(table is not None and table.scrolls))
+    return out
 
 
 def _press_key(e: Element) -> tuple:

@@ -154,6 +154,7 @@ class Window:
                Element(2, "button", "Reload", rect=(50, 40, 30, 30), screen_rect=(50, 40, 30, 30), actions=("invoke",)),
                Element(3, "field", "Address and search bar", "shop.example.com/tea", rect=(100, 40, 800, 30),
                        screen_rect=(100, 40, 800, 30), actions=("set_value",))]
+        els.append(Element(4, "document", self.page.title, rect=VIEW, screen_rect=VIEW))  # the page's own frame
         if self.listed:
             for t in self.page.things:
                 if t.secure or t.inner or not self.hands._shows(t):
@@ -390,3 +391,125 @@ def test_a_look_knows_a_thing_again_after_the_page_moved_and_the_thing_at_a_plac
     assert now.item(own) is there
     assert now.item(Element(9, "button", "Add", rect=(900, 500, 80, 30))) is None  # nothing of that name stands there
     assert "PageLook" in repr(now) and "Show more" not in repr(now)
+
+
+# --------------------------------------------------------------------------- piece 3: pressing, typing, scrolling
+
+
+def downs(m: Made) -> list[tuple[int, int]]:
+    """Where the real mouse button went down."""
+    out, at = [], (0, 0)
+    for e in m.mouse.events:
+        if e.kind.startswith("mouse") and e.x is not None:
+            at = (e.x, e.y)
+        if e.kind == "mouse_down":
+            out.append(at)
+    return out
+
+
+def test_a_thing_far_down_the_page_is_scrolled_to_in_one_step_and_pressed_with_a_real_click():
+    page = shop()
+    m = make(page, [[ctl("p:Show more")], [FINISH]])
+    out = m.go("show more of the teas")
+    assert out.state == "done"
+    assert m.hands.acts == [("Show more", "show")]  # the page's own "scroll into view": once, no wheel, no keys
+    assert m.mouse.wheel == 0
+    assert m.mouse.clicks == ["Show more"] and page.pressed == ["Show more"]  # ONE real click, on that button
+    assert downs(m) == [(40 + 150, 120 + 100 + 15)]  # at its middle, where it stands after the scroll
+    assert not [a for a in m.window.acts if a[1] != "scroll"]  # nothing was pressed through the window's accessibility
+    assert 'control(id=' in m.lists[1] and 'on button "Show more" -> done' in m.lists[1]
+    assert m.model.seen and len(m.lists) == 2  # one reply for the press, one to finish
+
+
+def test_a_control_that_something_lies_over_is_not_clicked_and_the_model_hears_why():
+    page = shop()
+    next(t for t in page.things if t.name == "Main menu").covered = True
+    m = make(page, [[ctl("p:Main menu")], [GIVE_UP]], listed=False)
+    m.go("open the main menu")
+    assert m.mouse.clicks == [] and page.pressed == [] and downs(m) == []
+    assert "did not work" in m.lists[1] and "Something may lie over it" in m.lists[1]
+
+
+def test_a_control_of_the_windows_own_list_that_stands_on_the_page_is_pressed_the_same_way():
+    page = shop()
+    m = make(page, [[ctl("c:Main menu", "expand")], [FINISH]])
+    out = m.go("open the main menu")
+    assert out.state == "done" and m.mouse.clicks == ["Main menu"] and page.pressed == ["Main menu"]
+    assert m.window.acts == []
+    # ... and covered, it is not clicked either.
+    page = shop()
+    next(t for t in page.things if t.name == "Main menu").covered = True
+    m = make(page, [[ctl("c:Main menu", "expand")], [GIVE_UP]])
+    m.go("open the main menu")
+    assert m.mouse.clicks == [] and m.window.acts == []
+
+
+def test_the_browsers_own_buttons_go_the_way_they_always_went():
+    page = shop()
+    m = make(page, [[ctl("c:Reload")], [GIVE_UP]])
+    m.go("reload the page")
+    assert m.window.acts == [("Reload", "invoke", "")] and m.mouse.clicks == []
+
+
+def test_text_goes_into_a_field_of_a_page_by_a_real_click_and_the_keyboard_and_is_read_back():
+    page = shop()
+    box = page.things[0]
+    box.typed_only = True
+    m = make(page, [[ctl("p:Search the shop", "set_value", "green tea")], [FINISH]], listed=False)
+    m2 = make(shop(), [[ctl("c:Search the shop", "set_value", "green tea")], [FINISH]])
+    for made, field in ((m, box), (m2, m2.page.things[0])):
+        out = made.go("search the shop for green tea")
+        assert out.state == "done", out.summary
+        assert made.mouse.clicks == ["Search the shop"]  # the click that puts the keyboard into it
+        assert made.mouse.typed == "green tea" and field.value == "green tea"
+        assert not [a for a in made.window.acts if a[1] == "set_value"]  # not set from outside: typed
+    assert "green tea" in m2.lists[1]  # what the box holds afterwards is told to the model
+
+
+def test_nothing_is_typed_when_the_keyboard_is_not_seen_in_the_field():
+    page = shop()
+    page.things[0].covered = False
+    m = make(page, [[ctl("c:Search the shop", "set_value", "green tea")], [GIVE_UP]])
+    m.mouse.post = lambda events: m.mouse.events.extend(events)  # a page whose box does not take the click
+    m.go("search the shop for green tea")
+    assert m.mouse.typed == "" and "typed nothing" in m.lists[1]
+
+
+def test_a_page_is_scrolled_in_one_step_by_its_own_position_however_far():
+    page = shop()
+    m = make(page, [[Action("scroll", {"direction": "down", "magnitude_in_pixels": 2400})],
+                    [Action("scroll", {"direction": "down", "magnitude_in_pixels": 9000})],
+                    [Action("scroll", {"direction": "down", "magnitude_in_pixels": 500})],
+                    [Action("scroll", {"direction": "up", "magnitude_in_pixels": 800, "x": 640, "y": 500})],
+                    [GIVE_UP]])
+    m.go("go down the page")
+    assert m.mouse.wheel == 0  # never the wheel
+    assert "The page went from 0% to 75% of its length in one step" in m.lists[1]  # three screens of 800 at once
+    assert "The page went from 75% to 100% of its length in one step" in m.lists[2]
+    assert "The page did not move: it is at its bottom, 100% of its length" in m.lists[3]
+    assert "The page went from 100% to 75% of its length in one step" in m.lists[4]
+    assert "The page is at 75% of its length" in m.lists[4]
+
+
+def test_a_scroll_that_is_not_the_pages_is_the_wheels_as_before():
+    # Sideways, over the browser's own bar, over a list that scrolls by itself, and a page that gives no position.
+    for args, kw in (({"direction": "right", "magnitude_in_pixels": 300}, {}),
+                     ({"direction": "down", "magnitude_in_pixels": 300, "x": 400, "y": 50}, {}),
+                     ({"direction": "down", "magnitude_in_pixels": 300}, {"pattern": False})):
+        m = make(shop(), [[Action("scroll", args)], [GIVE_UP]], **kw)
+        m.go("scroll")
+        assert m.mouse.wheel >= 1 and m.page.top == 0, args
+    page = shop()
+    page.add("list", "Reviews", 200, x=700, w=400, h=300)
+    m = make(page, [[Action("scroll", {"direction": "down", "magnitude_in_pixels": 300, "x": 800, "y": 400})], [GIVE_UP]])
+    m.go("scroll the reviews")
+    assert m.mouse.wheel >= 1 and page.top == 0
+
+
+def test_in_the_background_without_the_mouse_a_page_press_goes_the_way_it_always_went():
+    page = shop()
+    m = make(page, [[ctl("c:Main menu", "expand")], [FINISH]], mode="background", policy="ask")
+    out = m.go("open the main menu")
+    assert out.state == "done" and m.mouse.clicks == [] and downs(m) == []
+    assert m.window.acts == [("Main menu", "expand", "expand")]
+    assert m.events.confirms == []  # and no question about the mouse was added
