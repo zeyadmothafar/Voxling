@@ -595,8 +595,22 @@ class FakeWord:
 _PLACES = {1: (48, 30, 864, 100), 3: (72, 170, 816, 120), 2: (48, 140, 864, 360), 4: (120, 300, 720, 80)}
 
 
+class FakeTags:
+    """PowerPoint's tags: names in capitals, "" for one that is not there, Add replaces."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    def Add(self, name, value):
+        self.values[str(name).upper()] = str(value)
+
+    def Item(self, name):
+        return self.values.get(str(name).upper(), "")
+
+
 class FakePptText:
     def __init__(self, kind=None, place=(0, 0, 100, 40)):
+        self.Tags, self.Visible = FakeTags(), office._MSO_TRUE
         self.Name = "Text placeholder" if kind else "Text box"
         self.Type = office._MSO_PLACEHOLDER if kind else 17
         self.PlaceholderFormat = SimpleNamespace(Type=kind)
@@ -618,6 +632,7 @@ class FakePptPicture:
         self._width, self.Height = width, height
         self.LockAspectRatio = office._MSO_FALSE
         self.Name, self.Left, self.Top = "Picture", 0, 0
+        self.Tags, self.Visible, self.AlternativeText = FakeTags(), office._MSO_TRUE, ""
 
     @property
     def Width(self):
@@ -631,7 +646,8 @@ class FakePptPicture:
 
 
 class FakePptShapes(Collection):
-    picture_size = (1200, 600)  # what PowerPoint makes of the next picture, before any scaling
+    picture_size = (1200, 600)  # what PowerPoint makes of the next picture, before any scaling (None: the file's own)
+    picture_class = FakePptPicture
 
     def __init__(self, layout):
         kinds = {office._PP_LAYOUT_TITLE: (3, 4), office._PP_LAYOUT_TEXT: (1, 2),
@@ -647,7 +663,12 @@ class FakePptShapes(Collection):
         return shape
 
     def AddPicture(self, path, link, save, left, top, width, height):
-        picture = FakePptPicture(*self.picture_size)
+        size = self.picture_size
+        if size is None:  # as PowerPoint does: the file's own size, in points
+            with Image.open(path) as image:
+                size = (image.width * 0.75, image.height * 0.75)
+        picture = self.picture_class(*size)
+        picture.path = path
         picture.Delete = lambda: self.items.remove(picture)
         self.items.append(picture)
         self.pictures.append((path, link, save, left, top, width, height, picture))
@@ -656,6 +677,13 @@ class FakePptShapes(Collection):
 
 def _fake_background():
     return SimpleNamespace(Fill=SimpleNamespace(Solid=lambda: None, ForeColor=SimpleNamespace(RGB=None)))
+
+
+def _fake_notes():
+    """A slide's notes page: the slide's picture, then the box the notes are written in."""
+    return SimpleNamespace(Shapes=Collection([SimpleNamespace(Type=office._MSO_PLACEHOLDER,
+                                                              PlaceholderFormat=SimpleNamespace(Type=1),
+                                                              HasTextFrame=office._MSO_FALSE), FakePptText(2)]))
 
 
 class FakePowerPoint:
@@ -679,7 +707,8 @@ class FakePowerPoint:
                 class Slides(Collection):
                     def Add(self, index, layout):
                         slide = SimpleNamespace(layout=layout, Shapes=FakePptShapes(layout), SlideIndex=index,
-                                                Background=_fake_background(), FollowMasterBackground=office._MSO_TRUE)
+                                                Background=_fake_background(), FollowMasterBackground=office._MSO_TRUE,
+                                                Tags=FakeTags(), NotesPage=_fake_notes())
                         slide.Delete = lambda: slides.remove(slide)
                         slides.insert(index - 1, slide)
                         return slide
@@ -1496,7 +1525,7 @@ def test_powerpoint_update_revises_the_open_deck_and_preserves_unedited_content(
         for shape in slide.Shapes.Placeholders:
             para = shape.TextFrame.TextRange.ParagraphFormat
             assert para.TextDirection == office._PP_DIRECTION_RTL and para.Alignment == office._PP_ALIGN_RIGHT
-    assert original_picture in goals.Shapes.items and not hasattr(original_picture, "AlternativeText")
+    assert original_picture in goals.Shapes.items and original_picture.AlternativeText == ""  # not touched
     master = deck.Designs.Item(1).SlideMaster
     assert master.Theme.ThemeColorScheme.Colors(5).RGB == 0x007CF5
     assert cover.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text == "Keep"

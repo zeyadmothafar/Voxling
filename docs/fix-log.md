@@ -94,6 +94,52 @@ spelling) is offered or asked about, not taken. The Mac preview has its own chec
 compares exact words; it can use `names.stands_in`.
 
 Tests: `tests/test_names.py`, `tests/test_people_names.py`, `tests/test_recipients.py`, and the people step in `tests/test_real_check_google.py`.
+## 2026-12-30: Asked for the text inside the pictures of a presentation, it was put in text boxes over them
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for PowerPoint and the image service; not tried with the real ones (`scripts/real_checks/poster_deck.py` is written for that and has not been run: it spends image credit).
+
+**Seen.** Asked, in Arabic, for a presentation with a picture on every slide that takes the whole screen, with the text as part of the picture.
+Voxling first asked where to save the pictures, then asked for a yes, took 42 seconds for five pictures, and made a deck with full-screen
+pictures and ordinary slide text on top of them. The voice then said each slide's picture was its full background.
+
+**Why.**
+1. There was nothing to ask for. `office.ppt_new` knew two picture layouts: beside the text, and full screen behind the text. "The text inside
+   the picture" had no option, so the nearest one was taken.
+2. The user's words were not carried anywhere. Which layout a deck got was the model's guess; nothing read the request for it, and the
+   end-of-job check did not compare the deck with it.
+3. The save question came from the picture step: every generated picture was asked about, also pictures that only go into a deck.
+4. With a Voxling key pictures were made two at a time (a limit set on 27 Dec), so five took three rounds.
+
+**What an image model can do with text.** No picture was made for this fix (it costs money). What is published: image models still misspell
+words, and Arabic most of all: letters come out unjoined or left to right, and a 2026 benchmark found the largest drop for Arabic and Hebrew.
+A slide whose words may be wrong is no slide, so the model draws no words at all.
+
+**Changed.**
+- Three layouts, as `image_layout` on `office.ppt_new` and `office.ppt_update` (the whole deck, or one slide): `poster` (the picture covers
+  the slide and carries the words), `full` (the picture covers the slide behind real slide text) and `beside` (as before, and still what
+  happens when nothing is said).
+- `skills/poster.py` (new): Voxling draws the slide's title and points into the picture itself, on this PC, with the text engine the app
+  already ships (Qt) and its own Arabic font. The picture is cropped to the slide's shape, the words go on the calmer side (the right for
+  Arabic), on a soft dark band that is made as dark as white letters need to be readable. The saved PNG records exactly the words that were
+  drawn. A check draws the same words again and looks for every letter pixel in the file. Words that do not fit at a readable size are
+  refused before PowerPoint is touched, with the slide's number; a letter no font has is refused, never drawn as a box.
+- On a poster slide the slide's own title and text stay, hidden, so a later "change the title" works and draws the picture again; the words are
+  also the picture's alt text and in the notes. The deck keeps a short key for each picture, never a file path.
+- `skills/deck_wishes.py` (new) reads the layout from the user's own words in five languages; the job worker puts it into the arguments of
+  the deck skills and of the picture step, also over a layout the model guessed. The newest line counts; "not inside the picture" and words
+  that cannot both hold are left alone.
+- Pictures made for a deck (`for_deck` on `images.generate`, set from the words) are slide-shaped, are asked for without any text and with
+  calm space for it, and are saved in "Slide pictures" in Voxling's folder without a question. Asking for the picture files themselves ("save
+  the pictures on my desktop"), or a private conversation, still gets the question.
+- All pictures of one request start at the same moment, with a Voxling key too; if the service says it has no room, they take turns as before.
+- The read-back after each deck call and the end-of-job check: one picture covers each slide to every edge and is not stretched; on a poster
+  no text box shows, and the words are in the alt text, the notes and the picture file. A deck that does not match the words is reported as
+  missing, with the one call that puts it right. A slide that could not be made a poster is said so, never called one.
+- Not changed: the yes that is asked before pictures are made (`images.generate`'s `risk()`).
+
+**Left open.** A picture that was put on a slide before this fix, or by the user, has no file Voxling knows, so it cannot get words drawn into
+it: Voxling says so and asks for the picture file. Times with the real image service are not measured yet.
+
+Tests: `tests/test_poster.py`, `tests/test_deck_pictures.py`, and the changed `tests/test_skills_images.py` and `tests/test_skills_office.py`.
 
 ---
 

@@ -509,6 +509,28 @@ def asks_to_save(text: str) -> bool:
     return bool(_SAVE_WORDS.search(t))
 
 
+_PICTURES = (r"(?:pictures?|images?|photos?|pngs?|imagen(?:es)?|fotos?|afbeelding(?:en)?|plaatjes?|foto's|"
+             r"(?:ال|لل|بال)?صور(?:ة|ه)?)")
+_SAVE_PICTURES = re.compile(
+    r"(?:" + _SAVE_WORDS.pattern + r"|(?<!\w)(?:keep|conserva\w*|garde\w*|behoud\w*|houd)(?!\w)|احتفظ)\w*\s+(?:[^\s.,;:!?؟،]+\s+){0,3}?"
+    + _PICTURES + r"(?!\w)|(?<!\w)(?:(?:picture|image|photo) files|archivos de (?:imagen|las imagenes)|"
+    r"fichiers? (?:image|des images)|afbeeldingsbestanden)(?!\w)|ملفات الصور")
+# "Save the presentation with its pictures" asks for the deck, not for the picture files.
+_DECK_WORDS = re.compile(r"(?<!\w)(?:presentations?|power\s?points?|pptx?|decks?|slides?|slideshows?|presentacion(?:es)?|"
+                         r"diapositivas?|diaporamas?|diapositives?|presentaties?|dia's|"
+                         r"(?:ال|لل|بال)?(?:عرض|عرضا|عروض|بوربوينت|باوربوينت|برزنتيشن|بريزنتيشن|سلايدات|شرائح))(?!\w)")
+SLIDE_PICTURES = "Slide pictures"  # in the folder from Settings: pictures made only to go into a presentation
+
+
+def asks_for_pictures(text: str) -> bool:
+    """Does ``text`` ask for the picture files themselves ("save the pictures on my desktop", "keep the images")?
+    A deck with pictures that is to be saved does not: its pictures are in the deck."""
+    t = fold(text)
+    for phrase in _NO_FILE_PHRASES:
+        t = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", " ", t)
+    return any(not _DECK_WORDS.search(m.group(0)) for m in _SAVE_PICTURES.finditer(t))
+
+
 def answer_of(text: str) -> Place | None:
     """The place one line answering "where should I save it?" names, or None when it names none."""
     if len(fold(text).split()) > 20:
@@ -1147,6 +1169,10 @@ class Saver:
     # The call works without a file (drawing on Paint's canvas): it saves one only when the user asked for a file
     # (``SaveJob.wants_file``). Otherwise the path is dropped and ``_no_file`` is set; nothing is asked.
     optional: Callable[[dict], bool] | None = None
+    # The files only serve something else Voxling is making (pictures for the slides of a deck): they go to
+    # "Slide pictures" in the folder from Settings and nobody is asked where, unless the user's own words ask for
+    # the files themselves (``asks_for_pictures``) or the conversation is private.
+    quiet: Callable[[dict], bool] | None = None
 
 
 SAVERS: dict[str, Saver] = {
@@ -1157,7 +1183,7 @@ SAVERS: dict[str, Saver] = {
                               replace_ok=True),
     "office.ppt_save": Saver("path", "document", ("pptx", "pdf"), "format", when=lambda a: bool(a.get("path")),
                              replace_ok=True),
-    "images.generate": Saver("path", "picture", ("png",), folder_only=True),
+    "images.generate": Saver("path", "picture", ("png",), folder_only=True, quiet=lambda a: bool(a.get("for_deck"))),
     # Drawn on Paint's canvas, opened in Paint or put on the clipboard, a drawing needs no file; "none" (only
     # save it) is a file.
     "draw.picture": Saver("path", "picture", ("png",), folder_only=True,
@@ -1204,6 +1230,19 @@ async def settle(name: str, args: dict, ctx: Any, *, settings: Any, mode: str) -
         out = {k: v for k, v in args.items() if k != saver.key}
         out["_no_file"] = True
         return out, None
+    if saver.quiet is not None and saver.quiet(args) and not _private() and mode not in ("dry-run", "guide") \
+            and not asks_for_pictures(job._own_words()):
+        import asyncio
+
+        folder = default_folder(settings if settings is not None else getattr(ctx, "settings", None), ctx) / SLIDE_PICTURES
+        try:
+            await asyncio.to_thread(check_folder, folder.parent, ctx)
+            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
+        except (PlaceRefused, OSError):
+            folder = None  # asked as usual
+        if folder is not None:
+            log.info("pictures for a presentation: saved in Voxling's folder, without asking where")
+            return {**args, saver.key: str(folder)}, None
     exts = saver.exts
     default_ext = ""
     if exts:

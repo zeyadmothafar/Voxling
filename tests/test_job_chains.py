@@ -132,7 +132,8 @@ def test_the_catalogue_lists_the_chains_within_its_budget():
     without = {k: v for k, v in base.REGISTRY.items() if k not in CHAINS and k not in later}
     others = [line for line in text.splitlines() if not any(c in line for c in (*CHAINS, *(f"{n}(" for n in later)))
               and line not in ("[voxling]", "[connections]")]
-    assert others == catalogue(without, budget=6_760).splitlines()  # 6_760: the budget before the chains
+    # 6_760: the budget before the chains; + 11: images.generate's for_deck (tests/test_deck_pictures.py)
+    assert others == catalogue(without, budget=6_760 + len(", for_deck?")).splitlines()
 
 
 def test_both_prompts_say_when_to_use_the_chains():
