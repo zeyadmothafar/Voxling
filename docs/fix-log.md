@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-30: Voxling asked four times for steps that changed nothing
-Status: Fixed. The first version is merged into the local main; the fixes after its review are on the branch, not merged yet. Tested with stand-ins for the skills, the voice, the microphone and the windows (drawn off screen); not tried in a real conversation.
+Status: Fixed and merged, in version 0.6.8. An independent review of the first version found eight faults (one serious: some lines that meant no were taken as a yes to a sensitive question); all eight are fixed and tested. Tested with stand-ins for the skills, the voice, the microphone and the windows; not tried in a real conversation with a real microphone.
 
 **Seen.** While a demo was filmed in Arabic, Voxling asked "may I make these five images?" once and "may I watch and summarize this
 video?" three times within six minutes. None of those steps changes anything on the PC or sends anything to anyone.
@@ -68,8 +68,7 @@ in `tests/test_standing.py`.
 steps; a typed request asks call by call. Voxling's own question about the permission is asked before the step runs, so a user who
 walks away after "yes, always" delays that step until the question runs out. Not tried with a real microphone.
 ## 2026-12-30: A meeting with two saved people asked for both email addresses again
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for the calendar, the mail programs and
-Outlook; not tried in a real calendar. The real-check script has a new step for it (`--people`) that was not run.
+Status: Fixed and merged, in version 0.6.8. Tested with stand-ins, and on 30 Dec in the real Google Calendar with `scripts/real_checks/google_calendar.py --people`: two made-up saved people, said in Arabic letters and in another Latin spelling, were both found in the list (the question was answered no: nothing saved, nobody invited). Not tried by voice.
 
 **Seen.** "I asked for a meeting with Sara and Ahmed although I have them saved in the people section with their emails but it asked me to
 enter emails again during the conversation."
@@ -115,7 +114,7 @@ compares exact words; it can use `names.stands_in`.
 
 Tests: `tests/test_names.py`, `tests/test_people_names.py`, `tests/test_recipients.py`, and the people step in `tests/test_real_check_google.py`.
 ## 2026-12-30: Asked for the text inside the pictures of a presentation, it was put in text boxes over them
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for PowerPoint and the image service; not tried with the real ones (`scripts/real_checks/poster_deck.py` is written for that and has not been run: it spends image credit).
+Status: Fixed and merged, in version 0.6.8. Tested with stand-ins, and on 30 Dec with the real image service and a real PowerPoint (`scripts/real_checks/poster_deck.py --real --arabic`): three poster slides came out, Arabic words in the pictures, three pictures in 12 s. Not tried by voice.
 
 **Seen.** Asked, in Arabic, for a presentation with a picture on every slide that takes the whole screen, with the text as part of the picture.
 Voxling first asked where to save the pictures, then asked for a yes, took 42 seconds for five pictures, and made a deck with full-screen
@@ -163,9 +162,7 @@ Tests: `tests/test_poster.py`, `tests/test_deck_pictures.py`, and the changed `t
 
 ---
 ## 2026-12-30: A search opened an advert, "the first video" hit the browser's tab, and five news stories came back as four
-Status: Fixed on its branch, not merged yet. Tested with stand-ins for the browser, YouTube, the web and
-the video service (`tests/test_web_navigation.py`, `tests/test_real_check_web_navigation.py`). YouTube's own page data was read from the
-real site once, without a browser. Not tried in a real browser: `scripts/real_checks/web_navigation.py` is written for that and was not run.
+Status: Fixed and merged, in version 0.6.8. Tested with stand-ins, and on 30 Dec in a real, private browser window (`scripts/real_checks/web_navigation.py --real`): the first real video, the third result, a news site's top story and page two of a results list all came out; search and open of the first video took about 4 s. The video summary and the news replacement were not tried with the real services.
 
 **Seen.** In a spoken demo: (A) "the latest interview with ... on YouTube" opened the advert above the results. (B) Its summary failed with
 "Voxling's service is busy right now", and a second try was recorded as refused 1.8 s after the question, though the user had refused

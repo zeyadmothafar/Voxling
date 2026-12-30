@@ -11,6 +11,8 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-30
+
 ### Added
 
 - **"Always allow" for steps that are not sensitive.** When Voxling asks before making
