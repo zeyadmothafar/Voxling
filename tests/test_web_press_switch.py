@@ -120,7 +120,9 @@ def test_off_the_press_of_web_pick_presses_nothing_and_hands_the_step_to_the_scr
 def test_off_the_code_that_presses_and_types_refuses_however_it_is_called():
     skill = REGISTRY["web.pick"]
     press = {"action": "press", "text": "More"}
-    assert asyncio.run(skill.prepare_fn({**press, web_act.PLAN: {"class": "menu"}}, ctx())) == press  # no plan is made
+    prepared = asyncio.run(skill.prepare_fn({**press, web_act.PLAN: {"class": "menu"}}, ctx()))
+    # no plan is made (the app's rules may add the programs it works in, a private item: not a plan)
+    assert {k: v for k, v in prepared.items() if k != "_programs"} == press
     assert skill.risk(press, ctx()).level == "safe"
     for got in (web_go._do_press(press, ctx()), web_act._press({"text": "More"}, ctx()),
                 web_act._press({"text": "More", web_act.PLAN: {"class": "menu", "name": "More"}}, ctx()),
