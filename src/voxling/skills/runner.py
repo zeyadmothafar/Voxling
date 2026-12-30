@@ -2605,33 +2605,43 @@ class SkillRunner:
             return
         held = _STANDING.get()
         if verdict.note in (standing.LARGE, standing.NEARLY, standing.UNKNOWN_ALLOWANCE):
-            return  # already allowed for good; the question said why it asked this time, and that stays so
-        if not verdict.offer or private.active() or not self._usable():
-            # A sensitive kind, a rule of the user's own, or private mode: their yes counts for this once.
+            # It asked for a reason of this one time (more than the bound, or the month's allowance), which "always"
+            # does not change: a yes for this once, and the user hears the reason once.
             if held is not None:
-                held["tell"] = standing.PRIVATE_ONCE if private.active() and verdict.kind.always else standing.ONCE_ONLY
-            log.info("skill: an \"always\" to a question that asks every time counted as a yes for this once (%s)",
-                     verdict.kind.id)
+                held["tell"] = verdict.note
             return
-        if how != "button":
-            if confirm is None or not await self._ask_standing(verdict.kind, confirm):
+        if not verdict.offer or private.active() or not self._usable():
+            # Their yes counts for this once, and they hear the true reason once: a kind that asks every time (a
+            # sensitive one, or an app the user set to "Ask first"), or private mode, where nothing lasting is given.
+            # ("Show me how" gives nothing either, and has nothing more to say.)
+            tell = standing.ONCE_ONLY if not verdict.kind.always else standing.PRIVATE_ONCE if private.active() else ""
+            if held is not None and tell:
+                held["tell"] = tell
+            log.info("skill: an \"always\" to a question that offers no standing permission counted as a yes for "
+                     "this once (%s)", verdict.kind.id)
+            return
+        asked = how != "button"
+        if asked:  # said in words: Voxling asks about it itself, and that answer says how it was given
+            how = await self._ask_standing(verdict.kind, verdict.scope, confirm) if confirm is not None else ""
+            if not how:
                 log.info("skill: \"always\" was said, and Voxling's own question about it got no yes (%s)", verdict.kind.id)
                 return
-            how = "voice"
         if not standing.grant(self.settings, verdict.kind, verdict.scope, how):
             return
         self._save_standing()
         if held is not None:
             held["granted"] = verdict.kind.id
-            if how == "button":  # (after Voxling's own question they have just heard exactly this)
+            if not asked:  # (Voxling's own question said or showed exactly this already)
                 held["tell"] = verdict.kind.stops
 
-    async def _ask_standing(self, kind: "standing.Kind", confirm: Confirm) -> bool:
-        """Voxling's own question: shall this kind run without asking from now on? True only for a yes to this very
-        question. In a conversation the app says it in its own voice, and only a yes begun after that counts
-        (``brain.live.app_voice``); its card has no "Always allow" of its own."""
+    async def _ask_standing(self, kind: "standing.Kind", scope: str, confirm: Confirm) -> str:
+        """Voxling's own question: shall this kind run without asking from now on? "voice" or "button" for a yes to
+        this very question (how it was given), else "". In a conversation the app says it in its own voice, and only
+        a plain yes begun after all of it was said counts (``brain.live.app_voice``); its card has "Always allow" for
+        its yes and no third button."""
         usual = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
-        request = standing.grant_question(kind)
+        request = standing.grant_question(kind, scope)
+        part = request["standing"]
         self._consent().asked += 1
         self._count_question(standing.GRANT_KIND)
         try:
@@ -2639,13 +2649,19 @@ class SkillRunner:
 
             approved = await asyncio.wait_for(confirm(request), usual + guest_card.SPOKEN_S)
         except asyncio.TimeoutError:
-            return False
+            standing.drop(part)
+            return ""
         except asyncio.CancelledError:
+            standing.drop(part)
             raise
         except Exception as exc:  # noqa: BLE001 - nothing is given by a question that broke
             log.warning("skill: asking about a standing permission failed: %s", type(exc).__name__)
-            return False
-        return approved is True
+            standing.drop(part)
+            return ""
+        by_button = standing.taken(part) == "button"
+        if approved is not True:
+            return ""
+        return "button" if by_button else "voice"
 
     def _usable(self) -> bool:
         """Practice and "Show me how" give no standing permission: nothing runs there."""

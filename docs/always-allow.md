@@ -72,16 +72,33 @@ There are two ways, and no third.
 
 1. **The button.** The card of a question that is not sensitive has **Always allow** between "Not now" and
    "Allow". Pressing it answers yes and gives the permission. Voxling then says once, in one sentence, what it will
-   no longer ask and where to change it ("From now on Voxling makes images without asking first. You can change this
-   in Settings, under Safety.").
+   no longer ask and where to change it ("From now on Voxling makes images without asking first. To change this
+   later: Settings, then Safety.").
 2. **In their own words, in two steps.** The user answers the question with a yes and "always" beside it: "yes,
    always", "always allow this", "sure, from now on", "نعم دائما", "sí, siempre", "oui, toujours autoriser", "ja,
    altijd" and the like. That is a yes to the step, and it gives nothing yet. Voxling then asks about the permission
    itself, in the app's own voice and fixed words, never the model's: "Permission needed: From now on Voxling makes
-   images without asking first. You can change this in Settings, under Safety. Shall I?" The card for it has
-   "Not now" and "Always allow". Only a yes to that question, begun after the app has said it, or the button on its
-   card, gives the permission. A no, another line, or no answer gives nothing, and the step the user said yes to runs
-   all the same.
+   images without asking first. To change this later: Settings, then Safety. Shall I?" The card for it has
+   "Not now" and "Always allow". Only a yes to that question, begun after the app has said all of it, or the button
+   on its card, gives the permission. A no, another line, or no answer gives nothing, and the step the user said yes
+   to runs all the same.
+
+The second question is answered more strictly than any other:
+
+- **Only a yes on its own counts.** The line is judged as an answer to an empty question, so words of the app's
+  sentence lend nothing to it: "OK, in settings", "sure, in settings", "ok, safety" and "yes, change this" are no
+  yes.
+- **No part of what the app says is a yes.** The sentence holds no word that means yes on its own (not "you can",
+  not "allow"), in any of the five languages, so the microphone hearing the speaker cannot write one. A test runs
+  every sentence, whole and in every part, through the answer rules in five languages.
+- **The whole question must have been said**, its closing "Shall I?" included, before a yes can count.
+- **The user must be heard to begin the yes after that.** A line begun earlier gives nothing, however late its words
+  were written out. Then only the button gives the permission.
+- **On a PC with no voice for it**, no spoken answer counts, and the user is told to press "Always allow" on the
+  card.
+
+The permission is stored with the way it was given: "button" for either card's button, "voice" for a spoken yes to
+the second question.
 
 The second question exists because the first one may have been put in the model's words, and the model may have
 asked something else at the same moment ("How often should I use metric units?" "Always."). A permission that lasts
@@ -89,7 +106,16 @@ is only ever given to a question Voxling itself asked.
 
 ### What counts as "yes, always"
 
-The rules are in `brain/live/answers.py` (`always_answer`). They apply only to a card that offers "Always allow".
+The rules are in `brain/live/answers.py` (`always_answer`). They apply only to the question of a kind that is not
+sensitive: making images, a video summary.
+
+When such a question offers no "Always allow" this time, "yes, always" is **a yes for this once**: the step runs,
+nothing is given, Voxling does not ask its second question, and the user hears once why it asked:
+
+- in private mode: "That was a yes for this once. In private mode Voxling asks every time.";
+- when the request is more than the permission's bound: "This is more than Voxling does without asking, so it
+  asks.";
+- when the month's allowance is nearly used up, or could not be checked: the sentence about that from the card.
 
 - The line needs **a yes of its own beside the word**. "Always", "siempre", "toujours", "altijd", "دايماً", "every
   time" or "from now on" alone are no answer at all, and the card stays up.
@@ -101,6 +127,9 @@ The rules are in `brain/live/answers.py` (`always_answer`). They apply only to a
   and the French "oui, toujours", which also means "yes, still".
 - **A no is never turned into a yes.** "Ok, don't ask me again", "okay, okay, stop asking", "طيب لا تسألني" are a no by
   the plain rules, and they stay a no.
+- **"Don't ask me again" never asks for the permission, in any language.** A line with such words ("ne me demande
+  plus", "no me preguntes más", "vraag het niet meer") is exactly what the plain rules make of it: a no in English,
+  Spanish, Dutch and Arabic, a change in French ("d'accord, ne me demande plus"). Nothing runs and nothing is given.
 - A question ("do you always ask?"), "not always", "yes, but always show me first" give nothing.
 - When in doubt, the line is a plain yes for this once, never a wish for a permission.
 
@@ -116,7 +145,8 @@ line means exactly what the plain rules say, as if "always" did not exist:
 
 - "Ok, don't ask me again" and "stop asking" are a **no**.
 - "Always confirm" and "yes, always" are a **change**: nothing runs, and the question goes. After "yes, always"
-  Voxling says that this step asks every time, and asks whether to do it this once.
+  Voxling says that a step like this one asks every time, and asks whether to do it this once. (This is said only
+  for a sensitive question. An image or video question never gets it.)
 - "Always." alone is **no answer**: the question stays.
 - Only where the line is a clear plain yes anyway do "always" words add one sentence ("That was a yes for this once.
   Voxling always asks before a step like this one."). They never add a run.
@@ -137,6 +167,8 @@ did not change.
 - **A subscriber's allowance.** When this month's allowance is nearly used up (90 %), Voxling asks before a step
   that uses it. When the allowance is **not known**, or was last read more than ten minutes ago, Voxling reads it
   again first (it waits at most four seconds for that) and asks when it still cannot tell. Nothing runs on a guess.
+  A status that does not say how much is used (the number is missing, empty, text, or not a real number) is "not
+  known", and so is a plan that is not active.
   This also holds for a step that an earlier card of the same request covered. A user's own key at a provider has
   no Voxling allowance, so this rule does not apply there.
 - **Only the user grants it.** The button, or a yes to Voxling's own question. Words on the screen, on a web page or
@@ -144,8 +176,9 @@ did not change.
   such field, a field it makes up is ignored, and it cannot answer Voxling's own question.
 - **It never widens by itself.** A question that also names another kind (see below) gives a standing permission
   only for its own kind.
-- **Private mode pauses it.** In a private conversation Voxling asks every time and offers nothing; "always" there is
-  a yes for this once. Afterwards the permissions stand as they were.
+- **Private mode pauses it.** In a private conversation Voxling asks every time and offers nothing; "yes, always"
+  there is a yes for this once, and the user hears that private mode asks every time. Afterwards the permissions
+  stand as they were.
 - **Practice and "Show me how"** run nothing and give nothing.
 - **Blocked apps and "Ask first" apps** keep their rules: a blocked step stays blocked, an "Ask first" app asks.
 - **Refusals stand.** A step Voxling refuses is refused.

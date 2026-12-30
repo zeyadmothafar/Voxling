@@ -455,23 +455,28 @@
   },
   {
     "text": "Permission needed:",
-    "where": "src/voxling/brain/live/app_voice.py:29",
+    "where": "src/voxling/brain/live/app_voice.py:30",
     "note": "said aloud by Voxling, then what it wants to do; as short as it can be"
   },
   {
     "text": "Shall I?",
-    "where": "src/voxling/brain/live/app_voice.py:31",
+    "where": "src/voxling/brain/live/app_voice.py:32",
     "note": "said aloud by Voxling at the end of its question; as short as it can be, and never a word that means yes"
   },
   {
     "text": "This is too long to read out. Read the card, and press Allow there if you want it.",
-    "where": "src/voxling/brain/live/app_voice.py:32",
+    "where": "src/voxling/brain/live/app_voice.py:33",
     "note": "said aloud by Voxling; Allow is the button on the question card"
   },
   {
     "text": "Voxling cannot take a spoken answer for this one. Read the card on the screen, and press Allow there if you want this.",
-    "where": "src/voxling/brain/live/app_voice.py:33",
+    "where": "src/voxling/brain/live/app_voice.py:34",
     "note": "said aloud; Allow is the button on the question card"
+  },
+  {
+    "text": "Voxling cannot take a spoken answer for this one. Read the card on the screen, and press Always allow there if you want this.",
+    "where": "src/voxling/brain/live/app_voice.py:36",
+    "note": "said aloud; Always allow is the button on the question card"
   },
   {
     "text": "Which one would you like?",
@@ -970,27 +975,27 @@
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:4798",
+    "where": "src/voxling/brain/live/session.py:4801",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:4799",
+    "where": "src/voxling/brain/live/session.py:4802",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:4805",
+    "where": "src/voxling/brain/live/session.py:4808",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:4806",
+    "where": "src/voxling/brain/live/session.py:4809",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:5081, src/voxling/ui/panel.py:94, src/voxling/ui/shell_live.py:54",
+    "where": "src/voxling/brain/live/session.py:5084, src/voxling/ui/panel.py:94, src/voxling/ui/shell_live.py:54",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -1245,22 +1250,22 @@
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:4630",
+    "where": "src/voxling/brain/live/tools.py:4651",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:4762",
+    "where": "src/voxling/brain/live/tools.py:4783",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:4827, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:4848, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:5364",
+    "where": "src/voxling/brain/live/tools.py:5385",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -4519,152 +4524,152 @@
   },
   {
     "text": "Making images",
-    "where": "src/voxling/core/standing.py:91",
+    "where": "src/voxling/core/standing.py:92",
     "note": "a kind of step in the list \"Voxling does these without asking\" in Settings > Safety"
   },
   {
-    "text": "From now on Voxling makes images without asking first. You can change this in Settings, under Safety.",
-    "where": "src/voxling/core/standing.py:94",
-    "note": "said once, right after the user chose \"Always allow\" for making images"
+    "text": "From now on Voxling makes images without asking first. To change this later: Settings, then Safety.",
+    "where": "src/voxling/core/standing.py:95",
+    "note": "said aloud by Voxling, as its own question before the user allows making images for good, and once after they chose \"Always allow\". No word in it may mean yes on its own (not \"you can\", \"go ahead\", \"allow\", \"okay\"): a microphone that hears it must not write a yes"
   },
   {
     "text": "Watching and summarizing videos",
-    "where": "src/voxling/core/standing.py:98",
+    "where": "src/voxling/core/standing.py:99",
     "note": "a kind of step in the list \"Voxling does these without asking\" in Settings > Safety"
   },
   {
-    "text": "From now on Voxling watches and summarizes videos without asking first. You can change this in Settings, under Safety.",
-    "where": "src/voxling/core/standing.py:101",
-    "note": "said once, right after the user chose \"Always allow\" for video summaries"
+    "text": "From now on Voxling watches and summarizes videos without asking first. To change this later: Settings, then Safety.",
+    "where": "src/voxling/core/standing.py:102",
+    "note": "said aloud by Voxling, as its own question before the user allows video summaries for good, and once after they chose \"Always allow\". No word in it may mean yes on its own (not \"you can\", \"go ahead\", \"allow\", \"okay\"): a microphone that hears it must not write a yes"
   },
   {
     "text": "Sending, posting or sharing",
-    "where": "src/voxling/core/standing.py:106",
+    "where": "src/voxling/core/standing.py:107",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Deleting",
-    "where": "src/voxling/core/standing.py:109",
+    "where": "src/voxling/core/standing.py:110",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Replacing or writing over your data",
-    "where": "src/voxling/core/standing.py:111",
+    "where": "src/voxling/core/standing.py:112",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Paying or ordering",
-    "where": "src/voxling/core/standing.py:114",
+    "where": "src/voxling/core/standing.py:115",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Changing settings or accounts",
-    "where": "src/voxling/core/standing.py:116",
+    "where": "src/voxling/core/standing.py:117",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Passwords, keys and private places",
-    "where": "src/voxling/core/standing.py:119",
+    "where": "src/voxling/core/standing.py:120",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Installing or removing programs",
-    "where": "src/voxling/core/standing.py:122",
+    "where": "src/voxling/core/standing.py:123",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Running programs or commands",
-    "where": "src/voxling/core/standing.py:124",
+    "where": "src/voxling/core/standing.py:125",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Ending an app or the PC's session",
-    "where": "src/voxling/core/standing.py:126",
+    "where": "src/voxling/core/standing.py:127",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Clicking and typing in apps",
-    "where": "src/voxling/core/standing.py:128",
+    "where": "src/voxling/core/standing.py:129",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Changing something in a connected app",
-    "where": "src/voxling/core/standing.py:131",
+    "where": "src/voxling/core/standing.py:132",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Opening an address on this PC or your network",
-    "where": "src/voxling/core/standing.py:133",
+    "where": "src/voxling/core/standing.py:134",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "Apps you set to \"Ask first\"",
-    "where": "src/voxling/core/standing.py:136",
+    "where": "src/voxling/core/standing.py:137",
     "note": "a kind of step Voxling always asks about; \"Ask first\" is a choice in Settings > Apps"
   },
   {
     "text": "Steps Voxling cannot place",
-    "where": "src/voxling/core/standing.py:138",
+    "where": "src/voxling/core/standing.py:139",
     "note": "a kind of step Voxling always asks about"
   },
   {
     "text": "That was a yes for this once. Voxling always asks before a step like this one.",
-    "where": "src/voxling/core/standing.py:155",
+    "where": "src/voxling/core/standing.py:156",
     "note": "said once after the user answered \"yes, always\" to a question that can never be allowed for good"
   },
   {
     "text": "That was a yes for this once. In private mode Voxling asks every time.",
-    "where": "src/voxling/core/standing.py:157",
-    "note": "said once after the user answered \"yes, always\" during private mode"
+    "where": "src/voxling/core/standing.py:158",
+    "note": "said once after the user answered \"yes, always\" during private mode, to a question about making images or summarizing a video"
   },
   {
     "text": "This is more than Voxling does without asking, so it asks.",
-    "where": "src/voxling/core/standing.py:159",
+    "where": "src/voxling/core/standing.py:160",
     "note": "under a question; the user had allowed this kind of step for good, but this request is unusually large"
   },
   {
     "text": "Voxling could not check how much of this month's allowance is left, so it asks.",
-    "where": "src/voxling/core/standing.py:160",
+    "where": "src/voxling/core/standing.py:161",
     "note": "under a question; the user had allowed this kind of step for good, but the app could not read their subscription's status"
   },
   {
     "text": "This month's allowance is nearly used up, so Voxling asks.",
-    "where": "src/voxling/core/standing.py:161",
+    "where": "src/voxling/core/standing.py:162",
     "note": "under a question; the user had allowed this kind of step for good, but their subscription's monthly allowance is almost gone"
   },
   {
     "text": "You allowed this for another service, so Voxling asks.",
-    "where": "src/voxling/core/standing.py:162",
+    "where": "src/voxling/core/standing.py:163",
     "note": "under a question; the user had allowed this kind of step for good, but for a different AI service than the one that would be used now"
   },
   {
     "text": "Done without asking: you allowed this for good",
-    "where": "src/voxling/core/standing.py:164",
+    "where": "src/voxling/core/standing.py:165",
     "note": "beside a step in a receipt or History: Voxling did it without the usual question because the user chose \"Always allow\" for this kind of step"
   },
   {
     "text": "Done without asking again: you said yes earlier in this request",
-    "where": "src/voxling/core/standing.py:165",
+    "where": "src/voxling/core/standing.py:166",
     "note": "beside a step in a receipt or History: Voxling did not ask a second time in the same request"
   },
   {
     "text": "Allow this from now on?",
-    "where": "src/voxling/core/standing.py:167",
+    "where": "src/voxling/core/standing.py:168",
     "note": "title of a question card; the text under it says what Voxling would stop asking about"
   },
   {
     "text": "Started without asking: you allowed this for good",
-    "where": "src/voxling/core/standing.py:170",
+    "where": "src/voxling/core/standing.py:171",
     "note": "beside a step in a receipt or History that failed: Voxling had started it without the usual question because the user chose \"Always allow\" for this kind of step"
   },
   {
     "text": "Started without asking again: you said yes earlier in this request",
-    "where": "src/voxling/core/standing.py:171",
+    "where": "src/voxling/core/standing.py:172",
     "note": "beside a step in a receipt or History that failed: Voxling had not asked a second time in the same request"
   },
   {
     "text": "Always allow",
-    "where": "src/voxling/core/standing.py:172, src/voxling/ui/settings.py:88",
+    "where": "src/voxling/core/standing.py:173, src/voxling/ui/settings.py:88",
     "note": "Button on the question card, beside \"Not now\" and \"Allow\": Voxling stops asking about this kind of step. Short: about 16 characters."
   },
   {
@@ -7648,12 +7653,12 @@
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:2702",
+    "where": "src/voxling/skills/runner.py:2715",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:3162",
+    "where": "src/voxling/skills/runner.py:3175",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {

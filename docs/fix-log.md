@@ -64,6 +64,24 @@ in `tests/test_standing.py`.
 7. With the subscriber's allowance not known, steps ran. Now Voxling reads it again first and asks when it still cannot tell.
 8. A step that ran on a permission and failed had no mark in the receipt. It has one now.
 
+**Fixed after the second review (30 Dec 2026).** The reviewer found all eight closed, and five new points around Voxling's own
+question. Each was reproduced, fixed and given a test in `tests/test_standing.py`.
+- A (medium). A yes-word beside words of the app's own sentence gave the permission ("OK, in settings"), and so did that sentence
+  itself when the microphone heard it ("You can change this…": "you can" is a yes), because the question counted as said while
+  "Shall I?" was still playing. Now the question is judged as an empty one, so only a yes on its own counts; the sentence was
+  reworded in five languages so that no part of it is a yes ("To change this later: Settings, then Safety."), and a test runs every
+  part of it through the answer rules; and it counts as said only when "Shall I?" has played.
+- B. A line begun before the second question still gave the permission when it was written out more than 3 s late. For this
+  question the user must be heard to begin after it; otherwise only the button gives it.
+- C. With no voice on the PC the user was told to "press Allow", a button that card does not have. It now says "press Always
+  allow", translated. A permission given with that card's button is stored as given by the button, not by voice.
+- D. A subscriber status with no usable number for what is used (missing, empty, text, not a real number) counted as nothing
+  used, and an inactive plan ran too. Both are "not known" now: Voxling asks.
+- E. "Yes, always" to an image or video question that offers no button (private mode, an unusually large request, an allowance
+  nearly used or unknown) ran nothing, and the voice gave a wrong reason. It is a yes for this once now, with the true reason.
+- "D'accord, ne me demande plus" was a yes with "always" where "ok, don't ask me again" was a no. A line with "don't ask me again"
+  never asks for the permission now, in any language; it is what the plain rules say (a no, or in French a change), so nothing runs.
+
 **Not done.** The numbers on the first card ("this request needs…") work in voice conversations, where the worker's reply names its
 steps; a typed request asks call by call. Voxling's own question about the permission is asked before the step runs, so a user who
 walks away after "yes, always" delays that step until the question runs out. Not tried with a real microphone.

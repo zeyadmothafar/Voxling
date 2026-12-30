@@ -28,6 +28,10 @@ draft releases only.
   them is understood. A yes covers what its question named: when a job needs several
   images, the first question says how many, and the yes covers exactly that number. The
   receipt and History say when a step ran on your permission, also when it failed.
+  Voxling's own question about the permission takes only a plain yes, begun after all of
+  it was said, or the button on its card. Where an image or video question offers no
+  "Always allow" (private mode, an unusually large request, an allowance that is nearly
+  used or unknown), "yes, always" is a yes for this once, and Voxling says why it asked.
   "Allow everything" and its warnings are unchanged. See `docs/always-allow.md`.
 
 ### Fixed

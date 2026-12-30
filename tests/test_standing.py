@@ -505,7 +505,7 @@ def test_an_unusually_large_request_still_asks():
     assert standing.LARGE in str(ask.requests[0]["detail"]) and ask.requests[0]["standing"]["offer"] is False
     new_request(r)
     out, ask = call(r, args={"count": standing.IMAGES.most + 1}, ask=Asker(always="asked"))
-    assert out["status"] == "done" and "tell_user" not in out, "always said there changes nothing and needs no sentence"
+    assert out["status"] == "done" and out["tell_user"] == standing.LARGE, "a yes for this once, and why it asked"
     assert ask.own == [] and standing.listed(s)[0].scopes == ("voxling",)
     standing.forget_uses()
     new_request(r)
@@ -1711,3 +1711,304 @@ def test_the_receipt_view_says_done_without_asking_on_your_permission(qapp):
 
     rows = [{"kind": "receipt", "changed": [{"text": "Generate 2 images", "standing": "always"}], "id": "r1"}]
     assert receipts_from_rows(rows)[0]["changed"][0]["standing"] == "always", "History keeps the mark with the run"
+
+
+# --------------------------------------------------------------------------- the second review (30 Dec 2026)
+# Five points around Voxling's own question, each shown on the code before the fix.
+
+LANGS = ("en", "ar", "es", "fr", "nl")
+
+
+def _spans(text: str):
+    words = text.split()
+    for i in range(len(words)):
+        for j in range(i + 1, len(words) + 1):
+            yield " ".join(words[i:j])
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_nothing_the_app_says_for_its_own_question_is_a_yes(lang):
+    """A. Every sentence the app's voice says for this question, whole and in every part of it, in five languages:
+    the microphone hears the speaker, and none of it may be written out as the user's yes. (Before: "You can change
+    this in Settings, under Safety." held "you can", a yes.)"""
+    from voxling.brain.live import app_voice
+    from voxling.ui import i18n
+    from voxling.ui.i18n import tr
+
+    i18n.set_language(lang)
+    try:
+        said = [tr(app_voice.LEAD), tr(app_voice.TAIL)]
+        for kind in standing.ALLOWABLE:
+            request = standing.grant_question(kind)
+            lines, whole = app_voice.words(request, standing.GRANT_KIND)
+            assert whole, "it is short enough to be said whole, so a spoken yes can count"
+            assert tr(kind.stops) != kind.stops or lang == "en", "translated"
+            said += [tr(kind.stops), *(f"{facts} {tail}" for _lang, facts, tail in lines)]
+            standing.drop(request["standing"])
+    finally:
+        i18n.set_language("en")
+    for sentence in said:
+        for part in _spans(sentence):
+            for fresh in (True, False):
+                assert answer_kind(part, "", fresh=fresh) != YES, (lang, part)
+                assert always_answer(part, "", fresh=fresh, offered=True)[0] != YES, (lang, part)
+
+
+@pytest.mark.parametrize("line", [
+    "OK, in settings", "sure, in settings", "ok, safety", "okay, you can change this", "yes, change this",
+    "ok, then safety", "You can change this in Settings, under Safety.", "To change this later: Settings, then Safety.",
+    "From now on Voxling makes images without asking first."])
+def test_words_of_the_question_do_not_make_a_yes_to_it(line):
+    """A. A yes-word beside words of the app's own sentence stored the permission ("OK, in settings"), and so did the
+    old sentence itself. Voxling's own question is judged as an empty one: only a yes on its own answers it."""
+    from tests.test_live_session import say_line
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "yes, always")
+        _own, pc = await _own_question(h)
+        await say_line(h, line)
+        await asyncio.sleep(0.15)
+        assert h.s.standing == {}, line
+        assert not (pc.decision.done() and pc.decision.result()), "no yes was taken"
+        if not pc.decision.done():
+            h.ev.click(False)
+        await _answered(h)
+        assert h.s.standing == {} and made == [5], "nothing is given, and the step they said yes to runs"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_question_counts_as_said_only_when_shall_i_has_played():
+    """A. ``said_at`` was set when the facts had played, while "Shall I?" was still playing: a start of speech in
+    that half second counted as begun after the question."""
+    from tests.test_asks_first import SOUND, AppVoiceFake, _forward
+    from tests.test_live_session import say_line, until
+
+    async def main():
+        h = _live()
+        voice = h.deps.app_voice = AppVoiceFake()  # one second for the facts, half a second for "Shall I?"
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "yes, always")
+        _own, pc = await _own_question(h)
+        await until(lambda: voice.said and h.speaker.played.count(SOUND + SOUND[:24_000]) >= 1)
+        await asyncio.sleep(0.12)
+        _forward(h, 1.2)  # the facts are over, "Shall I?" is being said
+        await asyncio.sleep(0.2)
+        assert pc.said_at is None, "not said yet: its closing question still plays"
+        _forward(h, 0.4)
+        await until(lambda: pc.said_at is not None)
+        h.ev.click(False)
+        await _answered(h)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_line_begun_before_the_second_question_gives_nothing_however_late_it_is_written():
+    """B. A line the user began before the app said its question granted when it was written out more than 3 s
+    after it. For a standing permission a start of speech must be heard after the question; else only the button."""
+    from tests.test_live_session import say_line, until
+    from voxling.brain.live.tools import LATE_LINE_S
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "yes, always")
+        _own, pc = await _own_question(h)
+        await until(lambda: pc.said_at is not None)
+        h.session._speech_at = h.session._quiet_at = pc.said_at - 1.0  # they began a second before it was said
+        h.clock.advance(LATE_LINE_S + 1.0)
+        await say_line(h, "yes", at_once=True)
+        await asyncio.sleep(0.2)
+        assert h.s.standing == {} and not (pc.decision.done() and pc.decision.result()), "that yes was to something else"
+        if not pc.decision.done():
+            h.ev.click(True)  # the button still gives it
+        await until(lambda: standing.granted(h.s, standing.IMAGES, "voxling"))
+        await h.session.stop()
+
+    run(main())
+
+
+def test_without_a_voice_the_user_is_told_the_buttons_own_name_and_the_button_is_what_is_stored():
+    """C. With no voice on the PC the user was told to "press Allow" on a card whose buttons are "Not now" and
+    "Always allow". And a permission given with that button was stored as given by voice."""
+    from tests.test_live_session import say_line, until
+    from voxling.brain.live import app_voice
+
+    async def main():
+        h = _live()
+        h.deps.app_voice = None
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "yes, always")
+        _own, pc = await _own_question(h)
+        await until(lambda: _told(h, app_voice.PRESS_ALWAYS))
+        assert not _told(h, app_voice.PRESS_ALLOW) and pc.click_only
+        await say_line(h, "yes", at_once=True)
+        await asyncio.sleep(0.15)
+        assert h.s.standing == {} and not pc.decision.done(), "no spoken answer counts for it"
+        h.ev.click(True)
+        await until(lambda: standing.granted(h.s, standing.IMAGES, "voxling"))
+        assert standing.listed(h.s)[0].how == "button"
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_the_sentence_for_a_card_only_a_click_answers_names_its_button(lang):
+    """C. In every language the sentence names the button the card really has."""
+    from voxling.brain.live import app_voice
+    from voxling.ui import i18n
+    from voxling.ui.i18n import tr
+    from voxling.ui.overlay_pill import primary_text
+
+    i18n.set_language(lang)
+    try:
+        assert app_voice.press_sentence(standing.GRANT_KIND) == app_voice.PRESS_ALWAYS
+        assert app_voice.press_sentence("command") == app_voice.PRESS_ALLOW
+        assert primary_text(standing.GRANT_KIND) == tr(standing.BUTTON)
+        assert tr(standing.BUTTON) in tr(app_voice.PRESS_ALWAYS), "the card's own word for its yes"
+        long_card = dict(standing.grant_question(standing.IMAGES), cut=True)
+        lines, whole = app_voice.words(long_card, standing.GRANT_KIND)
+        assert not whole and lines[0][2] == tr(app_voice.PRESS_ALWAYS), "also when the card is too long to read out"
+        standing.drop(long_card["standing"])
+    finally:
+        i18n.set_language("en")
+
+
+@pytest.mark.parametrize("data", [
+    {"plan": "Plus"}, {"plan": "Plus", "used_percent": None}, {"plan": "Plus", "used_percent": "lots"},
+    {"plan": "Plus", "used_percent": "20"}, {"plan": "Plus", "used_percent": float("nan")},
+    {"plan": "Plus", "used_percent": float("inf")}, {"plan": "Plus", "used_percent": -5},
+    {"plan": "Plus", "used_percent": True}, {"plan": "Plus", "used_percent": 20, "active": False}])
+def test_a_status_without_a_usable_number_or_an_inactive_plan_is_unknown_and_asks(data):
+    """D. A status with no usable ``used_percent`` counted as 0 % used, and an inactive plan ran too."""
+    from voxling.core.subscription import FixedSource, SubscriptionStatus, use_source
+
+    status = SubscriptionStatus.from_json(data)
+    use_source(FixedSource(status)).remember(KEY, status)
+    assert standing.allowance(Keys()) == "unknown", data
+    r, s = make(secrets=Keys())
+    standing.grant(s, standing.IMAGES, "voxling", "button")
+    _out, ask = call(r, args={"count": 2})
+    assert len(ask.requests) == 1 and standing.UNKNOWN_ALLOWANCE in str(ask.requests[0]["detail"]), "it asks"
+
+
+@pytest.mark.parametrize("used, state", [(0, "ok"), (20, "ok"), (20.5, "ok"), (95, "nearly"), (100, "nearly")])
+def test_a_status_with_a_real_number_is_read_as_before(used, state):
+    from voxling.core.subscription import FixedSource, SubscriptionStatus, use_source
+
+    status = SubscriptionStatus.from_json({"plan": "Plus", "used_percent": used})
+    use_source(FixedSource(status)).remember(KEY, status)
+    assert status.used_known and standing.allowance(Keys()) == state
+
+
+def test_yes_always_in_private_mode_is_a_yes_for_this_once_with_the_true_reason(monkeypatch):
+    """E. "Yes, always" to an image question that offers no button ran nothing, and the voice said "Nothing can set
+    that here". The kind is harmless and the user said yes: it runs this once, and they hear why it asked."""
+    from tests.test_live_session import say_line, until
+    from voxling.brain.live.tools import ALWAYS_NEVER
+    from voxling.core import private
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        monkeypatch.setattr(private, "active", lambda: True)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        pc = h.session.tools.pending
+        assert not standing.offered(pc.request) and standing.allowable(pc.request)
+        await say_line(h, "yes, always")
+        await until(lambda: made == [5])
+        await until(lambda: _told(h, standing.PRIVATE_ONCE))
+        assert not _told(h, ALWAYS_NEVER) and h.s.standing == {}
+        assert not any(c.get("kind") == standing.GRANT_KIND for c in h.ev.confirms), "and no second question"
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("used, note", [(0.2, standing.LARGE), (0.97, standing.NEARLY)])
+def test_yes_always_to_a_question_asked_for_this_one_time_runs_it_and_says_why(used, note):
+    """E. Allowed for good already, and asked because of a bound or the month's allowance: "yes, always" is a yes
+    for this once, with the reason the card gave."""
+    from tests.test_live_session import say_line, until
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made, secrets=Keys())
+        subscriber(used)
+        standing.grant(h.s, standing.IMAGES, "voxling", "button")
+        await h.session.start()
+        count = standing.IMAGES.most + 1 if note == standing.LARGE else 2
+        out = await _skill_call(h, "s1", count=count)
+        assert "needs_confirmation" in out, out
+        pc = h.session.tools.pending
+        assert not standing.offered(pc.request) and note in str(pc.request["detail"])
+        await say_line(h, "yes, always")
+        await until(lambda: made == [count])
+        await until(lambda: _told(h, note))
+        assert not any(c.get("kind") == standing.GRANT_KIND for c in h.ev.confirms)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_yes_always_to_a_sensitive_question_still_runs_nothing_and_the_reason_is_true():
+    """E. Sending asks every time: there the sentence is true, and it is the only place it is said."""
+    from tests.test_live_session import say_line, until
+    from voxling.brain.live.tools import ALWAYS_NEVER
+
+    async def main():
+        sent: list = []
+        h = _live(sent=sent)
+        await h.session.start()
+        await _skill_call(h, "s1", name="mail.send")
+        assert not standing.allowable(h.ev.confirms[-1]) and not standing.offered(h.ev.confirms[-1])
+        await say_line(h, "yes, always")
+        await until(lambda: _told(h, ALWAYS_NEVER))
+        assert sent == [] and "every time" in ALWAYS_NEVER and "Nothing can set that" not in ALWAYS_NEVER
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("line", [
+    "ok, don't ask me again", "d'accord, ne me demande plus", "oui, ne me demande plus", "sí, no me preguntes más",
+    "ja, vraag het niet meer", "نعم، لا تسألني مرة أخرى", "sure, stop asking", "yes, never ask me again"])
+def test_dont_ask_me_again_never_asks_for_a_standing_permission_in_any_language(line):
+    """French "d'accord, ne me demande plus" was a yes with "always" where English "ok, don't ask me again" was a
+    no. In every language such a line is what the plain rules make of it, and never a wish for "always"."""
+    for fresh in (True, False):
+        answer, always = always_answer(line, Q, fresh=fresh, offered=True)
+        assert always is False, line
+        assert answer == answer_kind(line, Q, fresh=fresh), "the plain rules, nothing more"
+    assert has_always(line), "still noticed when Voxling's own voice says it"
+
+
+def test_dont_ask_me_again_in_french_starts_no_second_question_and_runs_nothing():
+    from tests.test_live_session import say_line
+    from voxling.brain.live.tools import ALWAYS_NEVER
+
+    async def main():
+        made: list[int] = []
+        h = _live(made=made)
+        await h.session.start()
+        await _skill_call(h, "s1", count=5)
+        await say_line(h, "d'accord, ne me demande plus")
+        await _answered(h)
+        await asyncio.sleep(0.1)
+        assert not any(c.get("kind") == standing.GRANT_KIND for c in h.ev.confirms) and h.s.standing == {}
+        assert made == [] and not _told(h, ALWAYS_NEVER), "a change by the plain rules, as in English it is a no"
+        await h.session.stop()
+
+    run(main())

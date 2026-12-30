@@ -43,6 +43,11 @@ def _number(value: Any) -> float:
     return v if math.isfinite(v) and v > 0 else 0.0
 
 
+def _is_number(value: Any) -> bool:
+    """A real, finite number that is not below zero (never True or False, never text that only looks like one)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
 @dataclass(frozen=True)
 class FirstDays:
     """The first days of a new plan: only a part of the month can be used until the rest opens."""
@@ -91,6 +96,9 @@ class SubscriptionStatus:
     by_kind: Mapping[str, float] = field(default_factory=dict)
     first_days: FirstDays | None = None  # only in the first days of a new plan
     ends_at: datetime | None = None  # the plan was cancelled: it works until then and does not renew (UTC)
+    # False when the backend's reply gave no usable number for what is used (missing, null, text, not finite): the
+    # share above is then 0 only for want of one, and nothing may run on it without asking (``core.standing``).
+    used_known: bool = True
 
     @property
     def last_month(self) -> bool:
@@ -135,7 +143,8 @@ class SubscriptionStatus:
         shares = {str(k)[:40]: min(1.0, _number(v)) for k, v in by_kind.items() if _number(v) > 0}
         return cls(plan=plan.strip()[:60], used_share=min(1.0, _number(data.get("used_percent")) / 100), resets_on=resets,
                    active=data.get("active", True) is not False, can_manage=data.get("can_manage") is True, by_kind=shares,
-                   first_days=FirstDays.from_json(data.get("first_days")), ends_at=moment(data.get("ends_at")))
+                   first_days=FirstDays.from_json(data.get("first_days")), ends_at=moment(data.get("ends_at")),
+                   used_known=_is_number(data.get("used_percent")))
 
 
 def hours_left(status: SubscriptionStatus, share_per_hour: float | None) -> float | None:

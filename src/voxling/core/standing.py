@@ -43,6 +43,7 @@ harmless kind at a time, each one the user said yes to by name. Pure Python, no 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 import uuid
@@ -91,15 +92,15 @@ IMAGES = Kind(
     N_("Making images"),  # tr: a kind of step in the list "Voxling does these without asking" in Settings > Safety
     "Generating images (images.generate). It asks because image generation uses the month's allowance or paid credit, "
     "and the prompt goes to the image service.",
-    N_("From now on Voxling makes images without asking first. You can change this in Settings, under Safety."),  # tr: said once, right after the user chose "Always allow" for making images
+    N_("From now on Voxling makes images without asking first. To change this later: Settings, then Safety."),  # tr: said aloud by Voxling, as its own question before the user allows making images for good, and once after they chose "Always allow". No word in it may mean yes on its own (not "you can", "go ahead", "allow", "okay"): a microphone that hears it must not write a yes
     most=8, unit="images", spends=True)
 VIDEO = Kind(
     "video_summary", True,
     N_("Watching and summarizing videos"),  # tr: a kind of step in the list "Voxling does these without asking" in Settings > Safety
     "Summarizing a public YouTube video (web.video_summary). It asks because the link goes to the AI service and a "
     "summary is billed by the video's length.",
-    N_("From now on Voxling watches and summarizes videos without asking first. You can change this in Settings, "
-       "under Safety."),  # tr: said once, right after the user chose "Always allow" for video summaries
+    N_("From now on Voxling watches and summarizes videos without asking first. To change this later: Settings, "
+       "then Safety."),  # tr: said aloud by Voxling, as its own question before the user allows video summaries for good, and once after they chose "Always allow". No word in it may mean yes on its own (not "you can", "go ahead", "allow", "okay"): a microphone that hears it must not write a yes
     most=3, unit="videos", spends=True)
 
 # Sensitive: these ask every time.
@@ -154,7 +155,7 @@ FROM_RISK_KIND: dict[str, Kind] = {
 # What the user hears or reads, once, when they say "always" to a question of a sensitive kind.
 ONCE_ONLY = N_("That was a yes for this once. Voxling always asks before a step like this one.")  # tr: said once after the user answered "yes, always" to a question that can never be allowed for good
 # ... and when they say it in private mode, where a standing permission is neither used nor given.
-PRIVATE_ONCE = N_("That was a yes for this once. In private mode Voxling asks every time.")  # tr: said once after the user answered "yes, always" during private mode
+PRIVATE_ONCE = N_("That was a yes for this once. In private mode Voxling asks every time.")  # tr: said once after the user answered "yes, always" during private mode, to a question about making images or summarizing a video
 # Why a question comes although its kind is allowed for good (added to the question's own reason).
 LARGE = N_("This is more than Voxling does without asking, so it asks.")  # tr: under a question; the user had allowed this kind of step for good, but this request is unusually large
 UNKNOWN_ALLOWANCE = N_("Voxling could not check how much of this month's allowance is left, so it asks.")  # tr: under a question; the user had allowed this kind of step for good, but the app could not read their subscription's status
@@ -352,6 +353,30 @@ def offered(request: Any) -> bool:
     return held is not None and held.offered
 
 
+def allowable(request: Any) -> bool:
+    """Is this the question of a kind that is not sensitive (making images, a video summary), whether or not its
+    card offers "Always allow" this time? (Not in private mode, over a bound, or with the allowance in doubt: then it
+    asks and offers nothing, and "yes, always" is a yes for this once.)"""
+    part = of_request(request)
+    if part is None or request.get("kind") == GRANT_KIND:
+        return False
+    with _lock:
+        held = _offers.get(str(part["token"]))
+    return held is not None and held.kind.always
+
+
+def clicked(request: Any) -> None:
+    """Voxling's own question about a standing permission (``grant_question``) was answered yes with the button on
+    its card, not in words: the permission is recorded as given by the button."""
+    part = of_request(request)
+    if part is None or not isinstance(request, dict) or request.get("kind") != GRANT_KIND:
+        return
+    with _lock:
+        held = _offers.get(str(part["token"]))
+        if held is not None:
+            held.how = "button"
+
+
 def accept(request: Any, how: str) -> bool:
     """The user said "always" to this question: on its card (``how`` "button"), or beside the yes in their own line
     that answers it ("asked": that grants nothing yet, the runner then asks Voxling's own question). Only noted
@@ -382,11 +407,13 @@ def drop(part: Any) -> None:
     taken(part)
 
 
-def grant_question(kind_: Kind) -> dict:
+def grant_question(kind_: Kind, scope: str = "") -> dict:
     """Voxling's own question after "yes, always": shall this kind run without asking from now on? The app says it
-    in its own voice (``brain.live.app_voice``: fixed words, never the model's), and only a yes begun after that, or
-    the button on its card, answers it. It carries no offer of its own."""
-    return {"kind": GRANT_KIND, "title": GRANT_TITLE, "detail": kind_.stops, "say": kind_.stops, "x": None, "y": None}
+    in its own voice (``brain.live.app_voice``: fixed words, never the model's), and only a plain yes begun after the
+    whole of it was said, or the button on its card, answers it. It offers nothing further; its standing part only
+    tells the runner whether the button answered it (``clicked``, ``taken``)."""
+    return {"kind": GRANT_KIND, "title": GRANT_TITLE, "detail": kind_.stops, "say": kind_.stops, "x": None, "y": None,
+            "standing": offer(kind_, scope, offered=False)}
 
 
 # --------------------------------------------------------------------------- what ran without a question, lately
@@ -510,9 +537,13 @@ def allowance(secrets: Any, *, refresh: bool = False) -> str:
         return "unknown"
     if status is None or age > ALLOWANCE_MAX_AGE_S:
         return "unknown"
+    if getattr(status, "active", True) is not True or getattr(status, "used_known", True) is not True:
+        return "unknown"  # a plan that is not active, or a status that did not say how much is used
     try:
-        share = float(getattr(status, "used_share", 0.0))
+        share = float(getattr(status, "used_share", None))
     except (TypeError, ValueError):
+        return "unknown"
+    if not math.isfinite(share) or share < 0:
         return "unknown"
     return "nearly" if share >= NEARLY_USED else "ok"
 
@@ -563,7 +594,8 @@ __all__ = [
     "NEARLY_USED", "ONCE_ONLY", "OTHER_SERVICE", "OVERWRITE", "OWN_KEY", "PAY", "PRIVATE_ONCE", "QUIT", "RAN_REQUEST",
     "RAN_STANDING", "RUN", "RequestConsent", "SCREEN", "SECRETS", "SEND", "SETTINGS", "STARTED_REQUEST", "STARTED_STANDING",
     "UNCLEAR", "UNKNOWN_ALLOWANCE", "VIDEO",
-    "VOXLING", "WINDOWS", "accept", "allowance", "clean", "clear", "decide", "drop", "forget_uses", "grant", "grant_question",
+    "VOXLING", "WINDOWS", "accept", "allowable", "allowance", "clean", "clear", "clicked", "decide", "drop", "forget_uses", "grant",
+    "grant_question",
     "granted", "kind", "listed", "nearly_used", "note_use", "of", "of_request", "offer", "offered", "over_window", "revoke",
     "taken", "used_within",
 ]
