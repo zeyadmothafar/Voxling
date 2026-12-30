@@ -3536,6 +3536,10 @@ class LiveTools:
                 return
         if not pc.decision.done():
             pc.how = how
+            # Where every answer came from, and how soon (30 Dec 2026: a "no" 1.8 s after the question, which the
+            # user had not given, could not be traced to the card, the voice or a key).
+            log.info("live: the question for %s was answered %s by %s after %.1f s", pc.skill or "a screen step",
+                     "yes" if approved else "no", how, max(0.0, time.monotonic() - pc.raised_at))
             pc.decision.set_result(approved)
 
     async def _continue(self, pc: Pending) -> dict:

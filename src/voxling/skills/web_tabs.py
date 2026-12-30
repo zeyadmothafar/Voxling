@@ -26,6 +26,9 @@ Mark = tuple[int, tuple[int, ...]]  # (window, the tab's runtime id)
 
 PAGES, RESULTS, LISTED = "pages", "results", "listed"  # opened by web.open; a search's page; the user's, gone through
 EARLIER_S = 30 * 60  # tabs an earlier request of the conversation opened are still "the tabs" this long
+# Addresses that only send the browser on: the tab then shows the publisher's page, at another site's address.
+FORWARDERS = re.compile(r"(?:^|\.)(?:news\.google\.com|t\.co|bit\.ly|lnkd\.in|tinyurl\.com|ow\.ly|buff\.ly|"
+                        r"feedproxy\.google\.com|apple\.news|flip\.it|dlvr\.it)$", re.I)
 LISTED_KEY = ("web.read", "listed")  # the user's tabs that were gone through because they asked
 
 ALL, JOB, FRONT, NONE = "all", "job", "front", "none"
@@ -191,8 +194,10 @@ class Reach:
         for e in self.entries:
             if any(same_page(url, u) for u in e["tab_urls"]) and (mark in e["tab_marks"] or not self._by_mark(e)):
                 return True
-            if mark is not None and mark in e["tab_marks"] and _host(url) in {_host(u) for u in e["tab_urls"]}:
-                return True
+            if mark is not None and mark in e["tab_marks"] and (
+                    _host(url) in {_host(u) for u in e["tab_urls"]}
+                    or any(FORWARDERS.search((urlsplit(u).hostname or "").lower()) for u in e["tab_urls"])):
+                return True  # the same site, or a link that only sends the browser on to its publisher
         return False
 
     @property

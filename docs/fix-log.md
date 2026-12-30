@@ -13,6 +13,64 @@ updated.
 
 ---
 
+## 2026-12-30: A search opened an advert, "the first video" hit the browser's tab, and five news stories came back as four
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the browser, YouTube, the web and
+the video service (`tests/test_web_navigation.py`, `tests/test_real_check_web_navigation.py`). YouTube's own page data was read from the
+real site once, without a browser. Not tried in a real browser: `scripts/real_checks/web_navigation.py` is written for that and was not run.
+
+**Seen.** In a spoken demo: (A) "the latest interview with ... on YouTube" opened the advert above the results. (B) Its summary failed with
+"Voxling's service is busy right now", and a second try was recorded as refused 1.8 s after the question, though the user had refused
+nothing. (C) With the results in front, "open the first video and summarise it" was clicked by picture and hit the browser's own tab; the
+summary was then called with arguments that do not exist, and twice on a page that was not a video. (D) Five news stories were asked for;
+the search gave links that only forward through Google News, none of the five could be read, and a second try ended with four.
+
+**Why.**
+- A. `web.search` with "open" took the first link of the results page as the browser listed it. On YouTube that is the advert: nothing told
+  adverts, shorts, channels and playlists from videos, and nothing looked at dates, so "latest" meant "first".
+- B. The video that was sent for a summary was that advert. Adverts are usually unlisted videos, which the video service cannot watch; its
+  refusal reached the user as "busy", a message that says neither what happened nor what to do. That this is what happened is likely, not
+  proven: the service's own records are not on this PC. The "no" after 1.8 s came from the question card (its "Not now" button, or Esc):
+  no spoken or typed answer was recorded for it. The card's Allow button waits half a second before it counts; "Not now" does not. Which
+  of the two it was could not be told, because the answer's source was not written to the log.
+- C. Nothing offered "the first video on this page" as a skill, so the voice clicked what it saw in a small, blurry frame. The page's own
+  links had been read in a tenth of a second, and were not used. The summary skill refused any argument it did not know, and looked only
+  at the tab in front.
+- D. Google News links are not the publisher's address, and the newer ones cannot be turned into it. The reader could not match such a tab
+  to its story, and when one story could not be read nothing took its place.
+
+**Changed.**
+- `skills/web_page.py` (new): what a page holds, from its links, its labels and its landmarks. Each card has a kind (video, short, channel,
+  playlist, news story, product, search result, plain link), whether it is an advert (by its address, by the block it sits in, by a
+  "Sponsored" label next to it, in five languages), whether it is part of the page's menus or footer, and its age when the page says it
+  ("3 days ago", "قبل يومين", "28 Dec 2026", a date in the address). "First", "third", "last", "latest" and "the one about X" are read in
+  English, Arabic, Spanish, French and Dutch, and count only real items. On a right-to-left page the first of a row is the one at the right.
+- `skills/web_go.py` (new): the skill `web.pick`. It opens an item by its address in a new tab (never a click), reads the tab's address
+  back, tries once more if the tab shows something else, and then says so honestly. It also lists what a page holds, goes to the next or
+  previous page by the list's own link, searches a site with the search the site declares, and presses a control only when the control
+  merely moves about the page ("Show more", a tab, a menu). Anything that could buy, send, sign in or save is left to the on-screen worker
+  and its questions. It says what it chose, why, and what it passed over.
+- `skills/youtube.py` (new): YouTube's results are read from the page's own data, where adverts, shorts, channels, playlists and shelves
+  are told apart for certain. "Latest" asks for this week's uploads, then this month's, this year's, then all, and takes the newest that is
+  about the request. The video's watch page says whether it is public, and its date.
+- `web.search`: `open` takes "first" or "latest", and `nth` a number. On YouTube the video is opened in one tab, in one step. On other
+  sites adverts are left out of the results. A news search now uses the search engine's news results, whose links are the publishers' own.
+- `web.video_summary`: any argument a model sends becomes a valid call. With no address it takes the video this job just opened, whatever
+  tab is in front. A video that is not public is not sent at all, and the reason is said. A busy service is asked once more after two
+  seconds with a key of one's own; with a Voxling key it is not asked twice, and the message says what happened and what to do. Its
+  question to the user is unchanged.
+- `web.read`: when several pages were asked for and one cannot be read, the next results of the same search are read in its place (four
+  tries at most), and the answer names what was replaced. A page the user named themselves is never replaced.
+- `win/uia.py`: `document_outline`, one reading of a page's links, texts, buttons and landmarks. A browser that does not give it still
+  gives its links; on a YouTube results page a video that stands above the results and is not in YouTube's own list for the same search
+  is then taken for an advert.
+- The voice and the job worker are told to use these skills for anything on a web page, and never a click. The live instruction grew by 410
+  bytes (25,657 to 26,067).
+- Every answer to a question is now written to the log with where it came from (card, voice, key, time limit) and after how long.
+
+**Left open.** The question card's "Not now" still counts at once (the "always allow" work owns that card). The service still reports a
+video it cannot watch as "busy" (the service is not in this repository). A page drawn as one picture (a map, a canvas app) and anything
+behind a sign-in cannot be read this way; `web.pick` says so and the on-screen worker takes over.
+
 ## 2026-12-27: The news job looked at the wrong page and never opened the news site
 Status: Fixed on its branch, not merged yet. Tested with stand-ins for the web, the browser and Word; not tried on a real news site.
 

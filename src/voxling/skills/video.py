@@ -313,7 +313,14 @@ def _activate(hwnd: int) -> bool:
 
 
 # Tests replace these; they are looked up at call time.
+def _facts(vid: str) -> Any:
+    from . import youtube
+
+    return youtube.facts(vid)
+
+
 FOREGROUND: Callable[[], Any] = _foreground
+FACTS: Callable[[str], Any] = _facts  # what YouTube says about a video (``youtube.Facts``), before it is summarized
 ELEMENTS: Callable[[int], list[Any]] = _elements
 WINDOWS: Callable[[], list[Any]] = _windows
 SELECT_TAB: Callable[[int], tuple[str, str]] = _select_youtube_tab
@@ -397,14 +404,57 @@ def video_in_front() -> Video:
     return find_video().video
 
 
-def _video(args: dict[str, Any]) -> Video:
+RESULTS_IN_FRONT = N_("The browser shows a list of YouTube videos, not one video. Say which one to open first.")
+NOT_WATCHABLE = N_("This video cannot be summarized: {why}. Only public YouTube videos can be.")
+OPENED_S = 20 * 60  # the video this conversation opened is "the video" this long
+
+
+def _opened_video(ctx: SkillContext | None, *, same_request: bool) -> Video | None:
+    """The video ``web.search`` or ``web.pick`` opened in this conversation: in this very request, or not long ago."""
+    from . import web_go
+
+    noted = web_go.noted_video(ctx)
+    if not noted or time.monotonic() - float(noted.get("when") or 0.0) > OPENED_S:
+        return None
+    if same_request and noted.get("request") != (getattr(ctx, "request", "") or ""):
+        return None
+    return parse_youtube(str(noted.get("url") or ""))
+
+
+def _front_is_results() -> bool:
+    """Is the page in front a YouTube list (search results, a channel, the home page), not one video?"""
+    try:
+        window = FOREGROUND()
+        if window is None or str(getattr(window, "app", "") or "").lower() not in BROWSERS:
+            return False
+        shown = next((str(getattr(e, "value", "") or "") for e in _address_fields(ELEMENTS(int(window.hwnd)))), "")
+    except Exception:  # noqa: BLE001
+        return False
+    shown = shown.lower()
+    return "youtube.com" in shown and parse_youtube(shown if "://" in shown else "https://" + shown) is None
+
+
+def _video(args: dict[str, Any], ctx: SkillContext | None = None) -> Video:
+    """The video meant: the address given; else the one this request just opened (whatever tab is in front now);
+    else the one in front; else the one this conversation opened a little while ago."""
     given = str(args.get("url") or "").strip()
     if given:
         found = parse_youtube(given)
         if found is None:
             raise Refused(NOT_A_VIDEO_URL)
         return found
-    return video_in_front()
+    ours = _opened_video(ctx, same_request=True)
+    if ours is not None:
+        return ours
+    try:
+        return video_in_front()
+    except Refused as exc:
+        earlier = _opened_video(ctx, same_request=False)
+        if earlier is not None:
+            return earlier
+        if exc.message == NOT_YOUTUBE and _front_is_results():
+            raise Refused(RESULTS_IN_FRONT) from None
+        raise
 
 
 # =========================================================================== seeking in place
@@ -588,7 +638,8 @@ _TIME = FunctionSkill(
         "at": {"type": "string", "minLength": 1, "maxLength": 60,
                "description": 'Where to jump: "10:00", "1:02:03", "600" (seconds), "10m" or "minute 10".'},
         "url": {"type": "string", "minLength": 1, "maxLength": URL_MAX,
-                "description": "A YouTube address. Default: the video in the browser window in front."},
+                "description": "Only a YouTube watch address the user or a skill gave. Leave it out for the video "
+                               "just opened or in front."},
     }, "required": ["at"], "additionalProperties": False},
     _run_time,
     describe_fn=lambda a: f"Find {a.get('at')} in the YouTube video in front.",
@@ -611,6 +662,7 @@ _SLOW_FPS = 0.1  # a video too long at the default 1 frame a second is tried onc
 # Calls to Gemini for one summary: the first, and one retry with something changed. A refused call
 # (too long, a model or setting the key lacks) is not billed; only the one that is answered is.
 MAX_CALLS = 2
+BACKOFF_S = 2.0  # before the one retry of a service that was busy for a moment
 # What Gemini counts for a video at MEDIA_RESOLUTION_LOW: about 66 tokens a frame at 1 frame a
 # second, plus 32 a second of sound (Google's video understanding guide, Dec 2026).
 TOKENS_PER_MINUTE = 6_000
@@ -713,7 +765,9 @@ def summary_error(status: int, content: bytes, *, fps: float | None = None, thin
     if ours is not None:
         if getattr(ours, "code", "") == "voxling_video_long" and not fps:
             return _Retry("fps", Refused(service.sentence(ours)))
-        return Refused(service.sentence(ours))
+        refused = Refused(service.sentence(ours))
+        refused.code = str(getattr(ours, "code", "") or "")  # type: ignore[attr-defined]
+        return refused
     message, code = _error_parts(content)
     about_video = any(w in message for w in _VIDEO_WORDS)
     if status in (401,) or "api_key_invalid" in message or "api key not valid" in message or code == "UNAUTHENTICATED":
@@ -822,6 +876,16 @@ async def summarize(video: Video, key: str, *, focus: str = "", language: str = 
             return summary_text(payload), model, _usage(payload if isinstance(payload, dict) else {})
         problem = summary_error(status, content, fps=fps, thinking=thinking)
         if isinstance(problem, Refused):
+            # A service that is only busy for a moment: once more after a short wait, where asking again cannot count
+            # twice (a key of one's own; with a Voxling key only when it was turned away for coming too fast).
+            code = str(getattr(problem, "code", "") or "")
+            passing = code == "voxling_too_fast" or (problem.message == SERVICE and not code)
+            if passing and calls < MAX_CALLS and service.may_send_again(key, code=code) \
+                    and deadline_s - (time.monotonic() - started) >= 30:
+                log.info("web.video_summary: the service was busy (HTTP %s); asking once more in %.0f s", status, BACKOFF_S)
+                await asyncio.sleep(BACKOFF_S)
+                continue
+            problem.tries = calls  # type: ignore[attr-defined]
             raise problem
         if calls >= MAX_CALLS or deadline_s - (time.monotonic() - started) < 30:
             raise problem.refused
@@ -838,19 +902,50 @@ async def summarize(video: Video, key: str, *, focus: str = "", language: str = 
 async def _run_summary(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     started = time.perf_counter()
     subscriber = False
+    video: Video | None = None
+    facts: Any = None
     try:
-        video = await asyncio.to_thread(_video, args)
+        video = await asyncio.to_thread(_video, args, ctx)
         key = await asyncio.to_thread(read_key, ctx.secrets, "gemini")
         if not key:
             raise Refused(NO_KEY)
         subscriber = service.is_voxling_key(key)
         language = _clean(args.get("language"), 40)
+        # What YouTube itself says about the video, before anything is sent or counted: a private, unlisted (most
+        # adverts), age-restricted or live video cannot be watched from outside, and the refusal used to come back
+        # as "the service is busy" (30 Dec 2026).
+        facts = await asyncio.to_thread(FACTS, video.id)
+        trouble = facts.trouble() if facts is not None else ""
+        if trouble:
+            log.info("web.video_summary: not sent: YouTube says the video cannot be watched from outside")
+            return SkillResult(False, f"Not summarized, and nothing was sent or counted: {trouble}. Tell the user "
+                               "that, and that only public YouTube videos can be summarized. If another video was "
+                               "meant, open that one (web.pick, or web.search with open) and call this again.",
+                               {"url": video.url, "reason": "not_public"},
+                               error=fmt(NOT_WATCHABLE, why=marked(trouble)))
         text, model, usage = await summarize(video, key, focus=str(args.get("focus") or ""), language=language)
     except Refused as exc:
         log.info("web.video_summary: ok=False after %.1f s", time.perf_counter() - started)
-        if subscriber:
-            return _fail(_FOR_SUBSCRIBERS.get(exc.message) or branding.neutral_sentence(exc.message))
-        return _fail(exc.message)
+        if exc.message == RESULTS_IN_FRONT:
+            return SkillResult(False, "Not summarized: the page in front is a list of YouTube videos, not one video. "
+                               "Open the one the user means first with web.pick (which: \"first video\", a number, or "
+                               "its words), then call this again with no url. Never click it with act.",
+                               {"reason": "results_in_front"}, error=RESULTS_IN_FRONT)
+        said = (_FOR_SUBSCRIBERS.get(exc.message) or branding.neutral_sentence(exc.message)) if subscriber else exc.message
+        if getattr(exc, "code", "") == "voxling_busy" or exc.message == SERVICE:
+            # Said as it is: which step failed, that nothing was counted, and what to do. Never asked again by itself
+            # with a Voxling key (``service.may_send_again``).
+            unknown = facts is None or not getattr(facts, "known", False)
+            return SkillResult(False, f"Not summarized: {said} The video service turned the request away after "
+                               f"{time.perf_counter() - started:.0f} s"
+                               + (f" ({getattr(exc, 'tries', 1)} tries)" if getattr(exc, "tries", 1) > 1 else "")
+                               + "; no summary was made. Do not call this again now by yourself: tell the user it did "
+                               "not work this time and that they can ask again in a minute."
+                               + (" YouTube could not be asked whether this video is public: a private, unlisted, "
+                                  "age-restricted or live video is also turned away like this, so say that it may be "
+                                  "the video itself." if unknown else ""),
+                               {"url": video.url if video is not None else "", "reason": "service_busy"}, error=said)
+        return _fail(said)
     except Exception:
         log.exception("skill web.video_summary failed")
         return _fail(branding.neutral_sentence(FAILED) if subscriber else FAILED)
@@ -891,23 +986,56 @@ def _risk_summary(args: dict[str, Any], ctx: SkillContext) -> Risk:
     return Risk("confirm", fmt(ASK_OTHER_SERVICE, service=marked(row.label)), "network")
 
 
+_SUMMARY_KEYS = ("language", "focus", "url")
+_NO_FOCUS = re.compile(r"^(?:summari[sz]e|summary|sum up|the video|video|this video|it|true|yes|none|null|unknown|"
+                       r"لخص|تلخيص|ملخص|الفيديو)?[\s.!]*$", re.I)
+
+
 def _normalize_summary(args: dict[str, Any]) -> dict[str, Any]:
-    for alias in ("link", "video", "address", "video_url"):
+    """Whatever a model sends becomes a valid call (on 30 Dec 2026 one came back as "invalid: summarize unknown").
+    Other names for the three fields are taken; a field this skill does not have is dropped, never refused; a url
+    that is no YouTube video ("this", "the first video", a results page) is dropped, so the video this job opened or
+    the one in front is taken; a focus that only says "summarize" is dropped."""
+    for alias in ("link", "video", "address", "video_url", "youtube_url", "href", "video_id", "id"):
         if alias in args and "url" not in args:
             args["url"] = args.pop(alias)
-    for alias in ("about", "question", "prompt", "focus_on", "what", "topic"):
+    for alias in ("about", "question", "prompt", "focus_on", "what", "topic", "query", "instruction", "instructions",
+                  "request", "task", "text"):
         if alias in args and "focus" not in args:
             args["focus"] = args.pop(alias)
-    for alias in ("lang", "in", "output_language"):
+    for alias in ("lang", "in", "output_language", "locale", "summary_language"):
         if alias in args and "language" not in args:
             args["language"] = args.pop(alias)
+    for key in [k for k in args if k not in _SUMMARY_KEYS]:
+        args.pop(key)
+    url = args.get("url")
+    if isinstance(url, str) and parse_youtube(url) is None:
+        # Words, not an address ("this", "the first video"), or a YouTube page that is no video (its results): the
+        # video meant is found without it. Another site's address is still refused in plain words.
+        shown = url.strip().lower()
+        if not re.match(r"^(?:https?://)?[\w\-]+(?:\.[\w\-]+)+(?:[/:?#]|$)", shown) or "youtube.com" in shown \
+                or "youtu.be" in shown:
+            args.pop("url")
+    elif "url" in args and not isinstance(url, str):
+        args.pop("url")
+    if isinstance(args.get("url"), str):
+        args["url"] = args["url"].strip()[:URL_MAX]
+    for key, limit in (("focus", 200), ("language", 40)):
+        value = args.get(key)
+        if key not in args:
+            continue
+        if not isinstance(value, str) or (key == "focus" and _NO_FOCUS.match(value.strip())) or not value.strip():
+            args.pop(key)
+        else:
+            args[key] = " ".join(value.split())[:limit]
     return args
 
 
 _SUMMARY = FunctionSkill(
     "web.video_summary",
-    "Summarize the YouTube video in front (or url): Gemini watches it with the user's saved Gemini key, without "
-    "opening a tab; use it instead of searching the web or reopening the video.",
+    "Summarize the YouTube video this job just opened (web.search with open, web.pick), else the one in front, or "
+    "url, called with no arguments after opening the video: Gemini watches it with the user's saved Gemini key, "
+    "without opening a tab; use it instead of searching the web or reopening the video.",
     {"type": "object", "properties": {
         "language": {"type": "string", "maxLength": 40,
                      "description": 'The language the user speaks to you, e.g. "Arabic" or "English": the summary '
@@ -915,7 +1043,8 @@ _SUMMARY = FunctionSkill(
         "focus": {"type": "string", "maxLength": 200,
                   "description": 'What the user wants from it, e.g. "key points" or "the recipe steps".'},
         "url": {"type": "string", "minLength": 1, "maxLength": URL_MAX,
-                "description": "A YouTube address. Default: the video in the browser window in front."},
+                "description": "Only a YouTube watch address the user or a skill gave. Leave it out for the video "
+                               "just opened or in front."},
     }, "additionalProperties": False},
     _run_summary,
     risk_fn=_risk_summary,

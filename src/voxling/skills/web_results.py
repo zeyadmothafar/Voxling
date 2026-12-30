@@ -38,6 +38,7 @@ from . import web_links, web_read
 log = logging.getLogger("voxling.skills.web_results")
 
 MAX_RESULTS = 8
+YOUTUBE_RESULTS = 30  # of a YouTube results page: its shorts, channels and playlists are listed among the videos
 WAIT_S = 10.0  # how long the results page may take to show in the browser
 POLL_S = 0.5
 
@@ -120,19 +121,32 @@ def result_title(text: str, host: str) -> str:
 
 
 def results_from_links(links: list[web_links.Link], search_url: str, site: str = "web",
-                       domain: str = "") -> list[dict[str, Any]]:
-    """The results among a search page's links, in the page's order, each address once (with its best words)."""
+                       domain: str = "", marks: Any = (), limit: int = 0) -> list[dict[str, Any]]:
+    """The results among a search page's links, in the page's order, each address once (with its best words). Never
+    an advert: a link through an advert server, one in a block the page marks as paid, or one the page labels
+    "Sponsored" (``marks``: the page's labels, ``web_links.Page.marks``). Each result says what it is (``kind``) and,
+    where the page gives it, how old it is (``when``, ``age_days``)."""
+    from dataclasses import replace
+
+    from . import web_page
+
     search_host = (urlsplit(search_url).hostname or "").lower()
     pattern = _RESULT_PATHS.get(site) if site not in ("web", "") and not domain else None
+    if site == "news" and search_host != "news.google.com":
+        pattern = None  # a search engine's news results lead straight to their publishers
+    cards = {web_links.page_key(c.url): c for c in web_page.cards([replace(l) for l in links], search_url, marks)}
     groups: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for link in sorted(links, key=lambda l: l.order):
-        if not link.url:
+        if not link.url or link.ad or web_page.ad_address(link.url):
             continue
-        url = web_links.clean_url(web_links.unwrap(link.url))
+        url = web_links.clean_url(web_links.news_target(web_links.unwrap(link.url)))
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
-        if parts.scheme not in ("http", "https") or not host:
+        if parts.scheme not in ("http", "https") or not host or web_page.ad_address(url):
+            continue
+        card = cards.get(web_links.page_key(url))
+        if card is not None and (card.ad or card.out == "menu"):  # an advert, or a link of the page's own menus
             continue
         if pattern is not None:  # a site's own search: its result pages only
             if web_links.site_of(host) != web_links.site_of(search_host) or not pattern.search(unquote(parts.path)):
@@ -148,10 +162,17 @@ def results_from_links(links: list[web_links.Link], search_url: str, site: str =
         key = web_links.page_key(url)
         if key not in groups:
             groups[key] = {"title": title, "url": url, "host": host.removeprefix("www.")}
+            if card is not None:
+                if card.kind not in (web_page.PAGE, web_page.RESULT):
+                    groups[key]["kind"] = card.kind
+                if card.when:
+                    groups[key]["when"] = card.when
+                if card.age_days is not None:
+                    groups[key]["age_days"] = round(card.age_days, 2)
             order.append(key)
         elif len(title) > len(groups[key]["title"]) and not title.startswith(groups[key]["title"] + " "):
             groups[key]["title"] = title  # Bing lists the site's name first, then the title
-    return [{"n": i + 1, **groups[k]} for i, k in enumerate(order[:MAX_RESULTS])]
+    return [{"n": i + 1, **groups[k]} for i, k in enumerate(order[:limit or MAX_RESULTS])]
 
 
 def _engine_own(host: str, search_host: str) -> bool:
@@ -174,6 +195,29 @@ def best(results: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
         if _label(r.get("host") or "") in words:
             return r
     return results[0] if results else None
+
+
+def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web", nth: int = 1,
+                  latest: bool = False) -> tuple[dict[str, Any] | None, str]:
+    """(the result to open, why it) for "open the first / the third / the latest": on YouTube only a video counts
+    (never a short, a channel or a playlist); "latest" is the newest by the age the page gives each result."""
+    pool = [r for r in results if r.get("kind") == "video"] if site == "youtube" else list(results)
+    what = "video" if site == "youtube" else "result"
+    if not pool:
+        return None, f"the results hold no {what}"
+    if latest:
+        dated = [r for r in pool if isinstance(r.get("age_days"), (int, float))]
+        if not dated:
+            return pool[0], f"the page gives no dates, so this is its first {what}, not surely the newest"
+        pick = min(dated, key=lambda r: (r["age_days"], pool.index(r)))
+        return pick, f'the newest of the {len(dated)} dated {what}s on the page ("{pick.get("when") or ""}")'
+    if nth and nth != 1:
+        index = nth - 1 if nth > 0 else len(pool) + nth
+        if not 0 <= index < len(pool):
+            return None, f"the page shows only {len(pool)} {what}{'s' if len(pool) != 1 else ''}"
+        return pool[index], f"{what} number {index + 1} on the page"
+    pick = best(pool, query)
+    return pick, (f"the first {what} on the page" if pick is pool[0] else "the result from the site the search names")
 
 
 # =========================================================================== reading the results page
@@ -212,7 +256,7 @@ def _read_browser(search_url: str, site: str, domain: str, app: str) -> Found:
     uia = web_read.UIA()
     try:
         while True:
-            page = web_links.from_browser(uia, only=app)
+            page = web_links.from_browser(uia, only=app, outline=True)
             if page.url and _shows_search(page.url, search_url):
                 wiki = "wikipedia" in (urlsplit(page.url).hostname or "")
                 path = urlsplit(page.url).path
@@ -222,7 +266,8 @@ def _read_browser(search_url: str, site: str, domain: str, app: str) -> Found:
                     return Found([{"n": 1, "title": title or unquote(path[6:]).replace("_", " "), "url": url,
                                    "host": (urlsplit(url).hostname or "")}], "browser", page_url=url,
                                  went_to_page=True)
-                found = results_from_links(page.links, search_url, site, domain)
+                found = results_from_links(page.links, search_url, site, domain, page.marks,
+                                           limit=YOUTUBE_RESULTS if site == "youtube" else 0)
                 if found and len(found) <= len(seen):
                     break  # the same as a moment ago: the page has finished showing them
                 seen = found or seen

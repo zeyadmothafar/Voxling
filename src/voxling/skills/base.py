@@ -418,14 +418,14 @@ def groups() -> dict[str, list[Skill]]:
 # every background skill would silently vanish. tests/test_packaging.py keeps it equal to the folder.
 SKILL_MODULES: tuple[str, ...] = (
     "apps", "calendar_check", "calendar_event", "chains", "clipboard", "command", "connect", "draw", "events", "files", "images",
-    "media", "office", "office_model", "system", "video", "web", "web_links", "web_read", "webmail", "winget",
+    "media", "office", "office_model", "system", "video", "web", "web_go", "web_links", "web_read", "webmail", "winget",
     "word_rewrite",
 )
 NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar_change", "chart_layout", "chart_wishes", "docx_write",
                                      "counted", "drawn", "end_state", "event_form", "event_words", "google_calendar", "guests",
                                      "mail_translate", "news_sites",
                                      "new_window", "one_each", "progress", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",
-                                     "web_results", "web_tabs", "when", "xlsx_text")  # the machinery, not skills
+                                     "web_page", "web_results", "web_tabs", "when", "xlsx_text", "youtube")  # the machinery, not skills
 
 _loaded = False
 _load_lock = threading.Lock()

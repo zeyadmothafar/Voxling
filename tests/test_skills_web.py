@@ -101,7 +101,7 @@ def test_open_failure_is_plain(ctx, monkeypatch):
 
 
 @pytest.mark.parametrize("site, host", [
-    ("web", "www.google.com"), ("images", "www.google.com"), ("news", "news.google.com"),
+    ("web", "www.google.com"), ("images", "www.google.com"), ("news", "www.google.com"),
     ("youtube", "www.youtube.com"), ("maps", "www.google.com"), ("wikipedia", "en.wikipedia.org"),
     ("amazon", "www.amazon.com"), ("github", "github.com"), ("stackoverflow", "stackoverflow.com"),
     ("reddit", "www.reddit.com"),
