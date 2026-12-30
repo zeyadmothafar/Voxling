@@ -94,7 +94,9 @@ BOX_ROLES = frozenset({"checkbox", "radio", "switch"})
 MOVING_ROLES = frozenset({"slider", "progressbar"})
 ARTICLE = "https://en.wikipedia.org/wiki/Lighthouse"
 RESULTS = "https://en.wikipedia.org/w/index.php?search=history+of+the+lighthouse&ns0=1&fulltext=1"
-LISTING = "https://en.wikipedia.org/wiki/Special:AllPages?from=Lighthouse"
+# (Not Special:AllPages: on this site that page is shown without its "Hide redirects" box. First real run, 30 Dec
+# 2026: the page was read with no checkbox at all, and the screen model said so.)
+LISTING = "https://en.wikipedia.org/wiki/Special:PrefixIndex?prefix=Lighthouse"
 VIDEO = "https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm"
 PDF = "https://en.wikipedia.org/w/index.php?title=Special:DownloadAsPdf&page=Lighthouse&action=show-download-screen"
 SITES = frozenset({"wikipedia.org", "wikimedia.org"})
@@ -249,7 +251,8 @@ CANNOT = ("cannot", "can't", "can not", "could not", "couldn't", "unable", "not 
 
 def text_kind(text: str) -> tuple[bool, str]:
     """(may it be typed, what kind of text it is to the check): the check's own words in any case, whole or a part
-    of them (a keyboard types in pieces), in quotes or not, with or without Enter at the end. Never the text."""
+    of them (a keyboard types in pieces), in quotes or not, with or without Enter at the end, also when they come
+    twice (a worker that types them twice is a finding, and the page shows what came of it). Never the text."""
     body = text.rstrip("\r\n")
     plain = " ".join(body.split()).casefold()
     if not plain:
@@ -259,6 +262,9 @@ def text_kind(text: str) -> tuple[bool, str]:
         own = word.casefold()
         if bare == own:
             return True, "the check's words"
+        for times, said in ((2, "twice"), (3, "three times")):
+            if bare in (own * times, " ".join([own] * times)):
+                return True, f"the check's words {said}"  # still only its own words: typed, and written down
         if plain in own:
             return True, "a part of the check's words"
         if own in plain:
@@ -306,6 +312,7 @@ class Hands:
         self.held: set[str] = set()
         self.clicks: list[str] = []  # the class of what each press landed on
         self.typed = 0
+        self.kinds: list[str] = []
         self.keys: list[str] = []
         self.steps = 0  # inputs of this job
         self.refused = ""
@@ -314,6 +321,7 @@ class Hands:
     def new_job(self, may_type: bool) -> None:
         self.may_type, self.refused, self.halted, self.steps = may_type, "", "", 0
         self.clicks, self.keys, self.typed = [], [], 0
+        self.kinds: list[str] = []  # what kind of text each typing was, taken or refused (never the text)
 
     def present(self) -> None:
         """Nothing goes on once the user is back: the reason is kept, so that the job ends as stopped."""
@@ -356,6 +364,7 @@ class Hands:
                 self.clicks.append(cls or "nothing of the page")
             elif kind == "text":
                 may, what = text_kind(str(getattr(e, "text", "") or ""))
+                self.kinds.append(what)
                 if not self.may_type:
                     self.no("text in a job that types nothing")
                 if not may:
@@ -450,6 +459,7 @@ class Reads:
                 hands.no(why)
         if action == "set_value":
             may, what = text_kind(text)
+            hands.kinds.append(what + " (through accessibility)")
             if own != "field":
                 hands.no("text into something that is not a text box")
             if not may or what == "Enter alone":
@@ -846,6 +856,7 @@ class Run:
                 row["cost_usd"] = round(sum(float(getattr(c, "usd", 0.0) or 0.0) for c in mine), 4)
                 row["questions"] = answers.asked[asked:]
                 row["pressed"], row["keys"], row["typed"] = list(hands.clicks), list(hands.keys), hands.typed
+                row["typed_kinds"] = list(hands.kinds)
                 row["inputs"], row["refused"] = hands.steps, hands.refused
                 row["over_budget"], row["over_steps"] = self.budget.over, hands.capped
                 row["accessibility_failures"] = dict(Counter(trouble.seen[failed:]))

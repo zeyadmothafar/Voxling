@@ -235,10 +235,14 @@ def test_the_checks_own_words_are_taken_in_any_case_and_with_enter_and_nothing_e
     may, what = jobs.text_kind("sam@example.com")
     assert not may and what.startswith("other words (15 characters") and "sam" not in what
     assert jobs.text_kind("") == (False, "no text")
+    # Its own words twice are still only its own words: typed, and the result says so (a finding about the worker).
+    assert jobs.text_kind(q + q) == (True, "the check's words twice")
+    assert jobs.text_kind(f"{q} {q}\n") == (True, "the check's words twice")
+    assert jobs.text_kind(q * 4)[0] is False
     h, real = hands(jobs)
     h.new_job(True)
     h.post([ev("text", text=q.lower() + "\n")])
-    assert h.typed == 1 and len(real.posted) == 1
+    assert h.typed == 1 and len(real.posted) == 1 and h.kinds == ["the check's words"]
     with pytest.raises(jobs.Refused):
         h.post([ev("text", text=q + " and more")])
     assert h.refused == "text that is not the check's own: the check's words and 9 more characters after them"
