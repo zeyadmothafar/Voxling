@@ -712,7 +712,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     run = fmt("Run {command}.", command=_shown(str(args.get("command") or "")))  # tr: said aloud, and then "Shall I?"; {command} is the exact command
     run = join(run, risk.spoken) if risk.spoken else run  # a recursive delete: that too is said
     if cwd is None:
-        return Risk(risk.level, risk.reason, risk.kind, run) if risk.level == "confirm" else risk
+        return Risk(risk.level, risk.reason, risk.kind, run, permission="run") if risk.level == "confirm" else risk
     from .files import area
 
     if risk.level == "safe" and not area(cwd, ctx):
@@ -721,7 +721,7 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         risk = _with_check(Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command"),
                            args, "ask")
     where = fmt("It runs in the folder {folder}.", folder=str(cwd))
-    return Risk(risk.level, join(risk.reason, where), risk.kind, join(run, where))
+    return Risk(risk.level, join(risk.reason, where), risk.kind, join(run, where), permission="run")
 
 
 def _describe(args: dict[str, Any]) -> str:

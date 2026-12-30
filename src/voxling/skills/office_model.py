@@ -587,7 +587,8 @@ def check(app: Any, raw_steps: Any) -> Checked:
         # The strongest question wins: deleting or closing loses work; saving overwrites the file.
         for kind in ("delete", "quit", "files"):
             if kind in confirm:
-                return Checked(app, steps, Risk("confirm", confirm[kind], kind), literals)
+                return Checked(app, steps, Risk("confirm", confirm[kind], kind,
+                                                 permission={"files": "overwrite"}.get(kind, kind)), literals)
     if network is not None:
         return Checked(app, steps, network, literals)
     return Checked(app, steps, SAFE, literals)
@@ -1256,7 +1257,8 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     except StepError:
         return Risk("deny", NOT_USABLE, "command")
     if args.get("overwrite") and risk.level == "safe":
-        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files",
+                    permission="overwrite")
     return risk
 
 

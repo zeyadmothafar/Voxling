@@ -46,7 +46,7 @@ from ..stall import UNWIND_S, log_stacks, look, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import app_voice, hand_over, job_worker, silent, topics
 from .user_asks import asks_for_camera, asks_for_mode
-from .answers import CHANGED, NO, YES, answer_kind, answer_to_card, spoken_answer  # noqa: F401 - session.py takes it from here
+from .answers import CHANGED, NO, YES, always_answer, answer_kind, answer_to_card, has_always, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import DONE as WORK_DONE, OPEN as WORK_OPEN, RUNNING as WORK_RUNNING, Asked
 from .engines import worker_provider
 from .task_record import TaskRecord, background as records_background
@@ -544,6 +544,14 @@ YES_UNSURE = ("[Voxling] A yes was heard that may have been said before the ques
               "{what}. Ask the user once more, in one short sentence, and wait for their answer.")
 ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
            "their answer. Ask once: never say the question again while you wait.")
+# The user answered "yes, always" to a question about a step on the screen, which asks every time (``core.standing``).
+ALWAYS_ONCE = ("[Voxling] The user said to always allow this. That cannot be set for a step like this one: Voxling asks "
+               "before it every time. Their answer counted as a yes for this once, and the step runs. Tell them so in "
+               "one short sentence.")
+# What the user is owed once after a standing permission was given or refused, when a job's worker got the result.
+ALWAYS_TOLD = "[Voxling] Tell the user this once, in one sentence, in their language: \"{sentence}\""
+# How far before a question the voice's own words still count as "said with it" (``LiveTools._voice_said_always``).
+VOICE_BEFORE_S = 5.0
 
 
 def _screen_question(pc: "Pending") -> str:
@@ -836,6 +844,7 @@ class Pending:
     worker: Any = None  # the job worker whose job stopped at it
     own: Any = None  # ... when Voxling started that job by itself (``silent.OwnJob``)
     refused: bool = False  # a second question of the same step was answered with no
+    always: bool = False  # the user's own line said "always" beside its yes, and it was passed on (``core.standing``)
     recorded: bool = False  # how it ended is in the worker's record
     end: Any = None  # ... and in words, for the user (``silent.StepEnd``)
 
@@ -1666,6 +1675,9 @@ class LiveTools:
         self._share_line: tuple[str, float] | None = None  # the line that last widened or switched sharing (used once)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
         self._private_heard: deque[tuple[str, float]] = deque(maxlen=6)  # their lines that may ask for private
+        # What Voxling's own voice said lately, piece by piece: words the microphone may hear back. An "always" that
+        # the voice itself said since a question went up is never taken from a spoken line (``_said_always``).
+        self._voice_pieces: deque[tuple[float, str]] = deque(maxlen=120)
         self._recalls = 0  # recall calls in this conversation
         self._remembered = 0  # preferences saved in this conversation
         self._raised: asyncio.Event | None = None
@@ -2948,6 +2960,9 @@ class LiveTools:
                 self._calendar = dict(out.get("data", {}))
         if not out.get("ok"):
             _kind(status or "failed")
+        if out.get("tell_user") and self.job_running:
+            # A job's worker got this result, not the voice: what the user is owed about their "always" is said once.
+            self.h.note(ALWAYS_TOLD.format(sentence=str(out["tell_user"])[:300]))
         data = out.get("data")
         if status == "asking" and isinstance(data, dict) and data.get("question") and not data.get("already_asked"):
             self._show_question(data["question"])
@@ -3477,6 +3492,33 @@ class LiveTools:
         self.h.note(f"[Voxling] Say only this now, once, in the language you speak with them: \"{app_voice.PRESS_ALLOW}\" "
                     "Do not ask the question yourself, and call no tool for it.")
 
+    def voice_said(self, piece: str) -> None:
+        """Words Voxling's own voice says (the model's speech, written out as it plays)."""
+        if piece:
+            self._voice_pieces.append((self.h.clock(), str(piece)))
+
+    def _voice_said_always(self, pc: Pending) -> bool:
+        """Voxling's own voice said words that ask for a standing permission around this question: a spoken line with
+        them may be the microphone hearing the speaker."""
+        since = pc.raised_at - VOICE_BEFORE_S
+        return has_always("".join(text for at, text in self._voice_pieces if at >= since))
+
+    def _said_always(self, pc: Pending, typed: bool, when: str) -> None:
+        """The user's own line said "always" beside its yes (``answers.always_answer``). It is passed on to whoever
+        asked the question (``core.standing.accept``): the skill runner turns it into a standing permission when the
+        kind may have one, and says that it was a yes for this once when not. A question about a step on the screen
+        carries no offer: the voice is told to say so. Never taken from a spoken line that may have begun before the
+        question, or while Voxling's own voice said such words (the microphone hears the speaker)."""
+        from voxling.core import standing
+
+        if not typed and (when != "after" or self._voice_said_always(pc)):
+            log.info("live: an \"always\" that may not be the user's answer to this question counts as a plain yes")
+            return
+        if standing.accept(pc.request, "voice"):
+            pc.always = True
+            return
+        self.h.note(ALWAYS_ONCE)
+
     def model_spoke(self) -> None:
         """The model's voice is played while a guarded question is open: what the app said is no longer the last thing the
         user heard, so a yes would be to the model's words. The app says it again before one counts."""
@@ -3950,14 +3992,19 @@ class LiveTools:
         if card is not None:
             self._card_line(pc, card, words, typed)
             return
-        answer = answer_to_card(words, f"{pc.what} {pc.why}", None, fresh=when == "after")
+        # "Yes, always": a yes by the same rules, and the "always" goes to whoever asked (``_said_always``).
+        answer, always = always_answer(words, f"{pc.what} {pc.why}", fresh=when == "after")
         if answer == YES and pc.guarded:
+            if always and pc.said_at is not None and not pc.click_only:
+                self._said_always(pc, typed, when)  # (a guarded kind is sensitive: it will be a yes for this once)
             self._guarded_yes(pc, typed)
         elif answer == YES and pc.unasked and not typed:
             self._old_line = self.last_user_line  # nobody has asked them yet: a yes to something else
         elif answer == YES and when != "after":
             self._yes_unsure(pc)
         elif answer == YES:
+            if always:
+                self._said_always(pc, typed, when)
             self._decide(pc, True, "voice")
         elif answer == NO:
             pc.said = words
@@ -5440,6 +5487,8 @@ class LiveTools:
                                       skills=getattr(self.skills, "registry", None),
                                       describe=self._step_sentence, brain=not self.lean, records=self.records)
         worker.newer = lambda: self._newer_words(work)
+        if callable(getattr(self.skills, "foresee", None)):  # one question for what a reply is known to need
+            worker.foresee = lambda calls: self.skills.foresee(calls, self.settings.mode)
         worker.earlier = list(work.steps)
         self._job_worker = worker
         rules = job_worker.RULES_READ.set(worker.rules_read)

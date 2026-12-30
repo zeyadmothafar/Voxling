@@ -409,7 +409,7 @@ def _formula_risk(texts: Any) -> Risk | None:
         elif network is None and (_NETWORK_FUNCS.search(text) or _REMOTE_REF.search(text)):
             network = N_("A formula reaches a web address or a network share.")
     if network:
-        return Risk("confirm", network, "network")
+        return Risk("confirm", network, "network", permission="local_network")
     return None
 
 
@@ -1917,7 +1917,7 @@ def _save_risk(label: str, allowed: tuple[str, ...]):
             return Risk("confirm", fmt("Saves a file into {area} ({folder}).", area=_area_label(kind),
                                        folder=str(p.parent)), "privacy")
         if p.exists() and not _made_here(p, ctx):
-            return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files")
+            return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files", permission="overwrite")
         return SAFE
 
     return risk
@@ -2495,7 +2495,8 @@ def _formula_column_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if r:
         return r
     if args.get("replace"):
-        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files",
+                    permission="overwrite")
     return SAFE
 
 
@@ -5059,7 +5060,8 @@ def _fill_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if r:
         return r
     if args.get("replace"):
-        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files",
+                    permission="overwrite")
     return SAFE
 
 

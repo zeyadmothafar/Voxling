@@ -158,6 +158,12 @@ class _Events:
         """A conversation saved a workflow: Settings > Workflows shows it."""
         self.c.bridge.workflowsChanged.emit()
 
+    def standing_changed(self) -> None:
+        """The user allowed a kind of step for good, on a question's pill or in their own words (``core.standing``):
+        it is kept, and Settings > Safety shows it."""
+        self.c._save_settings_quietly()
+        self.c.bridge.standingChanged.emit()
+
     def show_settings(self, page: str = "") -> None:
         """Open Voxling's own Settings at a page (the ``voxling.settings`` and ``connections.setup`` skills)."""
         self.c.bridge.showSettingsRequested.emit(str(page or ""))
@@ -257,6 +263,7 @@ class Controller(QObject):
         self._task: asyncio.Task | None = None
         self._task_lock: asyncio.Lock | None = None  # one task start at a time (made on the brain loop)
         self._confirms: dict[str, asyncio.Future] = {}
+        self._confirm_requests: dict[str, dict] = {}  # each open question as it was asked ("Always allow": core.standing)
         self._confirm_seq = 0
         self._pill_closed_t = 0.0  # time.monotonic() when a question pill was last answered or closed
         self._live_toggle_t = 0.0
@@ -308,6 +315,7 @@ class Controller(QObject):
         b.submitRequested.connect(self.on_submit)
         b.stopRequested.connect(self.on_stop)
         b.confirmAnswered.connect(self.on_confirm_answered)
+        b.confirmAlways.connect(self.on_confirm_always)
         b.modeSelected.connect(self.on_mode_selected)
         b.talkPressed.connect(self.on_talk_pressed)
         b.talkReleased.connect(self.on_talk_released)
@@ -1111,6 +1119,7 @@ class Controller(QObject):
         cid = f"c-{self._confirm_seq}"
         fut: asyncio.Future = self.loop.create_future()
         self._confirms[cid] = fut
+        self._confirm_requests[cid] = request
         from .core import guest_card
 
         # A guest card has a box to type an address in: it waits longer than a yes-or-no question.
@@ -1123,10 +1132,22 @@ class Controller(QObject):
             return False  # an unanswered confirmation is a "no"
         finally:
             self._confirms.pop(cid, None)
+            self._confirm_requests.pop(cid, None)
             self._pill_closed_t = time.monotonic()
             self.bridge.confirmResolved.emit(cid)
             # The question is answered: no longer "waiting for you".
             self.bridge.companionState.emit("working" if self.busy() else "idle", "")
+
+    @Slot(str)
+    def on_confirm_always(self, cid: str) -> None:
+        """"Always allow" was pressed on the question's pill. Noted on the question itself, at once and before its yes
+        arrives; whoever asked decides what it means (``core.standing``: only a kind that is not sensitive is ever
+        allowed for good, and a question that did not offer it takes nothing)."""
+        from .core import standing
+
+        request = self._confirm_requests.get(str(cid))
+        if request is not None and standing.offered(request):
+            standing.accept(request, "button")
 
     @Slot(str, bool)
     def on_confirm_answered(self, cid: str, approved: bool) -> None:

@@ -26,7 +26,7 @@ from voxling.brain.providers.base import _retry_after, error_detail, new_client,
 from voxling.brain.providers.catalog import split_spec
 from voxling.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
 from voxling.brain.providers.openai_provider import DEFAULT_BASE_URL as OPENAI_URL
-from voxling.core import branding, private, service
+from voxling.core import branding, private, service, standing
 from voxling.core.redact import scrub
 from voxling.core.text import N_, fmt, join
 
@@ -199,18 +199,22 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     voxling = plan.label == branding.PUBLIC_NAME
     first = " ".join(plan.prompts[0].split())
     shown = first if len(first) <= 160 else first[:157] + "..."
+    # The one reason to ask is the cost, and that the prompt goes to the image service: a kind the user may allow for
+    # good (``core.standing.IMAGES``), for this service only, and never for more images at once than its bound.
+    allow = {"permission": standing.IMAGES.id, "scope": standing.VOXLING if voxling else f"{standing.OWN_KEY}:{plan.provider}",
+             "size": len(plan.prompts)}
     if voxling and len(plan.prompts) > 1:
         return Risk("confirm", fmt("Make {n} images with Voxling? They use some of this month's allowance. "
-                                   "The first: \"{prompt}\"", n=len(plan.prompts), prompt=shown), "network")
+                                   "The first: \"{prompt}\"", n=len(plan.prompts), prompt=shown), "network", **allow)
     if voxling:
         return Risk("confirm", fmt("Make this image with Voxling? It uses some of this month's allowance. "
-                                   "\"{prompt}\"", prompt=shown), "network")
+                                   "\"{prompt}\"", prompt=shown), "network", **allow)
     if len(plan.prompts) > 1:
         return Risk("confirm", fmt("Make {n} images with {provider}? Image generation may use paid API credit. "
                                    "The first: \"{prompt}\"", n=len(plan.prompts), provider=plan.label,
-                                   prompt=shown), "network")
+                                   prompt=shown), "network", **allow)
     return Risk("confirm", fmt("Send this image prompt to {provider}? Image generation may use paid API credit. "
-                               "\"{prompt}\"", provider=plan.label, prompt=shown), "network")
+                               "\"{prompt}\"", provider=plan.label, prompt=shown), "network", **allow)
 
 
 def _describe(args: dict[str, Any]) -> str:

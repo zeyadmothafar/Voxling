@@ -13,6 +13,41 @@ updated.
 
 ---
 
+## 2026-12-30: Voxling asked four times for steps that changed nothing
+Status: Fixed on its branch, not merged yet. Tested with stand-ins for the skills, the voice, the microphone and the windows (drawn off screen); not tried in a real conversation.
+
+**Seen.** While a demo was filmed in Arabic, Voxling asked "may I make these five images?" once and "may I watch and summarize this
+video?" three times within six minutes. None of those steps changes anything on the PC or sends anything to anyone.
+
+**Why.** Every question was treated alike. A step asked because it costs something and a prompt or a link goes to the AI service, and
+there was no way to say "yes, and stop asking me this". A yes also counted for one step only, so one request could ask the same thing
+again and again.
+
+**Changed.**
+- Every question a background skill asks now has a kind, named in code (`Risk.permission`, `core/standing.py`). Two kinds can be allowed
+  for good: making images and summarizing videos. Fourteen cannot, ever: sending, deleting, writing over data, paying, settings and
+  accounts, passwords and keys, installing, running programs, ending an app or the session, clicking in apps, connected apps, local
+  addresses, "Ask first" apps, and anything without a kind. The table is in `docs/always-allow.md`; a test reads the source and fails
+  when a question has no kind.
+- To a question of the first two kinds the card shows a third button, **Always allow**, and "yes, always" is understood in English,
+  Arabic, Spanish, French and Dutch by the same rules as a plain yes. Voxling then says once what it will no longer ask and where to
+  change it.
+- "Always" said to any other question is a yes for that once, and Voxling says in one sentence that this kind always asks.
+- Settings > Safety has a list, "Done without asking", with "Ask again" for each and "Ask again for everything". Stored per kind in the
+  settings file with a version; an entry for a sensitive kind in an edited file is dropped when the file is read.
+- Guard rails: at most 8 images or 3 videos per request on a standing permission; a subscriber is asked again when 90 % of the month's
+  allowance is used; a permission is for one service (Voxling's, or the user's own key at one provider); private mode pauses them;
+  Practice gives none; blocked and "Ask first" apps keep their rules.
+- Only the user can grant one: the button, or their own line answering the question just asked. The model's tools carry no "always",
+  words on a screen or page are never judged, and a line is not taken as "always" when Voxling's own voice said such words around the
+  question.
+- One request asks at most once per kind, and a job that is known to need images and a summary asks once for both. The log counts the
+  questions of each request.
+- The receipt and History say "Done without asking: you allowed this for good" on such a step.
+
+**Not done.** The look-ahead ("this request also needs…") works in voice conversations, where the worker's reply names its steps; a typed
+request still asks kind by kind (once each). A bare "always" said in a second line, after the yes, is not taken.
+
 ## 2026-12-27: The news job looked at the wrong page and never opened the news site
 Status: Fixed on its branch, not merged yet. Tested with stand-ins for the web, the browser and Word; not tried on a real news site.
 

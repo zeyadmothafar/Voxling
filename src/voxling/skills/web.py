@@ -342,7 +342,7 @@ def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk("confirm", N_("This address downloads a program or script file."), "install")
     if any(is_local_address(urlsplit(url).hostname or "") for url in links):
         return Risk("confirm", N_("This address is on this PC or your local network (such as a router), so Voxling "
-                                  "asks first."), "network")
+                                  "asks first."), "network", permission="local_network")
     return Risk.safe()
 
 

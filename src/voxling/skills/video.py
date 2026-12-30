@@ -35,7 +35,7 @@ import httpx
 from voxling.brain.providers.base import new_client, read_key, scrub
 from voxling.brain.providers.catalog import info, self_hosted, split_spec
 from voxling.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
-from voxling.core import access, branding, service
+from voxling.core import access, branding, service, standing
 from voxling.core.commands import quote
 from voxling.core.text import N_, fmt, marked
 
@@ -876,19 +876,25 @@ def _risk_summary(args: dict[str, Any], ctx: SkillContext) -> Risk:
         key = ""
     if not key:
         return Risk("deny", NO_KEY, "network")
+    # The one reason to ask is that the link goes to the AI service and the summary is billed by the video's length:
+    # a kind the user may allow for good (``core.standing.VIDEO``). Each service is a scope of its own, so allowing
+    # it with a Voxling key, or with Gemini as the chosen model, never covers the question that says "your model runs
+    # on this PC, but this needs Google".
+    own = f"{standing.OWN_KEY}:gemini"
     if service.is_voxling_key(key):
-        return Risk("confirm", ASK_VOXLING, "network")
+        return Risk("confirm", ASK_VOXLING, "network", permission=standing.VIDEO.id, scope=standing.VOXLING)
     settings = getattr(ctx, "settings", None)
     spec = str(getattr(settings, "provider", "") or "")
     vendor = split_spec(spec)[0]
     if vendor == "gemini":
-        return Risk("confirm", ASK_GEMINI, "network")
+        return Risk("confirm", ASK_GEMINI, "network", permission=standing.VIDEO.id, scope=own)
     if vendor in ("ollama", "lmstudio") or self_hosted(spec, settings):
-        return Risk("confirm", ASK_LOCAL, "network")
+        return Risk("confirm", ASK_LOCAL, "network", permission=standing.VIDEO.id, scope=f"{own}:beside-local")
     row = info(vendor)
     if row is None:
-        return Risk("confirm", ASK_GEMINI, "network")
-    return Risk("confirm", fmt(ASK_OTHER_SERVICE, service=marked(row.label)), "network")
+        return Risk("confirm", ASK_GEMINI, "network", permission=standing.VIDEO.id, scope=own)
+    return Risk("confirm", fmt(ASK_OTHER_SERVICE, service=marked(row.label)), "network", permission=standing.VIDEO.id,
+                scope=f"{own}:beside-other")
 
 
 def _normalize_summary(args: dict[str, Any]) -> dict[str, Any]:

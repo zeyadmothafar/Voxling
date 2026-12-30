@@ -606,6 +606,9 @@ class JobWorker:
             self.tools.insert(len(self.tools) - 1, SCREEN_SPEC)
         self.skill_names = frozenset(skills or ())
         self.step = step
+        # The skill steps of one reply, before the first of them runs (``SkillRunner.foresee``): what they will ask
+        # of a kind that is not sensitive is asked once, with the first. Set by whoever owns the runner.
+        self.foresee: Callable[[list], Any] | None = None
         self.progress = progress or (lambda _line: None)
         self.should_stop = should_stop or (lambda: False)
         self.book = book
@@ -866,6 +869,13 @@ class JobWorker:
                 ended: JobOutcome | None = None
                 ran: list[end_state.Step] = []  # the steps of this reply
                 declared = False
+                if self.foresee is not None:
+                    ahead = [(str(c.get("name") or ""), c.get("args")) for c in calls
+                             if str(c.get("name") or "") in self.skill_names]
+                    try:
+                        await asyncio.to_thread(self.foresee, ahead)
+                    except Exception as exc:  # noqa: BLE001 - without it each step asks for itself
+                        log.warning("job worker: looking ahead at this reply's questions failed: %s", type(exc).__name__)
                 for call in calls:
                     name = str(call.get("name") or "")
                     args = call.get("args") if isinstance(call.get("args"), dict) else {}

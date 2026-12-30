@@ -1582,6 +1582,9 @@ class LiveSession:
                 piece = " " + piece  # "Reading the presentation." + "Drafting the email."
             piece = self.overheard.join(piece)
             self._out_line += piece
+            said = getattr(self.tools, "voice_said", None)
+            if callable(said):  # an "always" the voice itself said is never taken from the microphone (``core.standing``)
+                said(piece)
             if not self._drop_audio:  # words whose voice is dropped are never heard
                 self.spoken.say(piece, sum(map(len, self._hold)) / 2 / OUTPUT_RATE)
             if not self._drift_muted:  # the rest of a turn that was cut off is not something the user was told
