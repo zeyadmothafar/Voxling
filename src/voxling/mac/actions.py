@@ -50,6 +50,10 @@ class MacActionError(RuntimeError):
     """A native action failed with a message safe to display."""
 
 
+class UserQuestion(MacActionError):
+    """Only the user can settle it: the message is what to ask them."""
+
+
 _TARGETS = {
     "notas": MacAction.NOTES, "notities": MacAction.NOTES,
     "téléchargements": MacAction.DOWNLOADS, "descargas": MacAction.DOWNLOADS,

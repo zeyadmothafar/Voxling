@@ -11,10 +11,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from voxling.core import names as N
 from voxling.core.text import N_, fmt, marked
 from voxling.skills.when import WHICH_TIME, WhenAsk, parse_when, question, shown
 
-from .actions import MacActionError, one_line
+from .actions import MacActionError, UserQuestion, one_line
 from .people import find_people, shown as shown_person
 
 _NAME = re.compile(r"\b(?:called|named|titled|name it|title it)\b|\bwith (?:the )?title\b", re.I)
@@ -104,7 +105,7 @@ WHICH_HOUR = N_("What time does the event start? Add it to your request, for exa
 _NEW_TEAMS = "com.microsoft.teams2"
 
 
-class EventQuestion(MacActionError):
+class EventQuestion(UserQuestion):
     """The words leave the day or the hour open: only the user can say which one is meant."""
 
 
@@ -279,7 +280,7 @@ def _names_in(text: str) -> set[str]:
 
 def make_event(subject: str, timing: str, destination: str, names: str, said: str) -> EventPlan:
     """The draft of one event. ``timing``: a day and a time in words or as 2026-12-30 16:00. Every guest in ``names`` must
-    stand in ``said``, the user's own words."""
+    be named in ``said``, the user's own words."""
     clocks = list(_CLOCK.finditer(timing))
     if len(clocks) > 2 or (
         len(clocks) == 2 and not _RANGE_JOIN.fullmatch(timing[clocks[0].end():clocks[1].start()])
@@ -289,8 +290,10 @@ def make_event(subject: str, timing: str, destination: str, names: str, said: st
         raise MacActionError(ONE_EVENT)
     if names and destination == "apple":  # shown for the user to add: only what they said, and all of it to be seen
         spoken = _names_in(said)
-        spoken |= {word[1:] for word in spoken if word[0] == "و"}  # "and" is written onto the name in Arabic
-        if any(unicodedata.category(c)[0] == "C" for c in names) or _names_in(names) - spoken - _AND:
+        spoken |= {word[1:] for word in spoken if len(word) > 2 and word[0] in "ولب"}  # and, to, with: written onto a name
+        unsaid = {word for word in _names_in(names) - spoken - _AND
+                  if "@" in word or not any(N.same(word, each) for each in spoken)}
+        if any(unicodedata.category(c)[0] == "C" for c in names) or unsaid:
             raise MacActionError("guests must be names or addresses exactly as the user gave them. Ask who to invite.")
     guests = find_people(names, said) if names and destination != "apple" else ()
     invited = [address for _name, address in guests] or None

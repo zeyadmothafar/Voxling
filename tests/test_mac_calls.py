@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from tests.mac_window import away
 from voxling.brain.live.base import LiveEvent
 from voxling.brain.live.fake import FakeLiveBackend
+from voxling.core import people
 from voxling.core.types import Usage
 from voxling.mac import calendar_event, calls, features, guide, jobs, live, window
 from voxling.mac.control import TargetApp
@@ -252,6 +253,28 @@ def test_a_yes_after_other_words_is_no_yes_until_the_question_is_asked_again(tal
     talk.user("yes")
     until(lambda: talk.w.ran)
     assert talk.w.ran == ["Review"] and talk.on
+
+
+@pytest.mark.parametrize("name, answer, chosen, address", [
+    ("عمر", "الأول", "Omar Ali", "omar@example.com"), ("عمر", "the second one", "Omar Hassan", "omar.h@example.com"),
+    ("Lina", "yes", "Lena Berg", "lena@example.com")])
+def test_the_answer_to_which_person_need_not_say_the_name(talk, monkeypatch, tmp_path, name, answer, chosen, address):
+    monkeypatch.setattr(people, "store_path", lambda: tmp_path / "people.json")
+    people.PeopleStore().add_many([people.Person("Omar Ali", "omar@example.com"), people.Person("Omar Hassan", "omar.h@example.com"),
+                                   people.Person("Lena Berg", "lena@example.com")])
+    monkeypatch.setattr(jobs, "perform_mail", lambda draft: talk.w.ran.append(draft.people) or "Opened the draft.")
+    talk.user(f"email {name} about lunch")
+    talk.call("email_draft", to=name, subject="Lunch")
+    asked = talk.result()
+    assert asked["ok"] is False and chosen in asked["error"] and "@" not in asked["error"]
+    talk.call("email_draft", id="c2", to=chosen, subject="Lunch")  # the model settles it by itself: no
+    assert "did not say" in talk.result("c2")["error"] and not talk.w.card.isVisible()
+    talk.user(answer)
+    talk.call("email_draft", id="c3", to=chosen, subject="Lunch")
+    assert address in talk.asked("c3")["details"]  # shown in full, and it still waits for a yes
+    talk.user("yes")
+    until(lambda: talk.w.ran)
+    assert talk.w.ran == [((chosen, address),)]
 
 
 # What the user said before they had heard the question is no answer to it.

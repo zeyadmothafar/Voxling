@@ -269,7 +269,7 @@ def test_a_plan_the_model_calls_incomplete_is_not_offered():
 
 def test_an_unclear_day_in_a_plan_is_the_users_question(monkeypatch):
     monkeypatch.setattr(calendar_event, "_now", lambda: NOW)
-    with pytest.raises(jobs.EventQuestion):
+    with pytest.raises(jobs.UserQuestion):
         plan("plan a review", Planner([propose('schedule an event in Apple Calendar called "Review"')], [NOT_OK]))
 
 

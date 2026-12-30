@@ -74,6 +74,11 @@ _OWN = {
     "This app may start working as soon as it opens.": (
         "قد يبدأ هذا التطبيق العمل بمجرد فتحه.", "Esta app puede empezar a actuar en cuanto se abra.",
         "Cette app peut se mettre à agir dès son ouverture.", "Deze app kan meteen iets gaan doen als hij opent."),
+    "Voxling has no email address for these people: {names}. Add them in Settings > Your people, or give the addresses.": (
+        "لا يملك Voxling عنوان بريد لهؤلاء الأشخاص: {names}. أضفهم في الإعدادات > أشخاصك، أو اذكر العناوين.",
+        "Voxling no tiene la dirección de correo de estas personas: {names}. Añádelas en Ajustes > Tus personas, o da las direcciones.",
+        "Voxling n’a pas l’adresse e-mail de ces personnes : {names}. Ajoutez-les dans Réglages > Vos personnes, ou donnez les adresses.",
+        "Voxling heeft geen e-mailadres van deze personen: {names}. Voeg ze toe in Instellingen > Je personen, of geef de adressen."),
     "Voxling cannot see what it did. Look at the app.": (
         "لا يستطيع فوكسلينغ رؤية ما حدث. انظر إلى التطبيق.", "Voxling no puede ver el resultado. Mira la app.",
         "Voxling ne peut pas voir le résultat. Regardez l’app.", "Voxling kan niet zien wat er gebeurde. Kijk in de app."),

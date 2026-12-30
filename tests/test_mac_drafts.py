@@ -7,9 +7,9 @@ import pytest
 from PySide6.QtWidgets import QFileDialog
 
 from voxling.core import people as P
-from voxling.mac import calendar_event, features, jobs, mail, summaries
+from voxling.mac import calendar_event, features, jobs, mail, summaries, tools
 from voxling.mac.actions import MacActionError
-from voxling.mac.people import People
+from voxling.mac.people import People, WhichPerson
 from voxling.skills import docx_write, summarize, web_read
 
 from .test_mac_features import finish, panel, submit  # noqa: F401 - a fixture
@@ -101,6 +101,85 @@ def test_words_inside_quotation_marks_never_divide_an_email():
     assert (draft.subject, draft.body, draft.service) == ("What he says about us in Gmail", "Hi, saying hello", "app")
     draft = jobs.match_local("email Sara about what the report says on page two")
     assert (draft.subject, draft.body) == ("what the report says on page two", "")
+
+
+# --------------------------------------------------------------------------- the name that is said
+
+
+@pytest.mark.parametrize("said, names", [
+    ("ابعت إيميل لسارة وأحمد", "سارة وأحمد"), ("ابعت إيميل لسارة وأحمد", "سارة, أحمد"), ("ابعت إيميل لسارة وأحمد", "Sara and Ahmed"),
+    ("email Sarah and Ahmad", "Sarah, Ahmad"), ("email Sarah and Ahmad", "سارة وأحمد"), ("email Sara and Ahmed", "Sara Ahmed"),
+    ("يا فوكسلينغ اكتب لسارة عمر وأحمد حسن", "سارة عمر, أحمد حسن"),
+])
+def test_saved_people_are_found_by_the_name_that_is_said_in_either_script(tmp_path, said, names):
+    P.PeopleStore().path.unlink()
+    P.PeopleStore().add_many([P.Person("Sara Omar", "sara@example.com"), P.Person("Ahmed Hassan", "ahmed@example.com")])
+    draft = tools.read("email_draft", {"to": names, "subject": "Lunch"}, said)
+    assert draft.people == (("Sara Omar", "sara@example.com"), ("Ahmed Hassan", "ahmed@example.com"))
+    event = tools.read("calendar_event", {"title": "Lunch", "when": "tomorrow at 4pm", "calendar": "Google Calendar", "guests": names}, said)
+    assert event.guests == draft.people and "ahmed@example.com" in str(event.schedule)
+
+
+def test_people_saved_in_arabic_are_found_by_a_typed_latin_name(listed):
+    listed.add(P.Person("خالد منصور", "khaled@example.com"))
+    assert jobs.match_local("email Khaled about lunch").people == (("خالد منصور", "khaled@example.com"),)
+
+
+def test_two_who_fit_are_both_named_and_no_address_is_in_the_question():
+    with pytest.raises(WhichPerson) as asked:
+        tools.read("email_draft", {"to": "عمر"}, "ابعت لعمر")
+    assert str(asked.value) == "Which عمر do you mean: Omar Ali, Omar Hassan?" and asked.value.offered == ("Omar Ali", "Omar Hassan")
+
+
+def test_two_with_the_same_name_are_told_apart_by_their_addresses(listed):
+    listed.add(P.Person("Sara Ahmed", "sara.a@example.com"))
+    with pytest.raises(WhichPerson, match="Sara Ahmed sara@example.com, Sara Ahmed sara.a@example.com"):
+        jobs.match_local("email Sara about lunch")
+
+
+@pytest.mark.parametrize("name", ["Lina", "Hassan", "Sara Ahmed Said"])
+def test_a_name_that_is_only_alike_is_offered_and_never_taken(name, listed):
+    listed.add(P.Person("Lena Berg", "lena@example.com"))
+    with pytest.raises(WhichPerson) as asked:
+        jobs.match_local(f"email {name} about lunch")
+    assert "Did you mean" in str(asked.value) or "do you mean" in str(asked.value)
+    assert asked.value.offered and "@" not in str(asked.value)
+
+
+def test_everyone_who_is_missing_is_asked_about_at_once_by_name():
+    with pytest.raises(WhichPerson) as asked:
+        jobs.match_local("schedule a meeting with Nora, Zed, Omar and Sara tomorrow at 4pm in Google Calendar called Review")
+    assert "these people: Nora, Zed." in str(asked.value) and "Which Omar" in str(asked.value) and "Sara" not in str(asked.value)
+
+
+@pytest.mark.parametrize("to, said", [
+    ("Omar Ali", "write to Omar"),  # the model may not settle which one
+    ("Sara", "write to Nora"), ("sara@example.com", "write to Nora"), ("eve@example.com", "write to Sara"), ("Nora", "write to Zed"),
+])
+def test_a_model_names_nobody_the_user_did_not(to, said):
+    with pytest.raises(MacActionError) as refused:
+        tools.read("email_draft", {"to": to}, said)
+    assert not isinstance(refused.value, WhichPerson) and "did not say" in str(refused.value)
+
+
+def test_two_people_are_never_taken_for_one_whose_name_holds_both(listed):
+    listed.add_many([P.Person("Sara Omar", "both@example.com"), P.Person("Nora", "nora@example.com"), P.Person("Laila", "laila@example.com"),
+                     P.Person("Nora Laila", "one@example.com")])
+    for said in ("email Nora and Laila", "email Nora, Laila", "اكتب لنورا وليلى"):
+        assert [a for _n, a in tools.read("email_draft", {"to": "Nora Laila"}, said).people] == ["nora@example.com", "laila@example.com"]
+    assert tools.read("email_draft", {"to": "Nora Laila"}, "email Nora Laila").people == (("Nora Laila", "one@example.com"),)
+
+
+def test_a_guest_of_an_apple_draft_may_be_written_in_the_other_script():
+    call = {"title": "Lunch", "when": "tomorrow at 4pm", "guests": "Sara"}
+    assert "Sara" in tools.read("calendar_event", call, "اعمل موعد مع سارة").schedule[-1]
+    with pytest.raises(MacActionError):
+        tools.read("calendar_event", call, "اعمل موعد مع نورا")
+
+
+def test_a_planning_model_hands_the_question_about_a_person_to_the_user():
+    with pytest.raises(WhichPerson, match="Which Omar"):
+        jobs._checked(["email Omar about lunch"], "email Omar about lunch")
 
 
 # --------------------------------------------------------------------------- email drafts

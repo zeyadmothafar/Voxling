@@ -1,10 +1,13 @@
 """Who a name means: the user's own people list (``core.people``), on this Mac only.
 
-The rules are the ones Windows has (``skills.guests.resolve``): an address counts when the user wrote or said it, a name
-when it fits exactly one person of the list. Nobody is guessed. Whoever is found is shown with the address in the
-review, and only its Yes button goes on.
+The rules are the ones Windows has (``skills.guests.resolve``, ``core.names``): an address counts when the user wrote or
+said it, a name when it clearly means one person of the list, in either script and any usual spelling. Two who fit are both
+named and the user chooses; a name that is only alike is offered, never taken; nobody is guessed. Whoever is found is shown
+with the address before anything opens, and nothing goes on without the user's yes.
 """
 from __future__ import annotations
+
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -12,9 +15,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import people as P
-from ..core.text import N_, fmt
+from ..core.names import MAX_WORDS
+from ..core.text import N_, fmt, join
 from ..ui.i18n import tr, tr_n
-from .actions import MacActionError
+from .actions import MacActionError, UserQuestion
+from .labels import own
 
 LRI, PDI = "\u2066", "\u2069"  # an address reads left to right, also inside a line that reads right to left
 
@@ -23,32 +28,84 @@ def shown(name: str, address: str) -> str:
     return f"{name} {LRI}<{address}>{PDI}" if name and name != address else f"{LRI}{address}{PDI}"
 
 
-def _stands_in(name: str, said: str) -> bool:
-    """The name was said just like this, its words one after the other. Arabic writes "and" onto the next word."""
-    wanted, words = P.words(name), P.words(said)
-    return any(all(w in (n, "و" + n) for w, n in zip(words[at:at + len(wanted)], wanted))
-               for at in range(len(words) - len(wanted) + 1))
+class WhichPerson(UserQuestion):
+    """Who is meant is for the user to say. ``offered``: the people the question names, as it names them."""
+
+    def __init__(self, text: str, offered: tuple[str, ...] = ()):
+        super().__init__(text)
+        self.offered = offered
+
+
+def _was_said(name: str, said: str) -> bool:
+    """Did the user say this name: the whole of it in one go, in any usual spelling and in either script? A comma or an
+    "and" inside it makes two people, so "Sara and Omar" is not the one person called Sara Omar."""
+    from ..skills import guests
+
+    whole = P.fold(name)
+    for piece in re.split(r"[,;،؛\n]+", said):
+        if f" {whole} " in f" {P.fold(piece)} ":
+            return True
+        words = piece.split()[:200]
+        for size in range(1, min(len(whole.split()) + 2, MAX_WORDS) + 1):
+            for at in range(len(words) - size + 1):
+                if any(P.fits(run, name) == P.FULL for run in guests._runs(words[at:at + size])):
+                    return True
+    return False
+
+
+def _found(names: str, said: str) -> list:
+    """The shared look-up of everyone in ``names``. Two people who came as one name are parted by the user's own words."""
+    from ..skills import guests
+
+    out = []
+    for guest in guests.resolve(names, lines=(said,)):
+        parts = None
+        if guest.state == guests.OK and guest.source == guests.LIST and not _was_said(guest.said, said):
+            parts = guests._said_apart(guest.said, said.splitlines())
+        out += guests.resolve(parts, lines=(said,)) if parts else [guest]
+    return out
+
+
+def _question(guest) -> tuple[str, tuple[str, ...]]:
+    """What to ask when several people fit, or one whose name is only alike. By name; an address is shown only where two
+    people have the same name."""
+    names = [option["name"] for option in guest.options]
+    options = [option["name"] if names.count(option["name"]) == 1 else f"{option['name']} {option['address']}"
+               for option in guest.options]
+    text = (fmt("\"{name}\" is not in your people list. Did you mean {options}?", name=guest.said, options=options[0])
+            if len(options) == 1 else
+            fmt("Which {name} do you mean: {options}?", name=guest.said, options=", ".join(options)))
+    return text, tuple(options)
 
 
 def find_people(names: str, said: str) -> tuple[tuple[str, str], ...]:
     """(name, address) of everyone in ``names``. ``said``: the user's own words, which every name and address must
-    stand in. Raises what the user has to settle first."""
+    stand in. Raises what the user has to settle first, for everyone at once."""
     from ..skills import guests
 
-    found = guests.resolve(names, lines=(said,))
-    for guest in found:
-        if guest.state == guests.OK and (guest.source == guests.GIVEN or _stands_in(guest.said, said)):
-            continue
-        name = guest.said
-        if guest.options and all(option["source"] != guests.PASSED for option in guest.options):
-            raise MacActionError(fmt("Which person is “{name}”? Give the full name or the address: {people}.", name=name,
-                                     people="; ".join(shown(o["name"], o["address"]) for o in guest.options)))
-        if guest.state == guests.UNCLEAR:
-            raise MacActionError(fmt("“{name}” is not a whole email address. Type it again.", name=name))
-        raise MacActionError(fmt("Voxling has no email address for “{name}”. Add this person in Settings > Your people, or "
-                                 "give the address.", name=name))
+    found = _found(names, said)
     if not found:
         raise MacActionError(N_("Say who it is for: a name from your people list, or an address."))
+    questions, offered, unknown = [], (), []
+    for guest in found:
+        if guest.state == guests.UNCLEAR:
+            raise MacActionError(fmt("“{name}” is not a whole email address. Type it again.", name=guest.said))
+        if guest.source != guests.GIVEN and (guests.passed_only(guest) or not _was_said(guest.said, said)):
+            raise MacActionError(f"The user did not say “{guest.said}”. Pass people as the user named them, or ask who is meant.")
+        if guest.state == guests.WHICH:
+            text, options = _question(guest)
+            questions.append(text)
+            offered += options
+        elif guest.state == guests.UNKNOWN:
+            unknown.append(guest.said)
+    if len(unknown) == 1:
+        questions.append(fmt("Voxling has no email address for “{name}”. Add this person in Settings > Your people, or give the "
+                             "address.", name=unknown[0]))
+    elif unknown:
+        questions.append(own("Voxling has no email address for these people: {names}. Add them in Settings > Your people, or give "
+                             "the addresses.", names=", ".join(unknown)))
+    if questions:
+        raise WhichPerson(questions[0] if len(questions) == 1 else join(*questions), offered)
     return tuple((guest.name, guest.address) for guest in found)
 
 

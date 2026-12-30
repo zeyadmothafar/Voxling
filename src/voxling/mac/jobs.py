@@ -21,10 +21,10 @@ from ..core.redact import remember_secret, scrub
 from ..core.text import N_, fmt, fmt_n, join
 from ..core.types import ChatMessage, ProviderError
 from ..ui.first_run import GOOGLE_KEY_HINT, KEY_HELP
-from .actions import MacAction, MacActionError, is_open, match_action, one_line, perform_action
+from .actions import MacAction, MacActionError, UserQuestion, is_open, match_action, one_line, perform_action
 from .apps import InstalledApp, match_app, open_installed
 from .browser import BrowserError, BrowserRequest, BrowserResult, match_browser_request, open_browser_tabs
-from .calendar_event import EventPlan, EventQuestion, match_event, perform_event
+from .calendar_event import EventPlan, match_event, perform_event
 from .mail import MailDraft, match_mail, perform_mail
 from .plan import VOXLING, told, vendor
 from .stories import Stories, match_links
@@ -214,7 +214,7 @@ def _checked(names: object, request: str) -> Plan:
     for name in names:
         try:
             step = match_step(name, request)
-        except EventQuestion:
+        except UserQuestion:
             raise
         except MacActionError as exc:
             raise MacActionError(f"{name!r}: {exc}") from None
@@ -243,7 +243,7 @@ async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Ca
     if scrub(text) != text:
         raise MacActionError(N_("Remove private keys or numbers before sending."))
     plans: list[Plan] = []
-    questions: list[EventQuestion] = []
+    questions: list[UserQuestion] = []
 
     async def step(kind, payload):
         args = payload.get("args")
@@ -251,7 +251,7 @@ async def prepare_plan(text: str, provider: str, key: str, limits, cancelled: Ca
             return {"ok": False, "error": "Only propose and finish are available."}
         try:
             plan = _checked(args.get("steps"), text)
-        except EventQuestion as exc:  # only the user can answer it
+        except UserQuestion as exc:  # only the user can answer it
             questions.append(exc)
             return {"ok": False, "error": "The user must be asked. Call finish with ok false."}
         except MacActionError as exc:

@@ -28,13 +28,13 @@ from ..brain.live.answers import CHANGED, NO, YES, answer_kind
 from ..core.text import N_, fmt, join
 from ..ui.i18n import tr
 from . import tools
-from .actions import MacActionError
+from .actions import MacActionError, UserQuestion
 from .browser import BrowserRequest
-from .calendar_event import EventQuestion
 from .control import ControlError
 from .jobs import Plan, StepResult, run_step
 from .labels import own
 from .logs import Plain
+from .people import WhichPerson
 from .plan import cost
 from .stories import Stories
 from .summaries import Summaries, context, make
@@ -95,6 +95,7 @@ class Calls(QObject):
         self._confirm: list[Call] = []  # the model waits for the result
         self._news: tuple[Call, dict, str] | None = None  # what came of the last question, until the model knows
         self._push = False  # ... and it is told even when the model does not ask
+        self._offered: tuple[str, tuple[str, ...]] = ("", ())  # the user's words, and the people Voxling then asked about
         self._began = 0.0
         self._expires, self._late, self._slow = (QTimer(self, singleShot=True) for _ in range(3))
         self._expires.timeout.connect(self._expired)
@@ -163,8 +164,10 @@ class Calls(QObject):
         call = self._call = self._waiting.popleft()
         self._began = time.monotonic()
         try:
-            request = tools.read(call.name, call.args, call.said)
-        except EventQuestion as exc:
+            request = tools.read(call.name, call.args, self._with_offered(call.said))
+        except UserQuestion as exc:
+            if isinstance(exc, WhichPerson):
+                self._offered = call.said, exc.offered
             self._refuse(call, f"{exc} Ask the user, then call this tool again.")
             return
         except MacActionError as exc:
@@ -182,6 +185,13 @@ class Calls(QObject):
             self._prepare(call, request)
         except MacActionError as exc:
             self._refuse(call, str(exc))
+
+    def _with_offered(self, said: str) -> str:
+        """The user's words. When they answer "Which Sara do you mean?", the people it named belong to them, so that "the first
+        one" or a yes is enough. Who was taken is still shown with the address, and waits for a yes of its own."""
+        before, people = self._offered
+        asked_at = before.splitlines()[-1:]
+        return "\n".join((said, *people)) if people and asked_at and asked_at[0] in said.splitlines()[:-1] else said
 
     def _refuse(self, call: Call, why: str) -> None:
         self._log(call, "refused")
