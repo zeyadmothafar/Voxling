@@ -422,6 +422,11 @@ class ScreenWorker:
         self.turns = 0  # replies asked for so far (also when the job is stopped from outside)
         self.spent: Counter = Counter()  # seconds by what they went into: model, quick, look, settle, check, act
         self.counts: Counter = Counter()  # steps by who chose them: model, quick; and the replies asked for
+        self.timeline: list[tuple[str, float, str]] = []  # every wait of the job in order: (what, seconds, how it went)
+        self._quick_how = ""  # how the last quick step went, in a word (for that list)
+        # What each step of this job changed on a web page, as the page itself tells it ("": nothing it tells; None:
+        # no plain press or scroll on a page, so only a look at the picture can say what came of it).
+        self._effects: list[str | None] = []
 
     # ------------------------------------------------------------ small parts
 
@@ -547,7 +552,7 @@ class ScreenWorker:
         reading = paging = None
         if table and self.elements is not None:  # the controls are read while the screen is captured
             reading = asyncio.ensure_future(self._snapshot(frame, win))
-        if table and self.pages is not None:  # ... and so is the web page a browser window shows
+        if table and getattr(self, "pages", None) is not None:  # ... and so is the web page a browser window shows
             paging = asyncio.ensure_future(self._page(frame, win))
 
         def take() -> Shot | None:  # on a thread: the crop and the resize take a moment on a big screen
@@ -692,9 +697,56 @@ class ScreenWorker:
         """The listed controls that one exact press works, as the decision model's options."""
         out = {}
         for cid, e in ids.items():
-            if press_for(e):
+            if self._press_of(shot, e):
                 out[cid] = describe_option(e, self._coords(shot, *e.center), new=_press_key(e) in self._new_here)
         return out
+
+    def _press_of(self, shot: Shot, e: Element) -> str:
+        """The one press for a control, as the quick step may make it. On a web page a button that also says it
+        opens something is ONE button (a menu's, a panel's), not the two halves of a split button: pressing it is
+        the press. A thing of the page's own list says no press at all, and is pressed by a click."""
+        act = press_for(e)
+        page = getattr(shot, "page", None)
+        if act or page is None or e.secure or not e.enabled:
+            return act
+        if e.n in page.own:
+            return "invoke" if e.role in _PAGE_QUICK else ""
+        if e.role in ("button", "link", "menuitem") and "invoke" in e.actions and page.item(e) is not None:
+            return "invoke"
+        return ""
+
+    def _page_named(self, shot: Shot, ids: dict[str, Element]) -> tuple[dict[str, Element], set[str]]:
+        """The things of the web page that the job names and the window's own list leaves out (that list is
+        short, and a page is long), for the quick step: (id -> thing, the ids that are out of view). In view: what
+        shares a word with the job; out of view: only what the job names whole, which the page has once
+        (``page_view.chosen``). So a job that names a control of the page is a choice the decision model can make."""
+        page = getattr(shot, "page", None)
+        if page is None or not self._job_words:
+            return {}, set()
+        listed = {_press_key(e) for e in ids.values()}
+        found: dict[str, Element] = {}
+        hidden: set[str] = set()
+        for e in page_view.chosen(page, self._job_words, lambda e: _press_key(e) in listed, limit=PAGE_QUICK * 6):
+            whole = page_view.names(self._job_words, e.name)
+            if not whole and not page_view._words(e.name) & self._job_words:
+                break  # from here on: what the job does not name
+            shown = page.shown(e)
+            if e.role not in _PAGE_QUICK or not (whole or shown):
+                continue
+            pid = f"p{len(found) + 1}"
+            found[pid] = e
+            if not shown:
+                hidden.add(pid)
+            if len(found) >= PAGE_QUICK:
+                break
+        return found, hidden
+
+    def _page_option(self, shot: Shot, e: Element, hidden: bool) -> str:
+        if not hidden:
+            return describe_option(e, self._coords(shot, *e.center), new=False)
+        name = " ".join((e.name or "").replace('"', "'").split())[:80]
+        return (f'{e.role} "{name}", further {"up" if shot.page.where(e) == "above" else "down"} the page than the '
+                "picture shows (Voxling scrolls to it)")
 
     def _quick_now(self, stale: int, zoomed: bool) -> bool:
         """May the decision model name this step? Not while the button is held or something went another way than
@@ -706,26 +758,41 @@ class ScreenWorker:
         return self.presser.backend() is not None
 
     async def _quick(self, job: str, history: list[str], shot: Shot, ids: dict[str, Element], note: str) -> Turn | None:
-        """The next step from the decision model, or None: the screen model takes it."""
+        """The next step from the decision model, or None: the screen model takes it. (``_quick_how`` says in a
+        word how it went.) A thing of a web page that it chose is put into ``ids`` under its own id."""
         options = self.options(shot, ids)
+        acts = {cid: self._press_of(shot, ids[cid]) for cid in options}
+        more, hidden = self._page_named(shot, ids)
+        for pid, e in more.items():
+            options[pid], acts[pid] = self._page_option(shot, e, pid in hidden), "invoke"
+        self._quick_how = "nothing to choose from"
         if not options:
             return None
-        pick: Pick = await self.presser.pick(job, history, ids, options, shot.image, note)  # type: ignore[union-attr]
+        pick: Pick = await self.presser.pick(job, history, {**ids, **more}, options, shot.image, note, acts)  # type: ignore[union-attr]
+        self._quick_how = pick.why or ("press" if pick.element is not None else "")
         if pick.element is not None and not pick.done and leave_to_model(pick.element, self._asks_on_page(shot, pick.element)):
             self._cold += 1  # a press that is asked about on a web page: never the quick step's own
+            self._quick_how = "a press that is asked about"
             return None
         if pick.element is not None and not pick.done:
             key, now = _press_key(pick.element), (_shows(shot), _press_key(pick.element))
             if key == self._last_press or key in self._no_use or now in self._pressed or self._one_of_many(pick.element, shot):
                 self._cold += 1  # that led nowhere, or round in a circle, or its name does not say which one it is
+                self._quick_how = "one of several of that name" if self._one_of_many(pick.element, shot) else \
+                    "a press that led nowhere before"
                 return None
             self._cold = 0
             self._quick_row += 1
             self._pressed.add(now)
+            if pick.cid in more:
+                ids[pick.cid] = more[pick.cid]
+                self._hidden = (self._hidden - set(more)) | (hidden & {pick.cid})
+                self._quick_how = "press, from the page's own list" + (", out of view" if pick.cid in hidden else "")
             return Turn(actions=[Action(CONTROL, {"id": pick.cid, "action": pick.action}, by=QUICK)])
         self._cold += 1
         if pick.done and pick.why == "other" and history and not self._done_asked:
             self._done_asked = True
+            self._quick_how = "finished"
             return Turn(actions=[Action(FINISH, {"success": True}, by=QUICK)])
         return None
 
@@ -749,6 +816,9 @@ class ScreenWorker:
         """Do other controls of the window have this one's name (the "Remove" of every row)? Not when this one alone
         came up with the last step: the "Delete" of the question about it, over the page's own."""
         name = consent.fold(e.name)
+        page = getattr(shot, "page", None)
+        if page is not None and e.n in page.own:  # a thing of the page's own list: by that list
+            return sum(1 for o in page.items if o.role == e.role and consent.fold(o.name) == name) > 1
         same = [_press_key(o) for o in (shot.table.elements if shot.table is not None else ())
                 if o.role == e.role and consent.fold(o.name) == name]
         return len(same) > 1 and [k for k in same if k in self._new_here] != [_press_key(e)]
@@ -785,12 +855,14 @@ class ScreenWorker:
         ctx.consent = self.consent
         return ctx
 
-    async def run_command(self, line: str, shot: Shot) -> ActionResult:
-        """One command line through the executor (the safety gate, the kill switch, the mode)."""
+    async def run_command(self, line: str, shot: Shot, over: bool = False) -> ActionResult:
+        """One command line through the executor (the safety gate, the kill switch, the mode). ``over``: the text
+        of this line replaces what the field holds (it was selected just before)."""
         if self.stopping():
             return ActionResult(False, error="cancelled", detail=STOPPED)
         cmd = parse_line(line)
         ctx = self._ctx(shot)
+        ctx.over = over
         if not self.pointer_ok and ctx.mode == "background":
             # Prefer no mouse: the executor tries UI Automation first, and only a step that truly needs the real
             # mouse or keyboard asks, once for the whole job, with the job's own question.
@@ -880,7 +952,7 @@ class ScreenWorker:
             return ActionResult(False, error="no_element", detail=f"There is no control {cid or '(none)'} in the list.")
         if action not in CONTROL_ACTIONS:
             return ActionResult(False, error="bad_command", detail=f"Unknown control action {action}.")
-        page = shot.page
+        page = getattr(shot, "page", None)
         if page is not None and self.pages is not None and page.holds(element) and action in (*_PICKS, "set_value"):
             done = await self._on_page(shot, page, element, action, value)
             if done is not None:
@@ -1038,7 +1110,7 @@ class ScreenWorker:
         with whatever button, with or without a key held, and for the place a drag starts at. None: go on
         (nothing of the page that is pressed is there, the press is not one that is asked about, or the user
         said yes)."""
-        page = shot.page
+        page = getattr(shot, "page", None)
         if page is None or self.pages is None:
             return None
         thing = page.at(*Hand._pt(shot, x, y))
@@ -1060,7 +1132,7 @@ class ScreenWorker:
 
     def _asks_on_page(self, shot: Shot, e: Element) -> bool:
         """Is a press of this control one that a web page's rule asks about (by its own words and kind)?"""
-        page = shot.page
+        page = getattr(shot, "page", None)
         if page is None or self.pages is None or not page.holds(e):
             return False
         try:
@@ -1073,7 +1145,7 @@ class ScreenWorker:
         takes a step for every few lines, and a look after each). None: this scroll is the wheel's, as before: no
         page, a page that does not say where it is, a sideways scroll, a point outside the page or over a thing
         that scrolls by itself, or a held button."""
-        page = shot.page
+        page = getattr(shot, "page", None)
         if page is None or self.pages is None or page.place is None or direction not in ("up", "down") or self.hand.down:
             return None
         vx, vy, vw, vh = page.view
@@ -1140,7 +1212,9 @@ class ScreenWorker:
                 return r
         if not text:
             return await self.run_command("press delete", shot) if held else r
-        return await self.run_command(f"type {_quote(text)}", shot)
+        # Over what was selected: "in the background" the text is set through the app, which puts it AFTER what the
+        # field holds whatever is selected (a search box that had taken the words a moment ago held them twice).
+        return await self.run_command(f"type {_quote(text)}", shot, over=True)
 
     async def _keyboard_in(self, shot: Shot, box: Element, most: float = FOCUS_S) -> bool:
         """Is the keyboard in this text box? Looked at for up to ``most`` seconds: an app moves it a moment after the
@@ -1273,7 +1347,7 @@ class ScreenWorker:
         the job names first, with how far down the page is. So "which control" is a choice from a list, and not a
         hunt in the picture."""
         text, more = await self._named_window(shot, ids)
-        page = shot.page
+        page = getattr(shot, "page", None)
         if page is None:
             return text, more
         listed = {_press_key(e) for e in (*ids.values(), *more.values())}
@@ -1344,7 +1418,7 @@ class ScreenWorker:
         if stop is not None:
             return shot, None, stop.detail or stop.error
         began = time.monotonic()
-        page = shot.page
+        page = getattr(shot, "page", None)
         on_page = page is not None and self.pages is not None and e.n in page.own
         with self._timed("act"):
             if on_page:
@@ -1765,16 +1839,22 @@ class ScreenWorker:
 
     @contextlib.contextmanager
     def _timed(self, part: str) -> Any:
+        """Books the seconds of one wait. What it yields takes a word on how the wait went (``said.append``), for the
+        list of what took how long."""
         began = time.perf_counter()
+        said: list[str] = []
         try:
-            yield
+            yield said
         finally:
-            self._spend(part, time.perf_counter() - began)
+            self._spend(part, time.perf_counter() - began, said[-1] if said else "")
 
-    def _spend(self, part: str, seconds: float) -> None:
+    def _spend(self, part: str, seconds: float, how: str = "") -> None:
         spent = getattr(self, "spent", None)  # a worker a test made by hand has no counters
         if spent is not None:
             spent[part] += seconds
+        line = getattr(self, "timeline", None)
+        if line is not None and len(line) < TIMELINE_MOST:
+            line.append((part, round(seconds, 3), how))
 
     # ------------------------------------------------------------ the loop
 
@@ -1889,13 +1969,15 @@ class ScreenWorker:
             turn = self._sum(job, shot, ids) if turn_no == 1 else None
             if turn is None and self._quick_now(stale, zoomed is not None):
                 self.counts["asked"] += 1
-                with self._timed("quick"):
+                with self._timed("quick") as said:
                     turn = await self._quick(job, history, shot, ids, " ".join(notes))
+                    said.append(self._quick_how)
                 if self.stopping():
                     return WorkerOutcome(state="stopped", summary="The screen job was stopped.", turns=turn_no)
             if turn is None:
                 self.counts["replies"] += 1
-                more, found = await self._named(shot, ids)
+                with self._timed("list"):
+                    more, found = await self._named(shot, ids)
                 controls, ids = "\n".join(x for x in (controls, more) if x), {**ids, **found}
                 pictures = [await asyncio.to_thread(shot.picture)] + ([zoomed] if zoomed is not None else [])
                 with self._timed("model"):
@@ -1923,6 +2005,15 @@ class ScreenWorker:
                     if not success:
                         return WorkerOutcome(state="failed", turns=turn_no,
                                              summary=summary or "Voxling could not do this on the screen.")
+                    told = self._page_shows(a, acted)
+                    if told:
+                        # A model called it finished on a look at the result, and the page itself shows what the
+                        # last press did: no second model has to look at the pictures (2 to 10 s each time).
+                        self._spend("check", 0.0, "the page shows it")
+                        self.counts["page_checks"] += 1
+                        self.progress("Done, and checked on the screen.", force=True)
+                        return WorkerOutcome(state="done", turns=turn_no, checked="yes",
+                                             summary=told if a.by == QUICK or not summary else summary)
                     if acted:
                         await self._settle(shot, acted_at)
                     # Always the window as it is now: the last look is a whole reply old when the model said "finished" in a
@@ -2110,6 +2201,8 @@ class ScreenWorker:
                                     new.table.elements if new.table is not None else (), changed=box is not None)
                 self._model_next = self._model_next or (maybe and a.by == QUICK)
                 history.append(f"{line} -> {_MAYBE if maybe else 'done'}; {change}{extra}")
+                self._effects.append(None if maybe or stray is not None or put is not None else
+                                     self._page_effect(a, seen, shot, new))
                 changed_now = changed_now or box is not None
                 shot = new
                 if rest is not None and a.by == QUICK and seen is not None and seen.role in _OFFERED and not cut \
@@ -2174,6 +2267,46 @@ class ScreenWorker:
 
     def _did(self) -> str:
         return "One step was done" if self.actions == 1 else f"{self.actions} steps were done"
+
+    def _page_shows(self, a: Action, acted: bool) -> str:
+        """What the web page itself shows of a job that a model has just called finished, or "": then a model looks
+        at the pictures, as always.
+
+        Only where all of this holds: the finish was said on a look at the result (the decision model's own, or a
+        reply of the screen model that did nothing before it), every step of the job was a plain press or a scroll
+        on the page (text, keys and drags leave what only a picture shows), and the page tells what the LAST press
+        did: another address, the control's own state, or buttons and links that came or went."""
+        if acted or a.by == KEYS or not self._effects or any(e is None for e in self._effects):
+            return ""
+        return self._effects[-1] or ""
+
+    def _page_effect(self, a: Action, seen: Element | None, shot: Shot, new: Shot) -> str | None:
+        """What a step changed on a web page, as the page itself tells it: "" when nothing it tells changed; None for
+        a step that is no plain press or scroll on a page."""
+        was, now = getattr(shot, "page", None), getattr(new, "page", None)
+        if was is None or now is None or was.hwnd != now.hwnd:
+            return None
+        if a.name == "scroll":
+            return ""
+        plain = (a.name == "click" and not a.args.get("modifiers")) or (
+            a.name == CONTROL and str(a.args.get("action") or "").strip().lower() in _PLAIN_PRESSES
+            and not str(a.args.get("value") or "").strip())
+        if not plain or seen is None or not was.holds(seen):
+            return None
+        name = _short(seen.name)
+        here, there = page_view.address(was), page_view.address(now)
+        if here and there and here != there:
+            title = one_line(new.window.title)[:80] if new.window is not None and new.window.title else ""
+            return f'"{name}" was pressed, and the page went to another address' + (
+                f': the window now says "{title}".' if title else ".")
+        before, after = _value_on(shot, seen), _value_on(new, seen)
+        if before is not None and after is not None and before != after:
+            return f'"{name}" was pressed, and it now says "{after[:40]}" (before: "{before[:40]}").'
+        came, went = page_view.came_and_went(was, now)
+        if came or went:
+            return (f'"{name}" was pressed, and the page changed: {came} of its buttons and links are new, and '
+                    f"{went} are gone.")
+        return ""
 
     async def _look(self) -> Shot:
         """The window now; once more when its controls could not be read (an app that is busy redrawing)."""
@@ -2252,6 +2385,10 @@ INSIDE = ("Not clicked: another control lies inside that one wherever Voxling co
 SECRET_FIELD = ("Not typed: that field is for a password, a code, or a card, account or identity number, and Voxling "
                 "never types one. Finish with success false and say that the user has to type it themself.")
 PAGE_SCREENS = 30.0  # the most screens one scroll of a web page goes
+PAGE_QUICK = 6  # things of a web page's own list that the quick step is offered beside the window's controls
+_PAGE_QUICK = frozenset({"button", "link", "tab", "menuitem", "checkbox", "radio"})  # those of them a click presses
+_PLAIN_PRESSES = frozenset({"invoke", "toggle", "select", "expand", "collapse"})
+TIMELINE_MOST = 400  # waits of one job that are kept in its list
 _OWN_SCROLL = frozenset({"list", "tree", "combobox", "slider", "field", "document", "menu"})  # these take a scroll for themselves
 AGAIN_S = 1.0  # before a question to the screen model that broke off is asked once more
 NAMED_S = 1.5  # looking for the controls a job names outside the list: not found by then, the list has to do
@@ -2313,6 +2450,18 @@ def _with(shot: Shot, e: Element) -> Shot:
 def _press_key(e: Element) -> tuple:
     """A control as itself, whatever number it has in the next list: its kind, name and place."""
     return e.role, consent.fold(e.name), e.rect[0] // 8, e.rect[1] // 8
+
+
+def _value_on(shot: Shot, e: Element) -> str | None:
+    """What the window's own list says this control holds or is (ticked, expanded) in this look; None when the list
+    does not have it, or has it without saying."""
+    rows = [o for o in (shot.table.elements if shot.table is not None else ())
+            if o.role == e.role and consent.fold(o.name) == consent.fold(e.name)]
+    if len(rows) > 1:
+        rows = [o for o in rows if _press_key(o) == _press_key(e)]
+    if len(rows) != 1 or rows[0].secure or rows[0].value in (None, ""):
+        return None
+    return one_line(str(rows[0].value))
 
 
 def _took(pressed: Element | None, shot: Shot, new: Shot) -> bool:

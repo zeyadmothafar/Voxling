@@ -26,6 +26,12 @@ draft releases only.
   word list wanted a question, and before a press that changes the page unless you named
   it. It never types into a field for a password, a code or a card number. No check it
   had was taken away.
+- Screen jobs on web pages, faster: a job that names a button, a link or a box of the
+  page is chosen by the quick model also when that control is far down the page, and
+  where the page itself shows what the press did (another address, a ticked box, new
+  buttons), no second model has to look at the pictures before Voxling says it is
+  done. Running a site's own search is no longer asked about as "send this form?".
+  Fixed: text typed over a search box "In the background" could stand there twice.
 - After an independent review of those changes: a button of the same name in every row
   is never mixed up after a scroll (a control is found again by its own place, never by
   its number); a click on a card that is one link cannot land on a button inside it; a

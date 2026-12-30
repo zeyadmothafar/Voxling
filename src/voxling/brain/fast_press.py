@@ -224,7 +224,8 @@ class Presser:
         return self._backend
 
     async def pick(self, job: str, history: Sequence[str], ids: Mapping[str, Element], options: Mapping[str, str],
-                   image: Any, note: str = "") -> Pick:
+                   image: Any, note: str = "", acts: Mapping[str, str] | None = None) -> Pick:
+        """``acts``: the press for an option whose control does not say one itself (a thing of a web page)."""
         backend = self.backend()
         if backend is None or not options:
             return Pick(why="failed")
@@ -241,12 +242,12 @@ class Presser:
             log.info("quick step: no answer (%.0f ms)", (time.perf_counter() - began) * 1000)
             return Pick(why="failed")
         self.failed = 0
-        out = self.read(got, ids)
+        out = self.read(got, ids, acts)
         log.info("quick step: %s %.2f%s (%.0f ms, %d controls)", "press" if out.element is not None else out.why, out.sure,
                  ", looks finished" if out.done else "", (time.perf_counter() - began) * 1000, len(options))
         return out
 
-    def read(self, got: Mapping[str, Any], ids: Mapping[str, Element]) -> Pick:
+    def read(self, got: Mapping[str, Any], ids: Mapping[str, Element], acts: Mapping[str, str] | None = None) -> Pick:
         a, d = got.get("next"), got.get("done")
         told = got.get("told")
         done = (_yes(d) or 0.0) >= self.done_at and (_yes(told) if _yes(told) is not None else 1.0) < TOLD_AT
@@ -258,7 +259,7 @@ class Presser:
         element = ids.get(a.choice)
         if element is None or sure < self.sure_at:
             return Pick(why="unsure", sure=sure)
-        act = press_for(element)
+        act = (acts or {}).get(a.choice) or press_for(element)
         if not act or leave_to_model(element):
             return Pick(why="careful", sure=sure)
         return Pick(element, a.choice, act, sure)

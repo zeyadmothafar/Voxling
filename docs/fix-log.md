@@ -148,6 +148,37 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **The first speed step (31 Dec 2026), from the real runs of the measure.** What the runs said: a one-press job took 12
+  to 20 s on 0.6.9 and no less with the page's structure; every reply of the screen model is 6 to 9 s, a model's look at
+  the pictures at the end 2 to 10 s, and the quick step (the decision model, about 1 s) took 2 jobs of 7. Why it took so
+  few, found in the code: it was only ever offered the window's own list of forty controls, never the page's own
+  things, so a link far down a long page was not a choice it had; and a page's button that also says it opens something
+  (a menu's, with "expanded" on it) counted as a split button, which has no one press. What changed:
+  (1) the quick step is offered the things of the page that the job names and the window's list leaves out
+  (`ScreenWorker._page_named`): in view when they share a word with the job, out of view only when the job names them
+  whole and the page has them once (Voxling scrolls to them itself); a page's button with "opens something" on it is
+  one press (`_press_of`); one of several of a name stays the screen model's.
+  (2) Where a model called the job finished ON A LOOK AT THE RESULT (the decision model's own "done", or a reply of the
+  screen model that did nothing else), every step was a plain press or scroll on the page, and the page itself tells
+  what the last press did (another address, the control's own state, buttons and links that came or went:
+  `_page_effect`), no second model looks at the pictures (`_page_shows`). "Finished" said in the same reply as the
+  press, a job that typed or used keys, and a press the page tells nothing about keep the model's look. This trades the
+  second opinion for 2 to 5 s where the page gives evidence; the first opinion is still a model's.
+  (3) Every wait of a job is kept in order with its seconds and a word on how it went (`ScreenWorker.timeline`; the
+  measure writes it as `waits`, and the steps in words with `--ending-words`), so the next real run says where each
+  second went and why a quick step was not taken.
+  (4) Two things the search job showed. On 0.6.9 the search box held the words twice: its value had been set through the
+  app (which reported a failure although the words landed), Voxling then clicked in, pressed Ctrl+A and "typed" them,
+  and "In the background" typing sets the field to what it holds PLUS the text, whatever is selected
+  (`Executor._background`). Typing over a field now replaces (`TurnContext.over`). And pressing the site's own search
+  button was asked about as "may send the form", because the search box held text: for the worker's added question
+  the words in the site's own search box are no form (`web_act._around`).
+  Not measured here (no real model or browser in tests): how often the decision model is sure enough with the new
+  options, and where the 2.8 s of a real click go; the measure's `waits` will say.
+  Also found by running more test files than before: since the worker was given the page (piece 2),
+  `ScreenWorker.control` read `shot.page` of any look, and five tests of `tests/test_asks_first.py` that hand it a bare
+  stand-in failed, and so did one of `tests/test_gpu_capture.py`, whose worker is made by hand and has no page
+  reader. A look without a page, and a worker without a reader, are read as such (`getattr`).
 - **The independent review (31 Dec 2026), twelve defects, each reproduced with the worker's own stand-ins; all closed, each
   with its trigger as a test in `tests/test_screen_web.py`.** The two that could press the wrong thing:
   (1) among controls of one kind and name (a "Remove" in every row) a control scrolled to was found "again" by its number

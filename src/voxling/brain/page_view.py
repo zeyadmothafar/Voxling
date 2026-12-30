@@ -225,6 +225,21 @@ class PageLook:
         return False
 
 
+def address(look: PageLook | None) -> str:
+    """The address the page is at, as its window says it ("" when it does not)."""
+    return str(getattr(getattr(look, "live", None), "url", "") or "").strip()
+
+
+def came_and_went(was: PageLook, now: PageLook) -> tuple[int, int]:
+    """How many of the page's pressed things (by kind and name) are new since ``was``, and how many are gone.
+    (0, 0) also where a reading was cut short: what is missing there may only be unread."""
+    if was.cut or now.cut:
+        return 0, 0
+    a = Counter((e.role, _fold(e.name)) for e in was.items if e.role in CLICKED)
+    b = Counter((e.role, _fold(e.name)) for e in now.items if e.role in CLICKED)
+    return sum((b - a).values()), sum((a - b).values())
+
+
 def counted(look: PageLook) -> str:
     parts = [f"{n} {one if n == 1 else many}" for kind, one, many in _COUNTED if (n := look.counts.get(kind, 0))]
     return ", ".join(parts) or "nothing that can be pressed"

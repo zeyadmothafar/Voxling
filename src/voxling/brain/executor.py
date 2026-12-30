@@ -111,6 +111,10 @@ class TurnContext:
     # While the user's touch has paused Voxling (``win.handback``): True, a step waits for "continue" (a
     # typed task, a screen job); False, it returns "paused" at once (the live model hears the user itself).
     wait_on_pause: bool = True
+    # What is typed REPLACES what the focused field holds: the field's text was selected just before (a screen job
+    # that types over a field). Without it, text set through the app is put after what the field holds, selection or
+    # not ("lighthouselighthouse", 31 Dec 2026).
+    over: bool = False
     # A screen job asks once for the whole job, with its own title; the yes is noted here for it.
     drive_label: str = ""
     drive_granted: bool = False
@@ -1063,7 +1067,7 @@ class Executor:
             if not await self._is_current(element):
                 return _fail("stale_element", N_("The screen changed and that field is gone or has moved."))
             # Typing into the focused field adds to it, except in a browser's address bar: there it replaces.
-            replace_all = cmd.n is not None or self._address_bar(element, ctx)
+            replace_all = cmd.n is not None or ctx.over or self._address_bar(element, ctx)
             text = cmd.text if replace_all else (element.value or "") + cmd.text
             return await asyncio.to_thread(self.elements.act, element, "set_value", text)
 

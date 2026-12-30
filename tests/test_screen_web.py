@@ -999,3 +999,147 @@ def test_at_the_end_of_a_job_the_mouse_is_let_go_before_the_page_reader_is_close
     with pytest.raises(RuntimeError):
         m.go("look at the page")
     assert order == ["let go", "closed"]  # the reader is closed whatever happened
+
+
+# --------------------------------------------------------------------------- the first speed step (31 Dec 2026)
+# The real runs: a one-press job took 12 to 20 s, 6 to 9 s of them in each reply of the screen model and 2 to 10 s
+# in a model's look at the end. The decision model is given the page's own things, and where the page itself
+# shows what the last press did, no second model looks.
+
+
+def counted(m: Made) -> list:
+    """Makes the worker's check at the end count how often a model was asked to look."""
+    asked: list = []
+
+    async def checker(job, before, now, state):
+        asked.append(job)
+        return "yes", "looks right"
+
+    m.w.checker = checker
+    return asked
+
+
+def test_a_thing_of_the_page_that_the_job_names_is_the_decision_models_to_press_without_the_screen_model():
+    # "Next page" is far below what shows, and the window's own list has none of the page's things.
+    page = shop()
+    quick = Decisions(("Next page", 0.99), "done")
+    m = make(page, [[GIVE_UP]], decisions=quick, listed=False)
+    asked = counted(m)
+    out = m.go("go to the next page of teas")
+    assert out.state == "done" and out.checked == "yes"
+    assert page.pressed == ["Next page"] and m.mouse.clicks == ["Next page"]  # scrolled to, and one real click
+    assert m.lists == [] and m.w.counts["replies"] == 0  # the screen model was never asked
+    assert asked == [] and quick.checks == 0 and m.w.counts["page_checks"] == 1  # nor a model for a look at the end
+    assert "another address" in out.summary and "Next page" in out.summary
+    option = next(v for v in quick.seen[0][1].values() if '"Next page"' in v)
+    assert "further down the page" in option and "Voxling scrolls to it" in option
+    hows = [(what, how) for what, _s, how in m.w.timeline if how]
+    assert ("quick", "press, from the page's own list, out of view") in hows and ("quick", "finished") in hows
+    assert ("check", "the page shows it") in hows
+    # What the job does not name is not offered from the page's own list: one word in common, out of view.
+    assert not [v for v in quick.seen[0][1].values() if "Show more" in v or "In stock only" in v]
+
+
+def test_one_of_several_things_of_one_name_is_never_the_quick_steps_from_the_pages_list():
+    page = shop()
+    page.add("link", "Next page", 300, x=900, address="https://shop.example.com/tea?page=9")
+    page.add("link", "Next page", 500, x=900, address="https://shop.example.com/tea?page=2")
+    for t in page.things:
+        if t.name == "Next page" and t.y > 1000:
+            page.things.remove(t)
+    quick = Decisions(("Next page", 0.99))
+    m = make(page, [[GIVE_UP]], decisions=quick, listed=False)
+    m.go("go to the next page of teas")
+    assert page.pressed == [] and len(m.lists) == 1  # the screen model had the step, with the picture
+    assert ("quick", "one of several of that name") in [(w, h) for w, _s, h in m.w.timeline]
+
+
+def test_a_button_of_a_page_that_also_says_it_opens_something_is_one_press_for_the_decision_model():
+    def opens(p: Page) -> None:
+        p.add("link", "Random tea", 60, x=900, address="https://shop.example.com/random")
+
+    page = shop()
+    menu = next(t for t in page.things if t.name == "Main menu")
+    menu.how, menu.press = ("invoke", "expand"), opens
+    assert fp.press_for(Element(1, "button", "Main menu", actions=("invoke", "expand"))) == ""  # a split button's two halves
+    quick = Decisions(("Main menu", 0.99), "done")
+    m = make(page, [[GIVE_UP]], decisions=quick)
+    asked = counted(m)
+    out = m.go("open the main menu")
+    assert out.state == "done" and page.pressed == ["Main menu"] and m.lists == [] and asked == []
+    assert "1 of its buttons and links are new" in out.summary
+    # In a window that is no browser's it stays what it was: two presses that mean different things.
+    m = make(page, [[GIVE_UP]], decisions=Decisions(("Main menu", 0.99)), pages=False)
+    m.go("open the main menu")
+    assert page.pressed == ["Main menu"] and len(m.lists) == 1
+
+
+def test_a_box_that_was_ticked_shows_it_itself():
+    page = shop()
+    page.go(2900)
+    quick = Decisions(("In stock only", 0.99), "done")
+    m = make(page, [[GIVE_UP]], decisions=quick)
+    asked = counted(m)
+    out = m.go("tick in stock only")
+    assert out.state == "done" and asked == [] and m.lists == []
+    assert next(t for t in page.things if t.name == "In stock only").state == "on"
+    assert 'it now says "on" (before: "off")' in out.summary
+
+
+def test_a_model_still_looks_at_the_end_wherever_the_page_does_not_show_it():
+    # 1. "Finished" in the same reply as the press: nobody has seen what came of it.
+    page = shop()
+    m = make(page, [[ctl("c:Main menu"), FINISH]])
+    asked = counted(m)
+    assert m.go("open the main menu").state == "done" and len(asked) == 1
+    # 2. A press that changed nothing the page tells (this menu button opens nothing here).
+    m = make(shop(), [[ctl("c:Main menu")], [FINISH]])
+    asked = counted(m)
+    assert m.go("open the main menu").state == "done" and len(asked) == 1 and m.w.counts["page_checks"] == 0
+    # 3. A job that typed: what a field holds, and what the page made of it, is not in the page's list.
+    page = shop()
+    m = make(page, [[ctl("c:Search the shop", "set_value", "oolong")], [ctl("p:Next page")], [FINISH]])
+    asked = counted(m)
+    assert m.go("type oolong into the search and go to the next page").state == "done" and len(asked) == 1
+    # 4. The screen model's own "finished", said on a look at the result of a press the page shows: no second look,
+    # and its own sentence stands.
+    m = make(shop(), [[ctl("p:Next page")], [FINISH]])
+    asked = counted(m)
+    out = m.go("go to the next page of teas")
+    assert out.state == "done" and asked == [] and out.summary == "Done."
+
+
+def test_text_typed_over_a_field_through_the_app_replaces_what_the_field_held():
+    # 0.6.9, real run: the site's search box had taken the words a moment before (it reported a failure all the
+    # same), Voxling pressed Ctrl+A and "typed" them, which "in the background" sets the field to what it holds
+    # PLUS the text: the words stood there twice.
+    from dataclasses import replace
+
+    page = shop()
+    box = page.things[0]
+    box.value, page.focus = "green tea", box
+    m = make(page, [], mode="background")
+    own = m.window.focused_element
+    m.window.focused_element = lambda frame, hwnd: replace(own(frame, hwnd), actions=frozenset({"set_value"}))
+    shot = run(m.w.shoot())
+    assert run(m.w.run_command('type "oolong"', shot, over=True)).ok
+    assert m.window.acts[-1] == ("Search the shop", "set_value", "oolong") and box.value == "oolong"
+    assert run(m.w.run_command('type " tea"', shot)).ok  # plain typing still adds to what is there
+    assert m.window.acts[-1] == ("Search the shop", "set_value", "oolong tea")
+    assert m.mouse.events == []  # nothing by the keyboard
+
+
+def test_the_words_in_the_sites_own_search_box_are_no_form_that_its_button_sends():
+    page = Page()
+    page.add("field", "Search the shop", 100, value="oolong", within=(("search", "top"),))
+    page.add("button", "Search", 100, x=500, within=(("search", "top"),))
+    m = make(page, [[ctl("p:Search")], [FINISH]], listed=False)
+    assert m.go("search the shop for oolong").state == "done" and m.events.confirms == []
+    assert page.pressed == ["Search"]
+    # Any other field in that same form is still what the press may send.
+    page = Page()
+    page.add("field", "Search the shop", 100, value="oolong", within=(("search", "top"),))
+    page.add("field", "Your postcode", 140, value="AB1 2CD", within=(("search", "top"),))
+    page.add("button", "Search", 100, x=500, within=(("search", "top"),))
+    m = make(page, [[ctl("p:Search")], [GIVE_UP]], answer=False, listed=False)
+    assert m.go("search the shop for oolong").state == "declined" and page.pressed == []

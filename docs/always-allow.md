@@ -100,7 +100,8 @@ Nothing extra is installed for it: no extension and no second browser. What it h
   with any button or with a key held, or by a drag that starts there.
 
   "Send the form" counts only what is filled in, ticked or chosen in the button's own form or dialog: a sort list or a
-  filter elsewhere on a listing page is not what "Show more" sends. Where the safety gate has a question of its own for a
+  filter elsewhere on a listing page is not what "Show more" sends. The words in the site's own search box are not such
+  a form either: running the search is what its button is for. Where the safety gate has a question of its own for a
   press that this rule cannot place (a word for deleting it has no class for), the gate's question is the one asked; a yes
   to a plain "click this?" never answers a question of the gate.
 

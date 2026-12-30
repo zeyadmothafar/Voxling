@@ -1265,6 +1265,7 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None, own: b
     reads = holding = 0
     whys: list[tuple[Any, str]] = []  # (the thing that holds it, or None for the page as a whole; why)
     takers: list[Any] = []  # the things that take an answer
+    searches: set[int] = set()  # the site's own search boxes
 
     if live.cut:
         whys.append((None, "the page has more on it than Voxling reads"))
@@ -1277,6 +1278,7 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None, own: b
             out.fields.append((str(item.name), ident))
             if web_safe.search_field(item.name, ident, live.url):
                 out.search = True
+                searches.add(id(item))
             else:
                 takers.append(item)
             if item is but:
@@ -1328,7 +1330,10 @@ def _around(hands: Any, live: Live, but: Any = None, control: Any = None, own: b
                                          for kind, key in (where.get(id(thing)) or ()))
             else:
                 sent = lambda thing: _may_send(got[0], where.get(id(thing)))  # noqa: E731
-    counted = [why for thing, why in whys if (whole if thing is None else sent(thing))]
+    # (For the on-screen worker's added question, the words in the site's own search box are no form that is
+    # sent: running the search is what its button is for, and asking "send this?" there is asking about a search.)
+    counted = [why for thing, why in whys
+               if (whole if thing is None else sent(thing) and not (own and id(thing) in searches))]
     out.state = counted[0] if counted else ""
     out.elsewhere = len(whys) - len(counted)
     out.form = sum(1 for thing in takers if sent(thing))
