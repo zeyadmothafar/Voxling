@@ -24,6 +24,16 @@ draft releases only.
   said to one of those is a yes for that once. One request also asks at most once for each
   kind of step, and the receipt and History say when a step ran on your permission.
   "Allow everything" and its warnings are unchanged. See `docs/always-allow.md`.
+### Fixed
+
+- **People you saved are found by the name you say.** A meeting "with Sara and Ahmed",
+  asked for in Arabic, asked for both email addresses although both were saved in
+  Settings > People: the names were saved in Latin letters and said in Arabic ones. A
+  saved person is now found across both scripts and the usual spellings of a name (سارة,
+  Sara, Sarah; Ahmed, Ahmad, أحمد), for calendar events in Google Calendar, Outlook and
+  Teams and for email drafts ("email Sara"). Two saved people who both fit are asked
+  about by name, a name that is not saved is asked about by that name, and an address is
+  never guessed.
 
 ## [0.6.7] - 2026-12-28
 

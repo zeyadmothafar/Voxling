@@ -86,7 +86,7 @@ def test_the_card_comes_in_outlook_even_when_everything_is_allowed(outlook, laun
 def test_a_name_nobody_knows_opens_nothing_in_outlook_until_the_card_has_its_address(outlook, launched, tmp_path):
     desk = Asking(_runner(tmp_path))
     out = desk.call(SAID, title="Review", when="next Monday 10 to 11", attendees=["Zed"])
-    assert "Zed (no address yet)" in desk.asked[0][0] and desk.cards[0]["guests"][0]["state"] == "unknown"
+    assert "Zed (not in your people list: no address yet)" in desk.asked[0][0] and desk.cards[0]["guests"][0]["state"] == "unknown"
     assert not out["ok"] and out["data"]["reason"] == "guest_address" and not outlook.items  # nothing is looked up in Outlook
     desk.on_card = {0: "zed@example.com"}
     out = desk.call(SAID, title="Review", when="next Monday 10 to 11", attendees=["Zed"])
@@ -139,6 +139,6 @@ def test_a_name_nobody_knows_starts_no_job_in_teams(monkeypatch):
     cal = EventWindow([LATE])
     desk = Desk(cal, monkeypatch)
     out = desk.say("Add Zed to the dummy event", when="today at 10 pm", action="change", attendees=["Zed"])
-    assert "Voxling has no email address for Zed" in desk.asked[0][1]  # the card has a box for it
+    assert "Not in your people list: Zed. Type the email address on the card" in desk.asked[0][1]  # the card has a box for it
     assert not out["ok"] and out["data"]["reason"] == "guest_address" and "screen_job" not in out["summary"]
     assert cal.entries == [LATE] and "Save" not in cal.pressed

@@ -7730,7 +7730,10 @@ _add("office.outlook_draft",
      "Draft one Outlook email. Opens one filled email draft in Classic Outlook: pass the finished message as body in "
      "this call. Recipients are optional. edit=true changes the draft already open instead. It is never sent here.",
      {"type": "object", "properties": {
-         "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
+         "to": {"type": "array", "items": {"type": "string"},
+                "description": "Addresses, or names as the user said them (\"Sara\"): Voxling takes a name's address "
+                               "from the user's people list. Never an address you made up."},
+         "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
          "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
          "attachments": {"type": "array", "items": {"type": "string"},
@@ -7741,6 +7744,12 @@ _add("office.outlook_draft",
          "rtl": {"type": "boolean",
                  "description": "A right-to-left body (an Arabic body is by default)."}}},
      _outlook_draft, _describe_draft, _sources_risk, _prepare_attachments)
+
+from . import recipients  # noqa: E402 - after the skill it serves is registered
+
+# "Email Sara": her address from the user's people list. A name the list does not have stays as it was said, for
+# Outlook's own address book.
+recipients.serve("office.outlook_draft", keep_unknown=True)
 
 
 # =========================================================================== reading presentations and documents

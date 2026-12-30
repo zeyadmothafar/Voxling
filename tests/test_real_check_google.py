@@ -999,3 +999,66 @@ def test_of_two_new_windows_the_last_one_has_the_answers(check):
            _thing(4, "button", "Cancel", (640, 440, 80, 36)), _thing(5, "button", "Discard", (730, 440, 80, 36))]
     got, how = check.question_answers(now, now)
     assert [i.n for i in got] == [4, 5] and how == "inside the new window"
+
+
+# =========================================================================== saved people, said in another writing (--people)
+
+
+def test_the_people_step_finds_both_saved_people_and_saves_nothing(check, monkeypatch, tmp_path):
+    from voxling.core import people as P
+
+    mine = tmp_path / "profile" / "people.json"  # the people list of the profile: never read, never written
+    monkeypatch.setattr(P, "store_path", lambda: mine)
+    saved = []
+
+    class Watched(GooglePage):
+        def _do(self):
+            if self.job == "save":
+                saved.append(tuple(self.people))
+            super()._do()
+
+    page = calendar(cls=Watched)
+    before = copy.deepcopy(page.events)
+    code, data, text, filled = run(check, page, monkeypatch, tmp_path, people=True)
+    step = next(s for s in data["steps"] if s["step"] == "people")
+    assert code == 0 and data["outcome"] == "ok" and step["state"] == "done" and data["left_behind"] == [], data
+    assert step["facts"] == {"saved_in_its_own_list": 2, "said": 2, "questions": 1, "answered_yes": 0, "guests_on_the_question": 2,
+                             "with_an_address_from_the_list": 2, "each_is_the_saved_person": True, "events_of_this_run_after": 0}
+    assert step["asked"][0]["answer"] == "no" and "why" not in step
+    assert [s["step"] for s in data["steps"]].index("people") > [s["step"] for s in data["steps"]].index("gone")
+    assert page.events == before and page.emails == [] and page.invited == []  # nothing was saved, nobody was invited
+    assert not any(people for people in saved)  # no page was ever saved with a guest on it
+    assert not [ref for ref, _text in filled if ref == "guests"] and "keys:guests" not in page.pressed  # none was typed
+    assert not mine.exists() and P.store_path() == mine  # the profile's list was not touched, and is the list again
+    assert "example.com" not in text  # counts only: not even the made-up addresses
+
+
+def test_without_its_flag_there_is_no_people_step(check, monkeypatch, tmp_path):
+    code, data, _text, _filled = run(check, calendar(), monkeypatch, tmp_path)
+    assert code == 0 and "people" not in states(data)
+    said = "\n".join(check.would_do(DAY, False, True))
+    assert "people list" not in said and "people list" in "\n".join(check.would_do(DAY, False, True, False, True))
+
+
+def test_a_saved_person_who_is_not_found_is_told_and_still_nothing_is_saved(check, monkeypatch, tmp_path):
+    monkeypatch.setattr(check, "PEOPLE_SAID", ("سارة", "Zqxv"))  # the second is nobody in the list
+    page = calendar()
+    before = copy.deepcopy(page.events)
+    code, data, _text, filled = run(check, page, monkeypatch, tmp_path, people=True)
+    step = next(s for s in data["steps"] if s["step"] == "people")
+    assert code == 1 and step["state"] == "not as expected" and data["left_behind"] == [], data
+    assert step["facts"]["with_an_address_from_the_list"] == 1 and step["facts"]["each_is_the_saved_person"] is False
+    assert step["facts"]["answered_yes"] == 0 and step["facts"]["events_of_this_run_after"] == 0
+    assert page.events == before and page.invited == [] and not [ref for ref, _text in filled if ref == "guests"]
+
+
+def test_the_people_step_is_left_out_when_its_own_event_is_still_there(check, monkeypatch, tmp_path):
+    class Sticky(GooglePage):
+        def _do(self):
+            self.works = self.job != "delete"  # Delete is pressed, and the event stays
+            super()._do()
+            self.works = True
+
+    code, data, _text, _filled = run(check, calendar(cls=Sticky), monkeypatch, tmp_path, people=True)
+    assert states(data).get("people") == "skipped" and code == 2, data
+

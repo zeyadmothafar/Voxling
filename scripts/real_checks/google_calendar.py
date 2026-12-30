@@ -38,6 +38,13 @@ The user's limits, and how they are kept:
   under it, empties the field and closes the page with its own Close. No event is made, nothing is picked, Enter is not
   pressed and Save is never pressed. A blank page that does not close is left open, unsaved, and named in the result;
   no Discard is pressed there, as the skill presses none.
+- ``--people`` (30 Dec 2026: saved people were asked about again, since their names were said in another writing than
+  they were saved in): after the check's own event is deleted, two made-up people at example.com are saved in a people
+  list of the check's own (a throwaway file: the people list of the profile is neither read nor written), and a new
+  event is asked for with their first names, one in Arabic letters and one in another Latin spelling. The skill's own
+  question about that event is read as counts (how many guests, how many with an address from the list) and answered
+  NO, like every question but the one deletion. So no event is saved, no guest is typed in any field and nobody is
+  invited. The day is then read: an event of this run on it would be named as left behind.
 - A step that runs out of time or fails is named, and the deletion still comes. When the guests step ends that way, the
   page of its own event is closed without saving all the same.
 - What is left behind on the calendar (its own title only) is named in the result, and so is a page of its own event
@@ -98,6 +105,10 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augus
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PLACE = "Voxling test room"
 GUEST_NAME = "Zqxv Voxlingtest"  # a made-up name for the guests field (--guest-field): nobody is called that
+# --people: two made-up people for a people list of the check's own, and how they are then said: the first in Arabic
+# letters, the second in another Latin spelling. Nobody is called that, and example.com takes no mail.
+PEOPLE = (("Sara Voxlingtest", "sara.voxlingtest@example.com"), ("Ahmed Voxlingtest", "ahmed.voxlingtest@example.com"))
+PEOPLE_SAID = ("سارة", "Ahmad")
 CHANGES = ("rename", "move", "place", "description")
 BIN_GAP_S = 0.5
 WINDOW_S = 10.0  # its own window is waited for so long: the window's title can come a moment after the page it names
@@ -204,7 +215,7 @@ def gate_facts(page: Any, address: str) -> dict[str, Any]:
             "addresses_in_the_guest_list": len(listed), "the_test_guest_is_one": address.casefold() in listed}
 
 
-def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = False) -> list[str]:
+def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = False, people: bool = False) -> list[str]:
     lines = [
         f'make one event called "Voxling test <code>" (a random code) on {when_words(day, START)}, with no guests',
         "read that day (exactly one event has that title?), and open its card (show the event)",
@@ -223,6 +234,12 @@ def would_do(day: date, guest_field: bool, bin_: bool, guest_lookup: bool = Fals
                      "blank new-event page in the same browser, type the name in its guests field, count the lines under it "
                      "(counts and kinds only), empty the field and close the page; no event is made, nothing is picked, no "
                      "Enter and no Save are pressed, and a page that does not close is left open, unsaved, and named")
+    if people:
+        lines.append("after the deletion: save two made-up people at example.com in a people list of the check's own (a "
+                     "throwaway file, never the profile's), ask for a new event with their first names in another writing "
+                     f'("{PEOPLE_SAID[0]}", "{PEOPLE_SAID[1]}"), count on the question the skill asks how many of them got their '
+                     "saved "
+                     "address, and answer that question NO: no event is saved, no guest is typed and nobody is invited")
     lines += ["read Google's bin for its title (nothing is changed there)" if bin_ else "(the bin is not read)",
               "before each change: stop when anything else than exactly one event carries a title of this run",
               "read only the windows of the browser named with --browser whose title says Google Calendar: no other window, "
@@ -735,9 +752,11 @@ class Check:
     def left(self, reserve: float = RESERVE_S) -> float:
         return self.end - reserve - time.monotonic()
 
-    async def call(self, step: str, name: str, words: str, args: dict[str, Any], *, yes: str = "", seconds: float = 0.0) -> dict:
+    async def call(self, step: str, name: str, words: str, args: dict[str, Any], *, yes: str = "", seconds: float = 0.0,
+                   look: Any = None) -> dict:
         """One call of a skill, as the app makes it. ``yes``: the one question that gets a yes deletes the event with this
-        title; every other question gets a no."""
+        title; every other question gets a no. ``look``: is shown each question before it is answered, to count what
+        is on it; it changes no answer."""
         from voxling.skills.runner import DraftTracker
 
         asked: list[dict[str, str]] = []
@@ -746,6 +765,11 @@ class Check:
             kind, text = str(request.get("kind") or ""), str(request.get("title") or "")
             ok = bool(yes) and kind == "delete" and yes.casefold() in text.casefold()
             asked.append({"kind": kind or "?", "answer": "yes" if ok else "no"})
+            if look is not None:
+                try:
+                    look(request)
+                except Exception:  # noqa: BLE001 - a count that fails never changes the answer
+                    pass
             return ok
 
         self.book.begin(step)
@@ -993,6 +1017,56 @@ class Check:
         ok = facts["added"] and facts["removed"] and not facts.get("save_tried")
         self.book.end(state or ("done" if ok else "failed"), facts=facts, **({"why": why} if why else {}))
 
+    async def people(self) -> None:
+        """Only with ``--people``: are saved people found by a name that is said in another writing than it was saved in,
+        with no address asked for? Two made-up people are saved in a people list of the check's own, an event is asked
+        for with their first names, and the skill's question is counted and answered no. Nothing is saved."""
+        from voxling.core import guest_card
+        from voxling.core import people as P
+        from voxling.skills import events
+
+        folder = Path(tempfile.mkdtemp(prefix="voxling-real-check-people-"))
+        profile_list = P.store_path
+        P.store_path = lambda: folder / "people.json"  # the check's own list: the profile's is neither read nor written
+        cards: list[dict[str, Any]] = []
+        when = when_words(self.day, START)
+        try:
+            P.PeopleStore().add_many([P.Person(name, address) for name, address in PEOPLE])
+            got = await self.call(
+                "people", events.NAME,
+                f"Create an event called {self.first} in my Google calendar on {when} with {PEOPLE_SAID[0]} and {PEOPLE_SAID[1]}",
+                {"action": "make", "title": self.first, "when": when, "attendees": list(PEOPLE_SAID)},
+                seconds=max(10.0, self.left(8.0)), look=lambda request: cards.append(guest_card.of(request) or {}))
+        finally:
+            P.store_path = profile_list
+            shutil.rmtree(folder, ignore_errors=True)
+        step = self.book.step  # ended by ``call``: a question that got a no is "declined" there
+        asked = step.get("asked") or []
+        shown = [g for g in ((cards[0].get("guests") or ()) if cards else ()) if isinstance(g, dict)]
+        from_list = [g for g in shown if g.get("state") == "ok" and g.get("source") == "list"]
+        right = len(from_list) == len(PEOPLE) and [g.get("address") for g in shown] == [address for _name, address in PEOPLE]
+        after = await self.mine()
+        facts = {"saved_in_its_own_list": len(PEOPLE), "said": len(PEOPLE_SAID), "questions": len(asked),
+                 "answered_yes": sum(1 for a in asked if a.get("answer") == "yes"), "guests_on_the_question": len(shown),
+                 "with_an_address_from_the_list": len(from_list), "each_is_the_saved_person": right,
+                 "events_of_this_run_after": None if after is None else len(after)}
+        if after is None:
+            self.book.data["left_behind"].append(f'perhaps "{self.first}" on {self.day.isoformat()} (the day could not be read '
+                                                 "after the people step)")
+        elif after:
+            self.gone = False
+            self.book.data["left_behind"].append(f'"{after[0][0]}" on {self.day.isoformat()} at {after[0][1]} (after the people '
+                                                 "step, whose question got a no)")
+        if step.get("state") not in ("timeout", "error"):
+            came_out = right and len(asked) == 1 and not facts["answered_yes"] and got.get("status") == "declined" and after == []
+            step["state"] = "done" if came_out else "an event is on the day" if after else "not as expected"
+            if came_out:
+                step.pop("why", None)  # the no was the answer the check gave
+        step["facts"] = facts
+        print(f"  {'people':12} {step['state']:14} ({len(from_list)} of {len(PEOPLE)} found in the list; the question got a no)",
+              flush=True)
+        self.book.write()
+
     async def guest_lookup(self) -> None:
         """Only with ``--guest-field --guest-lookup``: the skill's own look-up of a guest it has no address for
         (``skills.guests.lookup``), with the made-up name. A blank new-event page is opened, the name is typed in its
@@ -1100,7 +1174,7 @@ class Check:
             self.book.data["left_behind"].append(f'"{self.title}" {IN_BIN}')
         self.book.end("done" if facts.get("read") else "not read", facts=facts)
 
-    async def run(self, guest_field: bool, bin_: bool, guest_lookup: bool = False) -> None:
+    async def run(self, guest_field: bool, bin_: bool, guest_lookup: bool = False, people: bool = False) -> None:
         from voxling.skills import events
 
         book, when = self.book, when_words(self.day, START)
@@ -1169,6 +1243,8 @@ class Check:
             book.data["outcome"] = "stopped" if found else book.data["outcome"]
             if guest_field and guest_lookup:
                 book.skip("guest lookup", "the check stopped before it")
+            if people:
+                book.skip("people", "the check stopped before it")
             return
         self.title, self.at = found[0]
         when = when_words(self.day, self.at)
@@ -1193,6 +1269,15 @@ class Check:
                 await self.guest_lookup()
             else:
                 book.skip("guest lookup", "no time left")
+        # Saved people, said in another writing. Only once its own event is read to be gone: the day is then empty of
+        # this run's titles, and stays so when the question gets its no.
+        if people:
+            if not self.gone:
+                book.skip("people", "its own event was not read to be gone")
+            elif self.left(4.0) > 14.0:
+                await self.people()
+            else:
+                book.skip("people", "no time left")
         if bin_ and self.left(4.0) > 16.0:
             await self.bin()
         elif bin_:
@@ -1215,7 +1300,7 @@ def _outcome(book: Book) -> tuple[str, int]:
 
 
 async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = True, browser: str = "",
-              settings: Any = None, guest_lookup: bool = False) -> int:
+              settings: Any = None, guest_lookup: bool = False, people: bool = False) -> int:
     """The whole check. Without ``real`` it prints what it would do and touches nothing. With it, ``browser`` is required:
     the check reads only that browser's windows that show Google Calendar."""
     if real and not browser.strip():
@@ -1228,7 +1313,7 @@ async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = 
     if real and not any(os.environ.get(name) for name in ("VOXLING_HOME", "VAYKE_HOME")):
         own_home = os.environ["VOXLING_HOME"] = tempfile.mkdtemp(prefix="voxling-real-check-")
     try:
-        return await _run(real, out, guest_field, bin_, browser, settings, guest_lookup)
+        return await _run(real, out, guest_field, bin_, browser, settings, guest_lookup, people)
     finally:
         if own_home is not None:
             os.environ.pop("VOXLING_HOME", None)
@@ -1236,12 +1321,12 @@ async def run(*, real: bool, out: Path, guest_field: bool = False, bin_: bool = 
 
 
 async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: str, settings: Any,  # noqa: C901
-               guest_lookup: bool = False) -> int:
+               guest_lookup: bool = False, people: bool = False) -> int:
     from voxling.skills import events
 
     day = events.NOW().date() + timedelta(days=AHEAD_DAYS)
     print("Voxling's check of its calendar skill in Google Calendar" + ("" if real else " (NOT run: add --real)"))
-    for line in would_do(day, guest_field, bin_, guest_lookup):
+    for line in would_do(day, guest_field, bin_, guest_lookup, people):
         print("  - " + line)
     if not real:
         return 0
@@ -1318,7 +1403,8 @@ async def _run(real: bool, out: Path, guest_field: bool, bin_: bool, browser: st
     check = Check(book, SkillRunner(settings or Settings()), day, title, browser)
     try:
         # The look-up is named only when it is asked for: a run without it is called as before it came.
-        await asyncio.wait_for(check.run(guest_field, bin_, **({"guest_lookup": True} if guest_lookup else {})), LIMIT_S)
+        asked_for = {**({"guest_lookup": True} if guest_lookup else {}), **({"people": True} if people else {})}
+        await asyncio.wait_for(check.run(guest_field, bin_, **asked_for), LIMIT_S)
     except asyncio.TimeoutError:
         book.data["outcome"] = "timed out"
         book.data["left_behind"].append(f'perhaps "{check.title}" on {day.isoformat()} (the check ran out of time)')
@@ -1360,6 +1446,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--guest-lookup", action="store_true", help="with --guest-field: also look a made-up name up on a blank "
                    "new-event page, as the skill does for a guest without an address; nothing is saved (only when the user "
                    "has allowed it)")
+    p.add_argument("--people", action="store_true", help="after the deletion: ask for an event with two made-up people who "
+                   "are saved in a people list of the check's own, said in another writing, and answer the skill's question "
+                   "no; nothing is saved and nobody is invited")
     p.add_argument("--no-bin", action="store_true", help="do not read Google's bin at the end")
     p.add_argument("--browser", default="", help="required with --real: the browser that is signed in to Google Calendar, as the "
                    "user would name it (Chrome, Edge, Brave). Only its windows that show Google Calendar are read")
@@ -1367,7 +1456,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "voxling-real-check-google-calendar.json"
     return asyncio.run(run(real=args.real, out=out, guest_field=args.guest_field, bin_=not args.no_bin, browser=args.browser,
-                           guest_lookup=args.guest_lookup))
+                           guest_lookup=args.guest_lookup, people=args.people))
 
 
 if __name__ == "__main__":

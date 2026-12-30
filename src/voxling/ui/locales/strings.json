@@ -3868,25 +3868,25 @@
   },
   {
     "text": "Your people list can't be opened right now because another program is using the file. Nothing was changed. Try again in a moment.",
-    "where": "src/voxling/core/people.py:52"
+    "where": "src/voxling/core/people.py:55"
   },
   {
     "text": "Give a name.",
-    "where": "src/voxling/core/people.py:54",
+    "where": "src/voxling/core/people.py:57",
     "note": "under the name field of a person in Settings > People, when it is empty"
   },
   {
     "text": "That is not an email address.",
-    "where": "src/voxling/core/people.py:55",
+    "where": "src/voxling/core/people.py:58",
     "note": "under the address field of a person in Settings > People"
   },
   {
     "text": "The people list is full.",
-    "where": "src/voxling/core/people.py:56"
+    "where": "src/voxling/core/people.py:59"
   },
   {
     "text": "{address} is in your people list already.",
-    "where": "src/voxling/core/people.py:376",
+    "where": "src/voxling/core/people.py:375",
     "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
@@ -5220,12 +5220,12 @@
   },
   {
     "text": "Voxling found no news stories on that page.",
-    "where": "src/voxling/skills/chains.py:1210",
+    "where": "src/voxling/skills/chains.py:1212",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling can't write the summaries right now.",
-    "where": "src/voxling/skills/chains.py:1211",
+    "where": "src/voxling/skills/chains.py:1213",
     "note": "why a step did not work"
   },
   {
@@ -5569,7 +5569,7 @@
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:692, src/voxling/skills/google_calendar.py:1750, src/voxling/skills/guests.py:690"
+    "where": "src/voxling/skills/events.py:692, src/voxling/skills/google_calendar.py:1750, src/voxling/skills/guests.py:784"
   },
   {
     "text": "Could not open {what}: {detail}",
@@ -6061,90 +6061,105 @@
   },
   {
     "text": "Voxling has no email address for a guest, so nothing was saved.",
-    "where": "src/voxling/skills/guests.py:68"
+    "where": "src/voxling/skills/guests.py:71"
   },
   {
     "text": "The event was saved, but its guest list is not what you approved.",
-    "where": "src/voxling/skills/guests.py:69"
+    "where": "src/voxling/skills/guests.py:72"
   },
   {
     "text": "Voxling sends nothing: the meeting opens with them, and you press Send.",
-    "where": "src/voxling/skills/guests.py:70",
+    "where": "src/voxling/skills/guests.py:73",
     "note": "under the question \"Open the meeting \"Lunch\" with sam@example.com?\" in Outlook or Teams"
   },
   {
     "text": "Voxling sends nothing: the meeting's form stays open for you to check and send.",
-    "where": "src/voxling/skills/guests.py:71",
+    "where": "src/voxling/skills/guests.py:74",
     "note": "under the question \"Add sam@example.com to \"Lunch\"?\" for a meeting in Outlook or Teams"
   },
   {
     "text": "These are the same guests as before ({n}).",
-    "where": "src/voxling/skills/guests.py:74",
+    "where": "src/voxling/skills/guests.py:77",
     "note": "under the question of the guest card, when the same guests are asked about a second time; {n} is how many guests Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Guests are invited only with the Yes button on their card, so nothing was saved.",
-    "where": "src/voxling/skills/guests.py:75",
+    "where": "src/voxling/skills/guests.py:78",
     "note": "why a step did not work"
   },
   {
     "text": "A new-event tab that Voxling opened to look a name up is still open, with nothing saved in it. You can close it.",
-    "where": "src/voxling/skills/guests.py:76",
+    "where": "src/voxling/skills/guests.py:79",
     "note": "on the guest card and under its question: Voxling opened a blank \"new event\" page in the browser to read the calendar's suggestions for a guest's name, and could not close it again"
   },
   {
     "text": "{address} (you typed this on the card before)",
-    "where": "src/voxling/skills/guests.py:794",
+    "where": "src/voxling/skills/guests.py:888",
     "note": "in a question, a guest's email address that the user typed on the guest card a moment ago, before that card was replaced by this question Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "{name} ({address})",
-    "where": "src/voxling/skills/guests.py:796",
+    "where": "src/voxling/skills/guests.py:890",
     "note": "Placeholders {address}, {name} are filled in by Voxling: keep them, you may move them. {address} is a web address. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{address} (you did not say this address)",
-    "where": "src/voxling/skills/guests.py:798",
+    "where": "src/voxling/skills/guests.py:892",
     "note": "in a question, a guest's email address that came with the request and that the user did not say or type Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "{name} (which one?)",
-    "where": "src/voxling/skills/guests.py:800",
+    "where": "src/voxling/skills/guests.py:894",
     "note": "in a question, a guest's name that fits more than one person Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "{name} (not in your people list: no address yet)",
+    "where": "src/voxling/skills/guests.py:896",
+    "note": "in a question, a guest whose name is not in the user's saved people list (Settings > People), so Voxling has no email address for them Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
     "text": "{name} (no address yet)",
-    "where": "src/voxling/skills/guests.py:801",
+    "where": "src/voxling/skills/guests.py:897",
     "note": "in a question, a guest whose email address Voxling does not have Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "Not in your people list: {names}. Type the email address on the card, or say it. Add them in Settings > People and the name is enough next time.",
+    "where": "src/voxling/skills/guests.py:912",
+    "note": "under a question about a calendar event's guests; {names} are the guests' names as the user said them; \"Settings > People\" is the settings page with the user's saved people Placeholders {names} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Voxling has no email address for {names}: type it on the card, or say it.",
-    "where": "src/voxling/skills/guests.py:815",
+    "where": "src/voxling/skills/guests.py:915",
     "note": "Placeholders {names} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You did not say the address {address}: choose it on the card, or say the right one.",
-    "where": "src/voxling/skills/guests.py:818",
+    "where": "src/voxling/skills/guests.py:918",
     "note": "Placeholders {address} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
+    "text": "\"{name}\" is not in your people list. Did you mean {options}? Choose on the card, or say the address.",
+    "where": "src/voxling/skills/guests.py:923",
+    "note": "under a question about a calendar event's guests; {name} is a guest's name as the user said it, {options} is one saved person with their email address Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
     "text": "Which {name}: {options}? Choose on the card, or say which.",
-    "where": "src/voxling/skills/guests.py:822",
+    "where": "src/voxling/skills/guests.py:926",
     "note": "Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
-    "text": "What is the email address of {names}?",
-    "where": "src/voxling/skills/guests.py:954",
+    "text": "What is the email address of {names}? Not in your people list yet: add them in Settings > People and the name is enough next time.",
+    "where": "src/voxling/skills/guests.py:1060, src/voxling/skills/recipients.py:137",
     "note": "Placeholders {names} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Which {name} do you mean?",
-    "where": "src/voxling/skills/guests.py:955",
+    "where": "src/voxling/skills/guests.py:1062",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "What is that guest's email address?",
-    "where": "src/voxling/skills/guests.py:956"
+    "where": "src/voxling/skills/guests.py:1063"
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",
@@ -7432,77 +7447,77 @@
   },
   {
     "text": "{name} contains XML that Voxling does not read.",
-    "where": "src/voxling/skills/office.py:7803",
+    "where": "src/voxling/skills/office.py:7812",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is damaged; its text could not be read.",
-    "where": "src/voxling/skills/office.py:7805, src/voxling/skills/office.py:7844",
+    "where": "src/voxling/skills/office.py:7814, src/voxling/skills/office.py:7853",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read (over 300 MB).",
-    "where": "src/voxling/skills/office.py:7818",
+    "where": "src/voxling/skills/office.py:7827",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read: it is damaged, protected with a password, or not really this kind of file.",
-    "where": "src/voxling/skills/office.py:7823",
+    "where": "src/voxling/skills/office.py:7832",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a presentation Voxling can read.",
-    "where": "src/voxling/skills/office.py:7940",
+    "where": "src/voxling/skills/office.py:7949",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a document Voxling can read.",
-    "where": "src/voxling/skills/office.py:8099",
+    "where": "src/voxling/skills/office.py:8108",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read.",
-    "where": "src/voxling/skills/office.py:8114, src/voxling/skills/office.py:7838, src/voxling/skills/office.py:7847",
+    "where": "src/voxling/skills/office.py:8123, src/voxling/skills/office.py:7847, src/voxling/skills/office.py:7856",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read.",
-    "where": "src/voxling/skills/office.py:8127, src/voxling/skills/office.py:7816",
+    "where": "src/voxling/skills/office.py:8136, src/voxling/skills/office.py:7825",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "PowerPoint is not open. Give the path of the presentation to read.",
-    "where": "src/voxling/skills/office.py:8227"
+    "where": "src/voxling/skills/office.py:8236"
   },
   {
     "text": "Word is not open. Give the path of the document to read.",
-    "where": "src/voxling/skills/office.py:8294"
+    "where": "src/voxling/skills/office.py:8303"
   },
   {
     "text": "Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, the file can be read without it.",
-    "where": "src/voxling/skills/office.py:8344",
+    "where": "src/voxling/skills/office.py:8353",
     "note": "Placeholders {app}, {modern}, {suffix} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} came from the internet. Reading a .{suffix} file would open it in {app} outside Protected View, so Voxling does not. Saved as .{modern}, it can be read without {app}.",
-    "where": "src/voxling/skills/office.py:8352",
+    "where": "src/voxling/skills/office.py:8361",
     "note": "Placeholders {app}, {modern}, {name}, {suffix} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Give a file path or the name of an open presentation, not both.",
-    "where": "src/voxling/skills/office.py:8361"
+    "where": "src/voxling/skills/office.py:8370"
   },
   {
     "text": "Give the documents to read.",
-    "where": "src/voxling/skills/office.py:8438"
+    "where": "src/voxling/skills/office.py:8447"
   },
   {
     "text": "Give paths, or one path or document name, not both.",
-    "where": "src/voxling/skills/office.py:8465"
+    "where": "src/voxling/skills/office.py:8474"
   },
   {
     "text": "Give a file path or the name of an open document, not both.",
-    "where": "src/voxling/skills/office.py:8469"
+    "where": "src/voxling/skills/office.py:8478"
   },
   {
     "text": "Voxling cannot use those Office steps.",
@@ -7528,6 +7543,20 @@
   {
     "text": "This saves the document over its file.",
     "where": "src/voxling/skills/office_model.py:600"
+  },
+  {
+    "text": "Voxling has no email address for someone this email is for, so nothing was opened.",
+    "where": "src/voxling/skills/recipients.py:37"
+  },
+  {
+    "text": "\"{name}\" is not in your people list. Did you mean {options}?",
+    "where": "src/voxling/skills/recipients.py:143",
+    "note": "a question; {name} is a name as the user said it, {options} is the name of one saved person Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Which {name} do you mean: {options}?",
+    "where": "src/voxling/skills/recipients.py:145",
+    "note": "a question; {name} is a first name the user said, {options} are the full names of the saved people it fits, with commas between them Placeholders {name}, {options} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This would put several of them in one document, and you asked for one each.",
