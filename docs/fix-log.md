@@ -45,7 +45,9 @@ steps it covers), and `web.pick` with the reading of browser tabs (Windows UI Au
 **Left open.** When YouTube answers with a question about cookies, Windows reads the browser's page instead. The Mac says that it could not
 read the results.
 
-Tests: `tests/test_mac_videos.py`, and more in `tests/test_mac_drafts.py` and `tests/test_mac_calls.py`.
+Tests: `tests/test_mac_videos.py`, and more in `tests/test_mac_drafts.py` and `tests/test_mac_calls.py`. Three tests of the slide pictures
+fail on a Mac and now stand in `tests/windows_only.py`: a line of Tajawal takes 1.4 times the letter size by the measures Windows reads from the
+font and 1.0 by those a Mac reads, so words that are too many on Windows fit there; and a Mac most likely has a font for the rare letters.
 
 ---
 

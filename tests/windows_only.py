@@ -19,6 +19,7 @@ _TIMING = "the Windows conversation reading the Windows screen while it works; i
 _CALENDARS = "reads a calendar through UI Automation; its waits are made for Windows' clock"
 _EXPLORER = "opens a folder in Windows File Explorer, with Windows' paths and its rules for what a row opens"
 _FONTS = "the layout of the Windows windows, measured in Windows' fonts"
+_POSTER = "words drawn into a slide's picture, for PowerPoint: what fits, and which letters have a font, as Windows has it"
 _OPEN_FILES = "asks through COM which files Word, Excel and PowerPoint have open"
 _OUTLOOK = "Outlook's object model, through COM"
 
@@ -57,6 +58,7 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
     "test_connections_ui.py": dict.fromkeys((
         "test_add_a_command_line_app_test_it_save_it_and_try_it", "test_detect_reads_the_help_after_a_yes",
         "test_turn_on_sign_in_and_try_it"), _CLI),
+    "test_deck_pictures.py": {"test_too_many_words_for_a_picture_are_refused_before_powerpoint_is_touched": _POSTER},
     "test_docs_speed.py": {"test_a_summary_is_kept_with_its_document_until_the_document_changes": _PATHS},
     "test_docs_speed_review.py": dict.fromkeys((
         "test_a_document_that_was_not_written_again_keeps_the_summary_it_holds",
@@ -95,6 +97,9 @@ WINDOWS_ONLY: dict[str, dict[str, str]] = {
         "test_comtypes_code_is_generated_in_local_app_data": "comtypes, which only Windows has",
         "test_doctor_camera_line_opens_no_camera": "the Windows self-check; the Mac app has its own"},
     "test_open_folder_proof.py": {"test_the_spelling_of_the_folder_does_not_matter": _PATHS},
+    "test_poster.py": dict.fromkeys((
+        "test_a_long_title_gets_smaller_letters_then_the_whole_slide_and_too_many_words_are_refused",
+        "test_letters_no_font_has_are_refused_and_never_drawn_as_boxes"), _POSTER),
     "test_real_check_screen_steps.py": dict.fromkeys((
         "test_a_folder_whose_title_comes_late_is_seen_to_be_open", "test_opening_a_folder_that_was_named_asks_nothing"), _EXPLORER),
     "test_rename_voxling.py": dict.fromkeys((
