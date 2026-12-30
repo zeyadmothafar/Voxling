@@ -95,6 +95,9 @@ NODE_CAP = 4000  # nodes looked at per snapshot
 VALUE_CAP = 80  # field values read per snapshot
 MAX_POPUPS = 4  # owned windows (menus, dialogs) walked besides the target
 ACT_WAIT_S = 1.5  # how long an action may block before it counts as "app is busy"
+PRESS_PATTERNS = ("Invoke", "LegacyIAccessible", "Toggle", "SelectionItem", "ExpandCollapse")  # ``press_by``
+PARTS_BUDGET_S = 4.0  # ``parts_of``: so long the parents of a page's things are walked; the rest is "cannot tell"
+VALUE_WAITS = (0.05, 0.1, 0.15, 0.0)  # pauses between the readings of a field after its value was set
 CONNECTION_TIMEOUT_MS = 1000  # UIA: finding a provider
 TRANSACTION_TIMEOUT_MS = 1200  # UIA: one call into a provider
 QUEUE_WAIT_S = 8.0  # waiting for other callers' work to finish
@@ -137,6 +140,12 @@ _ROLE_BY_TYPE: dict[int, str] = {
     CT_HEADERITEM: "cell",
 }
 # What a web page says a part of itself is (its ARIA role), where the control type alone does not say it.
+# The parts of a page that hold what a form holds (``parts``): what is filled in or chosen inside one is sent by
+# the controls of that part.
+_PART_KINDS = {"form": "form", "search": "search", "dialog": "dialog", "alertdialog": "dialog",
+               "navigation": "navigation", "complementary": "complementary", "banner": "banner",
+               "contentinfo": "contentinfo", "main": "main", "region": "region"}
+_ARIA_STATES = frozenset({"checked", "expanded", "haspopup", "pressed", "selected", "disabled", "hidden", "readonly"})
 _PAGE_PART = {"dialog": "dialog", "alertdialog": "dialog", "search": "search", "form": "form", "menu": "menu",
               "listbox": "list", "banner": "group", "navigation": "group"}
 
@@ -862,7 +871,7 @@ def line_side(left: float, right: float, lines: list[tuple]) -> str:
 class _Ref:
     """What ``Element.ref`` holds: the live COM element and what the snapshot knew."""
 
-    __slots__ = ("el", "hwnd", "raw", "flags", "role", "name", "secure", "sent")
+    __slots__ = ("el", "hwnd", "raw", "flags", "role", "name", "secure", "sent", "used")
 
     def __init__(self, el: Any, hwnd: int, raw: Rect, flags: int, role: str, name: str, secure: bool) -> None:
         self.el = el  # IUIAutomationElement
@@ -873,6 +882,7 @@ class _Ref:
         self.name = name
         self.secure = secure
         self.sent = False  # the app was given the last action: whatever is raised after that, it may have worked
+        self.used = ""  # the pattern the last action on it went to ("Invoke", "ExpandCollapse", ...)
 
     def __repr__(self) -> str:  # never show anything about the element
         return "<uia element>"
@@ -1284,6 +1294,8 @@ class UIAElements:
         self._warm: dict[int, float] = {}
         self._suspect: dict[int, float] = {}  # pid -> when one of our actions was left blocked inside it
         self._timed_out = False
+        #: How the last action that raised ended (a number of Windows'; 0: it did not raise).
+        self.last_hresult: int = 0
         #: Why the last snapshot came back empty or partial ("" when it was fine).
         self.last_error: str = ""
         #: Counts and timings of the last snapshot (no element content).
@@ -1353,6 +1365,27 @@ class UIAElements:
             return ActionResult(False, error="failed", detail=str(exc), sent=ref.sent)
         except Exception as exc:  # noqa: BLE001 - a bug here must not take the agent loop down
             log.error("element action failed unexpectedly: %s", type(exc).__name__, exc_info=True)
+            return ActionResult(False, error="failed", detail="The action failed unexpectedly.", sent=ref.sent)
+
+    def press_by(self, element: Element, pattern: str, text: str = "") -> ActionResult:
+        """Press ``element`` by exactly ONE of its own patterns, and no other: "Invoke", "LegacyIAccessible" (its
+        default action), "Toggle" (``text`` "on" / "off" asks for that state), "SelectionItem" or "ExpandCollapse"
+        (opens what is closed, closes what is open; nothing is sent to a control that says it has nothing to
+        expand). Where ``act(…, "invoke")`` goes on to the next pattern when one refuses, this never does: a page
+        that carried the first one out and then gave an error would be pressed twice, which undoes a menu or a
+        box. ``used`` and ``last_hresult`` say afterwards what the call went to and how it ended."""
+        ref = getattr(element, "ref", None)
+        if pattern not in PRESS_PATTERNS:
+            return ActionResult(False, error="bad_command", detail="Unknown pattern.")
+        if not isinstance(ref, _Ref):
+            return ActionResult(False, error="stale_element", detail="That element is no longer on screen.")
+        try:
+            ref.sent, ref.used, self.last_hresult = False, "", 0
+            return self._submit(lambda ctx: self._act(ctx, element, ref, "by:" + pattern, text), ACT_WAIT_S * 2 + 3.0)
+        except UIAError as exc:
+            return ActionResult(False, error="failed", detail=str(exc), sent=ref.sent)
+        except Exception as exc:  # noqa: BLE001 - a bug here must not take the agent loop down
+            log.error("element press failed unexpectedly: %s", type(exc).__name__, exc_info=True)
             return ActionResult(False, error="failed", detail="The action failed unexpectedly.", sent=ref.sent)
 
     def is_current(self, element: Element) -> bool:
@@ -1539,6 +1572,169 @@ class UIAElements:
             return self._submit(read, 3.0)
         except Exception:  # noqa: BLE001
             return []
+
+    def used(self, element: Element) -> str:
+        """The pattern the last ``act`` on this element went to ("Invoke", "LegacyIAccessible", "Toggle",
+        "SelectionItem", "ExpandCollapse", "Value"); "" when none did."""
+        ref = getattr(element, "ref", None)
+        return str(getattr(ref, "used", "") or "") if isinstance(ref, _Ref) else ""
+
+    def states(self, element: Element) -> dict[str, str]:
+        """What the control says of itself now, each only where it has that pattern: ``toggle`` ("on", "off",
+        "mixed"), ``expanded`` ("closed", "open", "partly", "leaf") and ``selected`` ("on", "off"). Reads only;
+        ``{}`` when it says nothing or cannot be asked."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return {}
+
+        def read(ctx: _Ctx) -> dict[str, str]:
+            out: dict[str, str] = {}
+            for key, pattern, get in (
+                    ("toggle", "Toggle", lambda p: {0: "off", 1: "on", 2: "mixed"}.get(int(p.CurrentToggleState), "")),
+                    ("expanded", "ExpandCollapse", lambda p: {0: "closed", 1: "open", 2: "partly", 3: "leaf"}.get(
+                        int(p.CurrentExpandCollapseState), "")),
+                    ("selected", "SelectionItem", lambda p: "on" if bool(p.CurrentIsSelected) else "off")):
+                try:
+                    p = ctx.pattern(ref.el, pattern)
+                    if p is not None:
+                        value = get(p)
+                        if value:
+                            out[key] = value
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+            return out
+
+        try:
+            return dict(self._submit(read, 3.0) or {})
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return {}
+
+    def facts(self, element: Element) -> dict[str, Any]:
+        """What kind of control this is, for finding out why an action did nothing: numbers, yes/no and the
+        browser's own short words only, never a name or a value of the page. ``control_type`` (UI Automation's
+        number), ``patterns`` (which of its own actions it lists), ``aria_role`` and ``aria`` (the listed state
+        words the page gave it: checked, expanded, haspopup, pressed, selected, disabled, hidden, readonly),
+        ``default_action`` (the browser's word for what a press does), ``focusable``, ``focused``, ``enabled``,
+        ``offscreen``, ``width``, ``height``, ``read_only`` (a field). Reads only; ``{}`` when it is gone."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return {}
+
+        def word(value: Any, limit: int = 24) -> str:
+            text = str(value or "").strip().lower()
+            return text if re.fullmatch(r"[a-z][a-z \-]{0,%d}" % (limit - 1), text) else ""
+
+        def read(ctx: _Ctx) -> dict[str, Any]:
+            el = ref.el
+            out: dict[str, Any] = {"patterns": []}
+            for name in ("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "LegacyIAccessible", "Value", "Text",
+                         "ScrollItem"):
+                try:
+                    if ctx.pattern(el, name) is not None:
+                        out["patterns"].append(name)
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+            for key, get in (
+                    ("control_type", lambda: int(el.CurrentControlType)),
+                    ("aria_role", lambda: word(el.CurrentAriaRole)),
+                    ("focusable", lambda: bool(el.CurrentIsKeyboardFocusable)),
+                    ("focused", lambda: bool(el.CurrentHasKeyboardFocus)),
+                    ("enabled", lambda: bool(el.CurrentIsEnabled)),
+                    ("offscreen", lambda: bool(el.CurrentIsOffscreen))):
+                try:
+                    out[key] = get()
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    continue
+            try:
+                kept = {}
+                for pair in str(el.CurrentAriaProperties or "").split(";"):
+                    key, _, value = pair.partition("=")
+                    if key.strip().lower() in _ARIA_STATES and word(value, 12):
+                        kept[key.strip().lower()] = word(value, 12)
+                out["aria"] = kept
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                pass
+            try:
+                r = el.CurrentBoundingRectangle
+                out["width"], out["height"] = int(r.right - r.left), int(r.bottom - r.top)
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                pass
+            try:
+                legacy = ctx.pattern(el, "LegacyIAccessible")
+                if legacy is not None:
+                    out["default_action"] = word(legacy.CurrentDefaultAction)
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                pass
+            try:
+                value = ctx.pattern(el, "Value")
+                if value is not None and not bool(el.CurrentIsPassword):
+                    out["read_only"] = bool(value.CurrentIsReadOnly)
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                pass
+            return out
+
+        try:
+            return dict(self._submit(read, 3.0) or {})
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return {}
+
+    def parts_of(self, elements: list[Element], limit: int = 40) -> list[list[tuple[str, tuple]] | None]:
+        """For each element of a web page, the parts of the page it is inside of, the nearest first: (kind, key) of
+        every parent that the page marks as a form, a search, a dialog or a landmark (navigation, complementary,
+        banner, contentinfo, main, region), up to the page itself. ``key`` is the same for the same part. ``[]``:
+        it is in no such part. None: that cannot be established (a parent could not be read, or the page was not
+        reached within ``limit`` parents), which is not "in no part". Reads only; no name is given.
+
+        Things that stand together (the options of one group) are read once: what a parent is inside of is kept
+        for the next element that has the same parent."""
+        refs = [getattr(e, "ref", None) for e in elements]
+        try:
+            return list(self._submit(lambda ctx: self._parts_of(ctx, refs, int(limit)), PARTS_BUDGET_S + 3.0))
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return [None for _ in elements]
+
+    @staticmethod
+    def _parts_of(ctx: _Ctx, refs: list[Any], limit: int) -> list[list[tuple[str, tuple]] | None]:
+        walker = ctx.auto.RawViewWalker
+        known: dict[tuple, list[tuple[str, tuple]] | None] = {}  # a parent's key -> the parts from it upwards
+        deadline = time.monotonic() + PARTS_BUDGET_S
+
+        def of(ref: Any) -> list[tuple[str, tuple]] | None:
+            if getattr(ref, "el", None) is None:
+                return None
+            seen: list[tuple[tuple, tuple[str, tuple] | None]] = []  # (a parent's key, the part it is, if one)
+            found: list[tuple[str, tuple]] | None = None
+            try:
+                cursor = walker.GetParentElement(ref.el)
+                for _ in range(max(1, min(int(limit), 80))):
+                    if not cursor or time.monotonic() > deadline:
+                        break  # the walk left the tree before it reached the page, or ran out of time
+                    key = tuple(cursor.GetRuntimeId() or ())
+                    if not key:
+                        break
+                    if key in known:
+                        found = known[key]
+                        break
+                    if int(cursor.CurrentControlType) == CT_DOCUMENT:
+                        found = []
+                        break
+                    kind = _PART_KINDS.get(str(cursor.CurrentAriaRole or "").strip().lower(), "")
+                    seen.append((key, (kind, key) if kind else None))
+                    cursor = walker.GetParentElement(cursor)
+            except (ctx.COMError, OSError, ValueError, AttributeError):
+                found = None
+            if found is None:
+                for key, _part in seen:
+                    known[key] = None
+                return None
+            above = list(found)
+            for key, part in reversed(seen):  # from the page downwards
+                if part is not None:
+                    above = [part] + above
+                known[key] = list(above)
+            return list(above)
+
+        return [of(ref) for ref in refs]
 
     def key_names(self, element: Element) -> dict[str, str]:
         """The keys the element itself says it takes: {"accelerator": "Ctrl+4", "access": "Alt+C"}, each only where
@@ -3692,6 +3888,8 @@ class UIAElements:
                     False, error="element_disabled", detail="The window is blocked by a dialog that is open."
                 )
 
+        if action.startswith("by:"):
+            return self._act_by(ctx, ref, label, action[3:], text)
         if action == "invoke":
             return self._act_invoke(ctx, ref, label, text)
         if action == "toggle":
@@ -3751,6 +3949,7 @@ class UIAElements:
         if isinstance(exc, UIAError):
             return ActionResult(False, error="failed", detail=str(exc))
         hr = _hresult(exc)
+        self.last_hresult = hr
         if sent and hr not in _REFUSED_HRESULTS:
             log.info("element action raised after it was sent: hresult %08x", hr)
             return ActionResult(False, error="failed", sent=True, detail=(
@@ -3790,6 +3989,7 @@ class UIAElements:
             if p is None:
                 return False
             ref.sent = True
+            ref.used = pattern
             call(p)
             return True
 
@@ -3797,6 +3997,23 @@ class UIAElements:
         if outcome == ("ok", False):
             return ActionResult(False, error="needs_drive", detail=missing)
         return self._finish(outcome, via, done, ('"%s"' % ref.name) if ref.name else "the %s" % ref.role, ref.sent)
+
+    def _act_by(self, ctx: _Ctx, ref: _Ref, label: str, pattern: str, text: str) -> ActionResult:
+        """One pattern, one call (``press_by``)."""
+        missing = "%s does not offer that action." % _cap(label)
+        if pattern == "Toggle":
+            return self._act_toggle(ctx, ref, label, text)
+        if pattern == "ExpandCollapse":
+            return self._act_expand(ctx, ref, label, "")
+        if pattern == "SelectionItem":
+            result = self._run(ctx, ref, pattern, lambda p: p.Select(), "uia-select", "Selected %s." % label, missing)
+            if result.ok:
+                self._announce_selection(ctx, ref)
+            return result
+        if pattern == "LegacyIAccessible":
+            return self._run(ctx, ref, pattern, lambda p: p.DoDefaultAction(), "uia-invoke", "Pressed %s." % label,
+                             missing)
+        return self._run(ctx, ref, "Invoke", lambda p: p.Invoke(), "uia-invoke", "Pressed %s." % label, missing)
 
     def _act_invoke(self, ctx: _Ctx, ref: _Ref, label: str, text: str = "") -> ActionResult:
         """Do what a click on the control does.
@@ -3883,6 +4100,7 @@ class UIAElements:
             p = ctx.pattern(ref.el, "Toggle")
             if p is None:
                 return False
+            ref.used = "Toggle"
             if target is not None:
                 for _ in range(3):  # a three-state box may need two steps
                     if p.CurrentToggleState == target:
@@ -3914,6 +4132,7 @@ class UIAElements:
             if state == 3:
                 return "leaf"
             ref.sent = True
+            ref.used = "ExpandCollapse"
             if want in ("expand", "open", "expanded"):
                 if state == 0:
                     p.Expand()
@@ -3977,16 +4196,25 @@ class UIAElements:
                 except (ctx.COMError, OSError):
                     before = None
             ref.sent = True
+            ref.used = "Value"
             p.SetValue(text)
             if secure or before is None:
                 return "ok"
-            try:
-                now = p.CurrentValue
-            except (ctx.COMError, OSError):
+            if before == text:
                 return "ok"
-            if now == text or now != before:
-                return "ok"  # taken as typed, or taken and reformatted
-            return "ok" if before == text else "ignored"
+            # A web page takes the value a moment after the call returns (its tree is brought up to date from
+            # another process): read it a few times before saying the field ignored it. Saying so too early made
+            # the caller type the same text a second way.
+            for pause in VALUE_WAITS:
+                try:
+                    now = p.CurrentValue
+                except (ctx.COMError, OSError):
+                    return "ok"
+                if now == text or now != before:
+                    return "ok"  # taken as typed, or taken and reformatted
+                if pause:
+                    time.sleep(pause)
+            return "ignored"
 
         outcome = self._bounded(work)
         if outcome[0] == "ok":

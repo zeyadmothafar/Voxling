@@ -7,8 +7,16 @@ of its own.
 
 It runs the skill code itself (``web.search``, ``web.pick``, ``web.scroll``, ``web.press`` and ``web.type``; no voice,
 no model, **no paid call**) on the pages the failed demo of 30 Dec 2026 was about, and on one long public page. What
-each part does is in ``PLAN``, which it prints without ``--real``. The eight parts may not all fit in the three
-minutes one run has: the four newer ones run by themselves with ``--only scroll,section,press,type``.
+each part does is in ``PLAN``, which it prints without ``--real``. The nine parts may not all fit in the three
+minutes one run has: the five newer ones run by themselves with ``--only scroll,section,probe,press,type``.
+
+Pressing and typing by the page's structure are switched off in Voxling itself (``voxling/core/features.py``) until
+this check has passed in a real browser. ``--with-press-and-type`` switches them on for this run alone, in this
+process: nothing is written, and no release is changed by it. Every press and every typed value then says in the
+result where it stopped (``stopped``: one word of Voxling's own), whether it asked first (``questions``), and what
+was measured (``trace``: which actions the control offers, which ONE was used and how it ended, counts by kind
+before and after, what the control says of itself). ``probe`` reads the same for the controls the check may press
+and for the search box, and presses and types nothing at all. None of it holds a word of the page.
 
 The limits, and how they are kept:
 
@@ -103,7 +111,7 @@ NOT_ON = "not switched on"  # the state of ``press`` and ``type`` while Voxling 
 NOT_ON_WHY = ("pressing and typing on a web page by its structure are not switched on in this version of Voxling "
               "(voxling/core/features.py), so there is nothing to check")
 ASKED = ("declined", "denied", "timeout")  # how a call ends when the skill asked first: the check never says yes
-NAMES = ("youtube", "third", "news", "next", "scroll", "section", "press", "type")
+NAMES = ("youtube", "third", "news", "next", "scroll", "section", "probe", "press", "type")
 SIGN_IN = ("accounts.", "login.", "signin.", "auth.", "id.")
 PRIVATE = {"chrome": "--incognito", "brave": "--incognito", "chromium": "--incognito", "vivaldi": "--incognito",
            "msedge": "--inprivate", "opera": "--private"}  # each browser's switch for a window that keeps nothing
@@ -124,6 +132,9 @@ locked, nothing full screen), within three minutes, with no real mouse, no real 
   scroll   opens {LONG} (change it with --page) as a tab of its own window; scrolls it one screen down, to the
            bottom and back to the top, each in one call, and times each; checks the place really changed.
   section  on that page, scrolls to the part headed "{SECTION}" (change it with --section) and times it.
+  probe    reads, and presses and types NOTHING: in a wide and in a narrower window of its own, what kind of
+           control each of the check's own controls is, which actions it offers, which one Voxling would use, how
+           Voxling classes a press of it, and the same for the site's search box. Numbers and kinds only.
   press    makes its own window narrower (so the page shows its menu button and none of its display options), then
            presses ONE control that only opens or closes a part of the page (the first it has of:
            {", ".join(PRESS)}), by the control's own action; checks that something changed and that the page's
@@ -133,7 +144,8 @@ locked, nothing full screen), within three minutes, with no real mouse, no real 
            checks the tab shows another page of the same site, and times it.
 
 While pressing and typing by the page's structure are not switched on in Voxling (voxling/core/features.py), the parts
-press and type do nothing: their state is "{NOT_ON}", which is not a failure.
+press and type do nothing: their state is "{NOT_ON}", which is not a failure. --with-press-and-type switches them
+on for this run only (in this process; nothing is written), which is how they are proven before a release has them.
 
 The four older parts press nothing at all. It signs in nowhere, opens no advert, answers no cookie question and touches
 no other window. The window is a private
@@ -351,6 +363,42 @@ def may_press(role: str, name: str, parents: Any = (), page_url: str = "", aroun
     return f"its class is {verdict.cls.id}, which the check does not press", verdict.cls.id
 
 
+_PLAIN = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.:,%")
+OWN_WORDS = 48  # the longest of Voxling's own words that goes into a result
+
+
+def plain(value: Any, depth: int = 0) -> Any:
+    """What a skill measured, as it may go into the result: numbers, yes or no, and short words of Voxling's own or
+    of the browser's (a kind, a pattern, a code). The skill puts no name and no value of a page into what it
+    measures (its tests hold it to that); this is the second line behind that: whatever is longer than a few words,
+    or holds any sign outside plain Latin letters, digits and ``_-.:,%``, is left out, which a sentence, an address
+    with a path, a mail address and any text in another script all are."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= OWN_WORDS and all(c in _PLAIN for c in value) else "(left out)"
+    if depth >= 5:
+        return "(left out)"
+    if isinstance(value, dict):
+        return {str(plain(str(k), depth + 1)): plain(v, depth + 1) for k, v in list(value.items())[:40]}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [plain(v, depth + 1) for v in list(value)[:40]]
+    return "(left out)"
+
+
+def explained(got: dict[str, Any]) -> dict[str, Any]:
+    """Why a press or a typed value ended as it did, from the skill's own result: how the call ended, the one word
+    for where it stopped, how many questions it raised, and what it measured. No text of the page."""
+    data = got.get("data") or {}
+    out = {"status": plain(str(got.get("status") or "")), "stopped": plain(str(data.get("stopped") or "")),
+           "questions": int(got.get("questions") or 0)}
+    if data.get("error_type") or data.get("error_at"):
+        out["error_type"], out["error_at"] = plain(str(data.get("error_type") or "")), plain(str(data.get("error_at") or ""))
+    if isinstance(data.get("trace"), dict):
+        out["trace"] = plain(data["trace"])
+    return out
+
+
 def may_type(name: str, automation_id: str = "", page_url: str = "") -> bool:
     """Is this field, by its own label, the site's search box (and nothing that holds a secret, a message or a
     person's details)?"""
@@ -371,6 +419,11 @@ class NoPress:
 
     def act(self, element: Any, action: str, text: str = "") -> Any:
         return self._guard.act(self._real, element, action, text)
+
+    def press_by(self, element: Any, pattern: str, text: str = "") -> Any:
+        """A press by one pattern is a press: judged exactly as ``act`` judges one."""
+        return self._guard.act(self._real, element, "invoke", text,
+                               do=lambda: self._real.press_by(element, pattern, text))
 
     def _scrolls(self, how: str, *args: Any) -> Any:
         """The page's own scrolling moves the page: only in a part that is about that, and only the check's window."""
@@ -458,9 +511,10 @@ class Guard:
         self.why = f"a skill wanted {what}: {NO_PRESS}"  # (a skill may swallow the Stop: ``Check.call`` raises it again)
         raise Stop(self.why)
 
-    def act(self, real: Any, element: Any, action: str, text: str = "") -> Any:
+    def act(self, real: Any, element: Any, action: str, text: str = "", do: Callable[[], Any] | None = None) -> Any:
         """One act on a page, judged here before it happens: bringing a thing into view goes through; a press only
-        when the check's own classification allows it; text only into the search box, and only the check's own."""
+        when the check's own classification allows it; text only into the search box, and only the check's own.
+        ``do``: how a press that is allowed is carried out (by one named pattern), instead of ``real.act``."""
         role, name = str(getattr(element, "role", "") or ""), str(getattr(element, "name", "") or "")
         if action == "scroll" and not text and self.acting:
             return real.act(element, action, text)  # the thing is brought into view: nothing is pressed
@@ -484,7 +538,7 @@ class Guard:
             if why:
                 self.refuse(f"to press a control ({why})")
             self.pressed.append(cls)
-            return self.presence.own(lambda: real.act(element, action, text))
+            return self.presence.own(do if do is not None else (lambda: real.act(element, action, text)))
         self.refuse("an act the check does not know")
 
     # -- what the skills see
@@ -551,14 +605,16 @@ class Guard:
 
 
 class Check:
-    def __init__(self, win: Any, out: Path, only: tuple[str, ...], browser: Any, news: str, private: bool = True) -> None:
+    def __init__(self, win: Any, out: Path, only: tuple[str, ...], browser: Any, news: str, private: bool = True,
+                 switch_on: bool = False) -> None:
         self.win, self.out, self.only, self.browser, self.news = win, out, only, browser, news
         self.private = private and browser.key in PRIVATE
+        self.switch_on = switch_on  # pressing and typing are switched on for this run (--with-press-and-type)
         self.presence = Presence(win)
         self.guard: Guard | None = None
         self.started = time.monotonic()
         self.result: dict[str, Any] = {"check": "web_navigation", "browser": browser.key, "private_window": self.private,
-                                       "press_and_type_switched_on": None,
+                                       "press_and_type_switched_on": None, "switched_on_for_this_run_only": False,
                                        "stopped": "", "parts": {},
                                        "left_open": [], "opened": [], "refused_presses": 0, "own_inputs": 0,
                                        "pressed": [], "typed": 0, "posted": []}
@@ -577,7 +633,11 @@ class Check:
         if time.monotonic() - self.started > BUDGET_S:
             raise Stop("out of time")
 
+        questions = 0
+
         async def never(_request: Any) -> bool:  # none of these skills asks; one that does gets a no
+            nonlocal questions
+            questions += 1
             return False
 
         began = time.monotonic()
@@ -588,6 +648,7 @@ class Check:
         if self.guard is not None and self.guard.refused != refused:
             raise Stop(self.guard.why)  # something was refused inside the skill: the run ends here
         out["seconds"] = round(time.monotonic() - began, 2)
+        out["questions"] = questions
         return out
 
     def shown(self) -> str:
@@ -819,17 +880,23 @@ class Check:
                            str(part["page_holds"].get("holds_an_answer") or "a password box") +
                            "), and on such a page every button asks first")
             return part
-        for words in PRESS:
+        part["calls"] = calls = []  # each call, by the control's number among the check's own: how it ended and why
+        for number, words in enumerate(PRESS, 1):
             part["tried"] += 1
             got = await self.call("web.press", {"text": words})
             data = got.get("data") or {}
-            if got.get("status") in ASKED:
+            why = explained(got)
+            calls.append({"control": number, **{k: v for k, v in why.items() if k != "trace"}})
+            if got.get("status") in ASKED or got.get("questions"):
                 part["asked_first"] += 1  # the skill wanted a yes for it: the check gives none, and tries the next
             if not data.get("pressed"):
+                if why["stopped"] in ("press_not_taken", "error"):  # found, and its own action did not go through
+                    part.update(state="failed", why="the control did not take a press by its own action", **why)
+                    return part
                 continue  # the page has no such control (or it is already as asked): the next one
             part.update(ok=bool(got.get("ok")), verified=got.get("verified"), seconds=got.get("seconds"),
                         cls=str(data.get("class") or ""), role=str(data.get("role") or ""), via=str(data.get("via") or ""),
-                        changes=len(data.get("changed") or []), inside_the_skill_s=data.get("took_s"))
+                        changes=len(data.get("changed") or []), inside_the_skill_s=data.get("took_s"), **why)
             part["same_page"] = web_go.same_page(self.shown(), before) == "same"
             part["state"] = "passed" if got.get("ok") and got.get("verified") is True and part["same_page"] else "failed"
             if part["state"] == "failed":
@@ -856,23 +923,105 @@ class Check:
                     "why": "the page shows no search box in a window this wide (the screen may be too narrow for it)"}
         got = await self.call("web.type", {"field": "search", "text": SITE_QUERY, "submit": True})
         data = got.get("data") or {}
-        if got.get("status") in ASKED:  # the skill wanted a yes before this search: the check gives none
+        why = explained(got)
+        if got.get("status") in ASKED or got.get("questions"):  # the skill wanted a yes: the check gives none
             return {"state": "failed", "asked_first": True, "page_holds": holds, "seconds": got.get("seconds"),
-                    "window": window, "why": "the skill asked before running the site's own search"}
-        shown = self.wait_for(lambda s: bool(s) and web_go.same_page(s, before) != "same")
+                    "window": window, "why": "the skill asked before running the site's own search", **why}
+        # (a search that was never sent is not waited for: the tab shows what it showed)
+        shown = self.wait_for(lambda s: bool(s) and web_go.same_page(s, before) != "same") if data.get("sent") \
+            else self.shown()
         site = web_links.site_of(urlsplit(self.page).hostname or "")
         part = {"ok": bool(got.get("ok")), "verified": got.get("verified"), "seconds": got.get("seconds"),
                 "cls": str(data.get("class") or ""), "via": str(data.get("via") or ""), "sent": str(data.get("sent") or ""),
                 "read_back": data.get("read_back"), "changes": len(data.get("changed") or []),
                 "inside_the_skill_s": data.get("took_s"), "asked_first": False, "page_holds": holds, "window": window,
                 "another_page_shows": bool(shown) and web_go.same_page(shown, before) != "same",
-                "same_site": web_links.site_of(urlsplit(shown).hostname or "") == site}
+                "same_site": web_links.site_of(urlsplit(shown).hostname or "") == site, **why}
         if not part["same_site"]:
             raise Stop("the search left the site the check is about")
         part["state"] = "passed" if got.get("ok") and part["another_page_shows"] else "failed"
         if part["state"] == "failed":
-            part["why"] = ("the skill reported that typing or sending did not work" if not got.get("ok") else
+            part["why"] = (("the skill stopped at: " + (why["stopped"] or "it did not say where")) if not got.get("ok") else
                            "the tab still shows the same page after the search was sent")
+        return part
+
+    async def probe(self) -> dict[str, Any]:
+        """Reads, and presses and types nothing: what the check's own controls and the site's search box are, as
+        the browser gives them, in a wide window and in a narrower one. It is what a failed ``press`` or ``type``
+        is explained with. While it runs no act is allowed at all (``Guard.acting`` is off): a skill that wanted
+        one would end the run. Kinds, counts and Voxling's own words only."""
+        from types import SimpleNamespace
+
+        from voxling.skills import web_act
+
+        assert self.guard is not None
+        self.on_the_long_page()
+        self.guard.acting, self.guard.typing = False, ""
+        part: dict[str, Any] = {"widths": []}
+
+        def inside(parts: Any) -> Any:
+            return None if parts is None else [str(kind) for kind, _key in parts]
+
+        def looked(read: Callable[[], Any]) -> Any:
+            try:
+                return plain(read())
+            except Stop:
+                raise
+            except Exception as e:  # noqa: BLE001 - one reading that fails is that reading's result
+                return {"could_not_be_read": type(e).__name__}
+
+        for width in (0, NARROW[0]):
+            seen: dict[str, Any] = {"window": self.fit(width), "page_holds": self.look_around(), "read": False,
+                                    "controls": [], "search_box": None}
+            part["widths"].append(seen)
+            hands = web_act.HANDS()
+            try:
+                live = web_act._read(hands)
+                if live.error or int(live.hwnd or 0) != self.guard.hwnd:
+                    continue
+                seen["read"] = True
+                for number, words in enumerate(PRESS, 1):
+                    found = web_act._find_control(hands, live, {"text": words})
+                    item = found.item
+                    if item is None:
+                        seen["controls"].append({"control": number, "on_the_page": False})
+                        continue
+                    verdict, around = web_act._classify(hands, live, item)
+                    offered = [str(p) for p in hands.patterns(item) or []]
+                    says = web_act._says(hands, item)
+                    seen["controls"].append({
+                        "control": number, "on_the_page": True, "kind": str(item.role), "how_many_fit": found.count,
+                        "in_view": bool(live.shown(item)), "enabled": bool(getattr(item, "enabled", True)),
+                        "class": verdict.cls.id, "runs_without_a_question": bool(verdict.cls.harmless),
+                        "form_state_counts": bool(around.state), "form_state_elsewhere": around.elsewhere,
+                        "take_an_answer": around.form, "offers": sorted(offered), "says": plain(says),
+                        "would_be_pressed_by": web_act._way(str(item.role), verdict.cls.id, offered, says) or "a click",
+                        "inside": looked(lambda: inside(hands.parts([item])[0])),
+                        "is": looked(lambda: hands.facts(item))})
+                field, names = web_act._find_field(hands, live, "search")
+                if field is not None:
+                    args = {"field": "search", "text": SITE_QUERY, "submit": True}
+                    verdict, around = web_act._type_verdict(hands, live, field, args, SimpleNamespace(request=""))
+                    seen["search_box"] = {
+                        "kind": str(field.role), "fields_on_the_page": len(names),
+                        "judged_a_search_box": bool(web_act._searching(field, live)),
+                        "never_typed_into": bool(web_act._never_typed(field, SITE_QUERY, live)),
+                        "in_view": bool(live.shown(field)), "enabled": bool(getattr(field, "enabled", True)),
+                        "class": verdict.cls.id, "runs_without_a_question": bool(verdict.cls.harmless),
+                        "form_state_elsewhere": around.elsewhere,
+                        "has_the_keys_now": bool(hands.reaches(self.guard.hwnd, field)),
+                        "lets_its_text_be_read": hands.value(field) is not None,
+                        "inside": looked(lambda: inside(hands.parts([field])[0])),
+                        "is": looked(lambda: hands.facts(field))}
+            except Stop:
+                raise
+            except Exception as e:  # noqa: BLE001
+                seen["could_not_be_read"] = type(e).__name__
+            finally:
+                hands.close()
+        part["state"] = "passed" if any(w["read"] for w in part["widths"]) else "failed"
+        if part["state"] == "failed":
+            part["why"] = "the page could not be read at either window width"
         return part
 
     async def run(self) -> int:
@@ -887,6 +1036,8 @@ class Check:
             self.write()
             return 3
         load_all()
+        was = for_this_run(self.switch_on)
+        self.result["switched_on_for_this_run_only"] = web_act.switched_on() and not was[0]
         self.result["press_and_type_switched_on"] = web_act.switched_on()
         front = self.win.front()
         allowed = {"youtube.com", web_links.site_of(urlsplit(self.news).hostname or ""),
@@ -906,7 +1057,8 @@ class Check:
         web_read.UIA = guard.uia
         self.runner = SkillRunner(Settings(), registry=REGISTRY)
         parts = {"youtube": self.youtube, "third": self.third, "news": self.news_story, "next": self.next_page,
-                 "scroll": self.scroll, "section": self.to_section, "press": self.press, "type": self.type_and_search}
+                 "scroll": self.scroll, "section": self.to_section, "probe": self.probe, "press": self.press,
+                 "type": self.type_and_search}
         code = 0
         try:
             for name in self.only:
@@ -936,6 +1088,7 @@ class Check:
             self.result["pressed"], self.result["typed"], self.result["posted"] = guard.pressed, guard.typed, guard.posted
             (browsers.SAVE, browsers.LAUNCH, web.OPENER, web.LAUNCH_TABS, browsers.WINDOWS, web_read.UIA) = kept
             web_act.HANDS = kept_hands
+            as_it_was(was)
             if front and self.win.there(front) and self.win.front() != front:
                 try:
                     self.win.to_front(front)  # the window that was in front before the run
@@ -943,6 +1096,28 @@ class Check:
                     pass
             self.write()
         return code
+
+
+def for_this_run(switch_on: bool) -> tuple[bool, bool]:
+    """Sets Voxling up for one run of the check, in this process only, and gives back how it was: a press and a
+    typed value say what they measured (``web_act.TRACE``), and with ``switch_on`` pressing and typing by the
+    page's structure are switched on. Nothing is written anywhere: Voxling itself, and every other process, stays
+    as it ships."""
+    from voxling.skills import web_act
+
+    was = (bool(web_act.switched_on()), bool(web_act.TRACE))
+    if switch_on and not was[0]:
+        web_act.switch(True)
+    web_act.TRACE = True
+    return was
+
+
+def as_it_was(was: tuple[bool, bool]) -> None:
+    from voxling.skills import web_act
+
+    web_act.TRACE = was[1]
+    if web_act.switched_on() != was[0]:
+        web_act.switch(was[0])
 
 
 def left_out(name: str, switched_on: bool) -> dict[str, Any] | None:
@@ -968,6 +1143,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--section", default=SECTION, help="a heading of that page, to scroll to")
     parser.add_argument("--with-profile", action="store_true", help="a normal window of the user's own profile instead of a "
                         "private one (the pages then show in the browser's history)")
+    parser.add_argument("--with-press-and-type", action="store_true", help="switch pressing and typing by the page's "
+                        "structure on for this run only (in Voxling itself they stay off until this check has passed)")
     parser.add_argument("--out", default="", help="where the JSON result goes")
     opts = parser.parse_args(argv)
     only = tuple(n for n in NAMES if n in {x.strip() for x in opts.only.split(",")})
@@ -997,7 +1174,8 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(home, ignore_errors=True)
         return 2
     out = Path(opts.out) if opts.out else Path(tempfile.gettempdir()) / "voxling-real-checks" / "web_navigation.json"
-    check = Check(Win(), out.resolve(), only, browser, opts.news, private=not opts.with_profile)
+    check = Check(Win(), out.resolve(), only, browser, opts.news, private=not opts.with_profile,
+                  switch_on=bool(opts.with_press_and_type))
     check.page, check.section = opts.page, " ".join(opts.section.split())[:80] or SECTION
 
     def clock() -> None:  # the last word, whatever a step is doing

@@ -11,6 +11,22 @@ draft releases only.
 
 ## [Unreleased]
 
+### Changed
+
+- Pressing and typing on a web page by the page's structure (`web.press`, `web.type`)
+  stay switched off, and that route is parked: pressing and typing on web pages is the
+  on-screen worker's. What was changed before it was parked: a control of a page is
+  pressed by one action of its own, chosen by what it is, and never by a second one
+  when the first fails; a change is also seen in what the control says of itself (open
+  or closed); a typed value is given a moment to show before it is read back; every
+  stop says in one word where it stopped; and a button asks because of what the page
+  holds only when the press could send it (not for choices in an unrelated panel, still
+  for anything in the same form or part, and wherever the browser cannot tell).
+- The real-browser check on GitHub can switch pressing and typing on for its own run
+  only, reads what kind of control each one is before it presses anything (`probe`),
+  and its result explains a failure by itself, in counts and kinds, with no text of a
+  page.
+
 ## [0.6.9] - 2026-12-30
 
 ### Added

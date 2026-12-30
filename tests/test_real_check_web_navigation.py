@@ -438,10 +438,11 @@ def test_an_input_made_by_a_posted_key_is_counted_as_the_checks_own(nav):
 
 
 def test_the_plan_names_the_four_newer_parts_and_what_they_may_do(nav, capsys):
-    assert nav.NAMES[-4:] == ("scroll", "section", "press", "type")
+    assert nav.NAMES[-5:] == ("scroll", "section", "probe", "press", "type")
     assert nav.main(["--only", "scroll,section,press,type"]) == 0
     said = capsys.readouterr().out
     assert "Parts of this run: scroll, section, press, type." in said
+    assert "probe    reads, and presses and types NOTHING" in said and "--with-press-and-type switches them" in said
     for words in ("to the\n           bottom and back to the top", "refuses every press its own classification does not call harmless",
                   "messages posted to\n           its own window only", "no real mouse, no real keyboard"):
         assert words.replace("\n           ", " ") in " ".join(said.split()) or words in said, words
@@ -694,3 +695,163 @@ def test_a_window_that_does_not_close_is_named(nav, monkeypatch):
     guard = guard_of(nav, win)
     guard.launch(None, "https://www.youtube.com/watch?v=abcdefghijk")
     assert "did not close" in guard.close() and win.closed == [OURS]
+
+
+# ---- since the second real run: a result that explains itself, a part that only reads, and the check's own switch
+
+
+def test_what_a_skill_measured_goes_into_the_result_only_as_numbers_kinds_and_short_plain_words(nav):
+    trace = {"offered": ["ExpandCollapse", "LegacyIAccessible"], "chosen": "ExpandCollapse", "ok": False, "ended": "80004005",
+             "before": {"things": 2394, "by_kind": {"link": 560, "button": 8}, "control_says": {"expanded": "closed"}},
+             "error_at": "web_act._find_field:1723", "took": 0.42, "nothing": None,
+             # what must never be there, were a skill ever to put it there:
+             "a title": "Lighthouse \u2013 An Encyclopedia", "a line": "The first lighthouse was built at a made-up place; it is very old.",
+             "an address": "https://en.example.org/wiki/Lighthouse?x=1", "a person": "reader@example.com",
+             "Pharos (ancient)": 1, "deep": [[[[[["too deep"]]]]]]}
+    out = nav.plain(trace)
+    kept = {k: out[k] for k in ("offered", "chosen", "ok", "ended", "before", "error_at", "took", "nothing")}
+    assert kept == {k: trace[k] for k in kept}
+    for key in ("a title", "a line", "an address", "a person"):
+        assert out[key] == "(left out)"
+    assert "Pharos (ancient)" not in out and "too deep" not in repr(out)
+    got = {"status": "failed", "questions": 2, "data": {"stopped": "press_not_taken", "trace": trace, "control": "Main menu",
+                                                         "error_type": "KeyError", "error_at": "web_act._press:1830"}}
+    why = nav.explained(got)
+    assert why["status"] == "failed" and why["stopped"] == "press_not_taken" and why["questions"] == 2
+    assert why["error_type"] == "KeyError" and why["error_at"] == "web_act._press:1830" and "Main menu" not in repr(why)
+    assert nav.explained({}) == {"status": "", "stopped": "", "questions": 0}
+
+
+def test_a_press_by_one_named_pattern_is_judged_exactly_as_any_press(nav):
+    class Real(Page):
+        def press_by(self, element, pattern, text=""):
+            self.done.append((element.name, pattern, text))
+            return SimpleNamespace(ok=True)
+    # a part that presses nothing: not even a harmless one, by any pattern
+    guard = guard_of(nav, FakeWin())
+    with pytest.raises(nav.Stop, match="a part that presses nothing"):
+        nav.NoPress(Real(), guard).press_by(thing("button", "Show more"), "Invoke")
+    guard = acting(nav)
+    page = Real()
+    reads = nav.NoPress(page, guard)
+    assert reads.press_by(thing("button", "Main menu"), "ExpandCollapse").ok
+    assert page.done == [("Main menu", "ExpandCollapse", "")] and guard.pressed == ["menu"]  # by that pattern, once
+    for role, name in (("button", "Buy now"), ("button", "Accept all"), ("link", "Show more"), ("checkbox", "Remember me")):
+        guard = acting(nav)
+        page = Real()
+        with pytest.raises(nav.Stop):
+            nav.NoPress(page, guard).press_by(thing(role, name), "Invoke")
+        assert page.done == [] and guard.refused == 1 and guard.pressed == []
+    guard = acting(nav, around=None)  # what the page holds was not read: nothing is pressed
+    with pytest.raises(nav.Stop, match="could not be read"):
+        nav.NoPress(Real(), guard).press_by(thing("button", "Main menu"), "ExpandCollapse")
+
+
+@pytest.mark.usefixtures("press_and_type_off")
+def test_the_check_switches_pressing_and_typing_on_for_its_own_run_only_and_puts_it_back(nav):
+    from voxling.core import features
+    from voxling.skills import web_act
+    from voxling.skills.base import REGISTRY
+
+    web_act.switch(False)
+    assert not web_act.switched_on() and "web.press" not in REGISTRY and web_act.TRACE is False
+    was = nav.for_this_run(False)  # without the flag: it only asks for what was measured
+    assert was == (False, False) and not web_act.switched_on() and web_act.TRACE is True and "web.press" not in REGISTRY
+    nav.as_it_was(was)
+    assert web_act.TRACE is False
+    was = nav.for_this_run(True)
+    assert web_act.switched_on() and {"web.press", "web.type"} <= set(REGISTRY) and web_act.TRACE is True
+    nav.as_it_was(was)
+    assert not web_act.switched_on() and not features.WEB_PRESS_AND_TYPE and web_act.TRACE is False
+    assert "web.press" not in REGISTRY and "web.type" not in REGISTRY
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "open(" not in source.split("def for_this_run")[1].split("def left_out")[0]  # nothing is written anywhere
+    assert nav.main(["--only", "press", "--with-press-and-type"]) == 0  # without --real: it only says what it would do
+    assert not web_act.switched_on()
+
+
+def test_the_probe_reads_what_the_controls_are_and_presses_and_types_nothing(nav, monkeypatch):
+    import asyncio
+
+    from tests.test_web_act import Fake, reading_page
+    from voxling.skills import web_act
+
+    page = reading_page()
+    page.hwnd = OURS
+    fake = Fake(page)
+    monkeypatch.setattr(web_act, "HANDS", lambda: fake)
+    guard = acting(nav, around=None)
+    check = a_check(nav, guard)
+    part = asyncio.run(check.probe())
+    assert part["state"] == "passed" and [w["window"]["width"] for w in part["widths"]] == [1920, 1000]
+    assert fake.acts == [] and fake.presses == [] and fake.sent == [] and page.pressed == []  # it read; it did nothing
+    assert guard.pressed == [] and guard.typed == 0 and guard.posted == [] and guard.refused == 0 and not guard.acting
+    wide = part["widths"][0]
+    menu, toc, more = wide["controls"]
+    assert menu == {"control": 1, "on_the_page": True, "kind": "button", "how_many_fit": 1, "in_view": True, "enabled": True,
+                    "class": "menu", "runs_without_a_question": True, "form_state_counts": False,
+                    "form_state_elsewhere": 2, "take_an_answer": 0, "offers": ["ExpandCollapse", "LegacyIAccessible"],
+                    "says": {"expanded": "closed"}, "would_be_pressed_by": "ExpandCollapse",
+                    "inside": ["navigation", "banner"], "is": menu["is"]}
+    assert toc == {"control": 2, "on_the_page": False} and more["class"] == "expand" and more["inside"] == ["main"]
+    box = wide["search_box"]
+    assert box["judged_a_search_box"] is True and box["class"] == "search" and box["runs_without_a_question"] is True
+    assert box["inside"] == ["form", "search", "banner"] and box["never_typed_into"] is False and box["has_the_keys_now"] is False
+    assert wide["page_holds"]["holds_an_answer"] == "an option is chosen"  # the page as a whole: the check's own, stricter rule
+    for thing_ in page.things:  # kinds, counts and Voxling's own words: not one name of the page
+        assert thing_.name not in repr(part) or thing_.name in nav.PRESS, thing_.name
+    # a window that is not the check's, or a page that cannot be read: said, and still nothing is touched
+    page.hwnd = THEIRS
+    part = asyncio.run(check.probe())
+    assert part["state"] == "failed" and all(not w["read"] for w in part["widths"]) and fake.acts == []
+
+
+def test_a_failed_press_and_a_failed_search_say_where_they_stopped_and_what_was_measured(nav):
+    import asyncio
+
+    guard = acting(nav)
+    check = a_check(nav, guard)
+    check.look_around = lambda: {"read": True, "take_an_answer": 0, "hold_text": 0, "holds_an_answer": "", "search_box": True}
+    waited: list[int] = []
+    check.page = WIKI
+    check.wait_for = lambda fits: waited.append(1) or WIKI
+    trace = {"offered": ["ExpandCollapse"], "chosen": "ExpandCollapse", "used": "ExpandCollapse", "looks": 5,
+             "a line of the page": "Whatever a page says, it is not short and plain; this is not kept."}
+
+    class Runner:
+        async def call(self, name, args, mode, confirm):
+            if name == "web.press" and args["text"] == nav.PRESS[0]:
+                return {"ok": False, "status": "failed", "data": {"stopped": "control_not_found"}}
+            if name == "web.press":
+                return {"ok": False, "status": "failed", "verified": False,
+                        "data": {"pressed": True, "class": "menu", "role": "button", "via": "its own expand action",
+                                 "changed": [], "stopped": "nothing_changed", "trace": trace, "control": "A name of the page"}}
+            return {"ok": False, "status": "failed", "data": {"class": "search", "stopped": "focus_did_not_reach_the_field",
+                                                              "field": "A name of the page", "trace": trace}}
+    check.runner = Runner()
+    part = asyncio.run(check.press())
+    assert part["state"] == "failed" and part["stopped"] == "nothing_changed" and part["questions"] == 0
+    assert part["calls"] == [{"control": 1, "status": "failed", "stopped": "control_not_found", "questions": 0},
+                             {"control": 2, "status": "failed", "stopped": "nothing_changed", "questions": 0}]
+    assert part["trace"]["chosen"] == "ExpandCollapse" and part["trace"]["a line of the page"] == "(left out)"
+    assert "A name of the page" not in repr(part)
+    typed = asyncio.run(check.type_and_search())
+    assert typed["state"] == "failed" and typed["stopped"] == "focus_did_not_reach_the_field" and typed["asked_first"] is False
+    assert typed["why"] == "the skill stopped at: focus_did_not_reach_the_field" and waited == []  # nothing was sent: no wait
+    assert "A name of the page" not in repr(typed) and typed["trace"]["looks"] == 5
+
+    class Broken:  # a control that was found and whose own action did not go through: the part fails, with the reason
+        async def call(self, name, args, mode, confirm):
+            return {"ok": False, "status": "failed", "data": {"stopped": "press_not_taken", "class": "menu", "trace": trace}}
+    check.runner = Broken()
+    part = asyncio.run(check.press())
+    assert part["state"] == "failed" and part["stopped"] == "press_not_taken" and part["tried"] == 1
+    assert part["why"] == "the control did not take a press by its own action"
+
+    class Asks:  # a question that the runner raised, however the call then ended
+        async def call(self, name, args, mode, confirm):
+            assert await confirm({"kind": "privacy"}) is False
+            return {"ok": False, "status": "failed", "data": {}}
+    check.runner = Asks()
+    typed = asyncio.run(check.type_and_search())
+    assert typed["asked_first"] is True and typed["questions"] == 1 and typed["state"] == "failed"

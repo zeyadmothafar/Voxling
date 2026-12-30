@@ -13,6 +13,86 @@ updated.
 
 ---
 
+## 2026-12-30: Pressing and typing on a real page: one way per press, every stop says why, and a check that explains itself
+Status: **Parked, switched off.** In the code and tested with made-up pages only, on the branch
+`claude/web-navigation-0df22f`. Never proven in a real browser. Read this first if you pick it up:
+
+- **The direction changed (30 Dec 2026).** The owner decided that pressing and typing on web pages is done by the on-screen
+  worker (the screen model with a real click), made fast and reliable with the page's own structure, and not by a second
+  pressing engine. `web.press` and `web.type` stay switched off (`core/features.py`). What is below is kept because the reading
+  half of it is what the worker now uses, and so that nobody starts this route again without knowing where it stopped.
+- **What the browser's structure (UI Automation) told us, measured in a real Chrome on a long encyclopedia article:** the
+  whole page in well under a second (560 links, 8 buttons, 1 field, 8 radio buttons at full width); each thing's kind, name,
+  on/off state, place on the screen and whether it is in view; the page's scroll place, and scrolling by it (one screen in
+  0.7 to 1.3 s, top and bottom in under a second, a part of the page by its heading in 1.4 s, all checked). The parts of a
+  page a thing stands in (form, search, dialog, navigation, side panel, head, foot) are read from the same tree, tested here
+  with a made-up tree and with Voxling's own test window only.
+- **What it did not do, measured in the same run:** a press of that site's menu button by the control's own action was
+  accepted without an error and nothing on the page changed in 5.5 s; the site search was not typed and the result did not
+  say why. This entry's changes are the attempt to fix and to explain that; **no real run has been made with them**.
+- **What it cannot tell at all:** whether a press sends something (a page's form does not say whether it reads or sends, nor
+  where to); which form a loose field belongs to; what a link's or a button's script does; whether an action that was accepted
+  was carried out. So every "this press is harmless" here rests on the control's words and on where it stands, and three
+  independent reviews each found a serious way around that. A fourth review is needed before any of it is switched on.
+- **Open against this route (third review, not fixed here, by decision):** a contact form is sent by "search this site for…"
+  when its empty field is called "Your query" (the search test accepts query, keywords, find, look up; it must need the word
+  search in the field's OWN label and ask when the same form holds another filled field); links run at once by a deny-list of
+  words, and are invoked in the page instead of opened by their address; form state the outline does not count (a toggle
+  button that is on, a selected row or tab, a slider's value, an editable group; unnamed boxes are never fetched); addresses
+  that act and still pass; bare "Ordenar", "Plus", "More" classed as harmless; a yes for one product used after the card
+  changed; protected-page words that miss longer paths; a search field inside a dialog that sends; `web.pick` press with `url`
+  or `tab` judged by the wrong browser; the user's own mail address counted as naming a site. Also open in released code:
+  `web_read.own_tabs` keeps every tab when the browser's own tab ids cannot be read (fail closed only after a real run proves
+  those ids are read), and whether `web.scroll`'s wheel fallback should look at what is under the pointer first.
+
+**Seen.** In the real Chrome run of the entry below the press of a menu button changed nothing and the site search typed
+nothing, and the check's result could not say why. The same run showed that the wide page of that very common site has display
+options with one of each chosen, in a panel of their own: under "a page that holds anything chosen makes every button ask",
+every "Show more" there would ask.
+
+**Why (as far as it can be told without a real browser).** A press went down a chain of the control's actions and moved on to
+the next one when one gave an error: a page that had carried the first out was then pressed a second time, which shuts the menu
+it had just opened. A browser gives a menu button no plain "invoke" at all. A typed value was read back at once, before the
+browser had put it in, so it looked ignored; the field was asked once, after a tenth of a second, whether it had the keys. A
+step that broke said nothing. And form state was counted page-wide, whatever part of the page it stood in.
+
+**Changed.**
+- A press uses ONE action of the control's own, chosen by what the control is (what opens for a menu or a part that opens,
+  unless the control says it has nothing to open; toggle for a checkbox; select for a radio button or a tab; otherwise invoke
+  or its default action), through a new single-action call in `win/uia.py` (`press_by`). When it fails nothing else is tried.
+  A posted click is only for a control that offers no action at all.
+- A change is also seen in what the control says of itself: open, closed, partly open.
+- Typing waits for the value to show (five short looks) and for the field to have the keys (four), reads the field back up to
+  three times, finds the site's search box again when the page put a new one in its place (only for a harmless search, the same
+  label, holding the typed text), and sends nothing, by Enter or by the search button, when the field no longer holds the text.
+- Every stop of a press or a typed value carries one word for where it stopped (`data["stopped"]`: for typing, among others,
+  `field_not_found`, `needs_yes`, `value_not_taken`, `focus_did_not_reach_the_field`, `keys_not_sent`, `read_back_differs`,
+  `not_sent`). A step that raises says the kind of error and the place in Voxling's own code, never what the error said.
+- **Form state counts when the press could send it.** Precisely: each control and each thing that holds an answer is placed by
+  the parts of the page it is inside of, as the browser marks them (form, search, dialog, navigation, side panel, head, foot,
+  main, region). State does not count for a button when it stands in a navigation or side panel, the head, the foot, a dialog
+  or the site's search that the button is not in; or when the button stands in a form, search or dialog of its own and the
+  state stands in another one. It counts in every other case: the same form, the same part, loose in the article, a page that
+  marks no parts, and whenever the browser cannot say (also when the reading runs out of time). Unnamed fields and "more than
+  Voxling reads" always count. Typing into the site's search with Enter was already judged by the field alone and is unchanged.
+- The real check (`scripts/real_checks/web_navigation.py`): `--with-press-and-type` switches the two on for the check's own
+  process only and puts it back; the check's guard judges the new single-action press exactly as any press; the result of
+  "press" and "type" holds the stop word, the number of questions, and what was measured (which actions the control offers,
+  which one was used and how it ended, counts by kind before and after, what the control says of itself); a new part "probe"
+  presses and types nothing and reads, at two window widths, what each of the check's controls and the search box are. All of
+  it passes a filter that keeps numbers and short plain words only, so no text of a page can be in it.
+
+**Tests.** `test_real_run_2_...` in `tests/test_web_act.py`: one action per press and never a second one; a menu that only says
+it is open; every stop has its word; a broken step; the parts of a page read from a made-up tree (and "cannot tell" is not "in
+none"); form state in both directions (choices in a side panel and text in the site's search do not make a menu, "Show more" or
+"Next" ask; text in the same form, loose in the article, where it cannot be told, and on a page with no parts still asks; a form
+with a "Search" button still asks; "Next" beside a field still asks); a value that shows late; a search box replaced when it
+takes the focus. In `tests/test_real_check_web_navigation.py`: the filter, the guarded single-action press, the switch that is
+put back, the probe that touches nothing, and a failed press and search that say where they stopped.
+
+**Still open.** The proof itself: the check has to pass in a real Chrome before the switch is turned on in a release.
+`uia._act_invoke` (used by other skills) still goes on to a second action after some errors; it is listed as a follow-up.
+
 ## 2026-12-30: On a real page, scrolling passed and pressing and typing failed; pressing and typing are switched off
 Status: Fixed, on the branch `claude/web-navigation-0df22f`, on top of the entry below. Tested with made-up pages standing in
 for the browser. Scrolling is proven in a real Chrome; the change to "scroll to a part" below is not yet (the next run of the

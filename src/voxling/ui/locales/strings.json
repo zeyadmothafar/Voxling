@@ -310,7 +310,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1913, src/voxling/skills/runner.py:1931, src/voxling/skills/web_act.py:92",
+    "where": "src/voxling/brain/executor.py:407, src/voxling/brain/executor.py:624, src/voxling/brain/executor.py:1256, src/voxling/brain/executor.py:656, src/voxling/skills/runner.py:1913, src/voxling/skills/runner.py:1931, src/voxling/skills/web_act.py:102",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -8198,67 +8198,67 @@
   },
   {
     "text": "Voxling pressed it, but nothing on the page changed.",
-    "where": "src/voxling/skills/web_act.py:82",
+    "where": "src/voxling/skills/web_act.py:92",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling could not scroll this page.",
-    "where": "src/voxling/skills/web_act.py:83",
+    "where": "src/voxling/skills/web_act.py:93",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling found no such scrolling part on the page.",
-    "where": "src/voxling/skills/web_act.py:84",
+    "where": "src/voxling/skills/web_act.py:94",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling found no such field on the page.",
-    "where": "src/voxling/skills/web_act.py:85",
+    "where": "src/voxling/skills/web_act.py:95",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling could not put the text into that field.",
-    "where": "src/voxling/skills/web_act.py:86",
+    "where": "src/voxling/skills/web_act.py:96",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling does not type passwords, codes or card numbers. Please type that yourself.",
-    "where": "src/voxling/skills/web_act.py:87",
+    "where": "src/voxling/skills/web_act.py:97",
     "note": "why a step was not done"
   },
   {
     "text": "Voxling closes a cookie banner only when you ask it to.",
-    "where": "src/voxling/skills/web_act.py:88",
+    "where": "src/voxling/skills/web_act.py:98",
     "note": "why a step was not done"
   },
   {
     "text": "Voxling found no cookie banner with a choice to refuse.",
-    "where": "src/voxling/skills/web_act.py:89",
+    "where": "src/voxling/skills/web_act.py:99",
     "note": "why a step did not work"
   },
   {
     "text": "The page changed while Voxling waited, so nothing was pressed.",
-    "where": "src/voxling/skills/web_act.py:90",
+    "where": "src/voxling/skills/web_act.py:100",
     "note": "why a step was not done"
   },
   {
     "text": "That control cannot be used on the page right now.",
-    "where": "src/voxling/skills/web_act.py:91",
+    "where": "src/voxling/skills/web_act.py:101",
     "note": "why a step did not work"
   },
   {
     "text": "Something on the page covers that control, so Voxling did not click it.",
-    "where": "src/voxling/skills/web_act.py:93",
+    "where": "src/voxling/skills/web_act.py:103",
     "note": "why a step was not done"
   },
   {
     "text": "A Ctrl, Shift, Alt or Windows key is held down, so Voxling did not click or press Enter.",
-    "where": "src/voxling/skills/web_act.py:95",
+    "where": "src/voxling/skills/web_act.py:105",
     "note": "why a step was not done"
   },
   {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:2008, src/voxling/skills/web_act.py:2176, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
+    "where": "src/voxling/skills/web_act.py:2320, src/voxling/skills/web_act.py:2488, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
   },
   {
     "text": "Voxling found nothing like that on the page.",

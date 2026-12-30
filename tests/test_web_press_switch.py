@@ -237,4 +237,7 @@ def test_the_real_check_leaves_press_and_type_out_while_they_are_switched_off(na
     source = (ROOT / "scripts" / "real_checks" / "web_navigation.py").read_text(encoding="utf-8")
     assert "left_out(name, web_act.switched_on()) or await parts[name]()" in source  # before anything opens for it
     workflow = (ROOT / ".github" / "workflows" / "real-web-check.yml").read_text(encoding="utf-8")
-    assert '-eq "not switched on"' in workflow and "--only scroll,section,press,type" in workflow
+    assert '-eq "not switched on"' in workflow
+    # the check on GitHub is where the two are proven: switched on for its own process only, by the check's own flag
+    assert workflow.count("--only scroll,section,probe,press,type --with-press-and-type") == 2
+    assert "web_act.switch(True)" in source and "WEB_PRESS_AND_TYPE" not in source  # never the release's own switch

@@ -72,8 +72,10 @@ questions. A button, a tab, a checkbox or a field of a page is worked on the scr
 `web.press` and `web.type` are written and tested with made-up pages, but they are **not switched on**
 (`core/features.py`, `WEB_PRESS_AND_TYPE = False`): on the first real page, in a real Chrome, a press was not seen to change
 anything and the site's search was not typed. While the switch is off the two skills are not registered: no name reaches them,
-and nothing the model reads names them. The switch is a constant in the code, not a setting. What follows is the rule they
-follow once they are switched on.
+and nothing the model reads names them. The switch is a constant in the code, not a setting. The one place that switches them
+on is the real-browser check on GitHub (`scripts/real_checks/web_navigation.py --with-press-and-type`), for its own run, in its
+own process, on its own window: that is where they are proven before a release has them. What follows is the rule they follow
+once they are switched on.
 
 **Navigating and reading run at once; anything that changes something asks.** That one sentence is the whole rule for
 `web.press`, `web.type` and the press of `web.pick` (which then is `web.press`: one judgement, in `skills/web_safe.py`, made
@@ -83,12 +85,31 @@ before anything happens). What runs without a question is this and nothing else:
 | --- | --- | --- |
 | Scrolling (`web.scroll`) | always: it reads and moves the page, and sends nothing | |
 | Opening a link | its own words are not sensitive; the address is the one the page gives for that very link (never a neighbour's); the address passes `web_go._may_open`; and the address does not act (no sign-out, delete, buy, merge, restart, upgrade, unsubscribe, download and the like in its path, its query keys and values, or its `#` part) | asks |
-| Pressing a button (or a tab) | its WHOLE name is a listed harmless phrase for: show more or less, read more, load more, see all, expand, collapse, open a menu, the next or previous page of a list, a sort order ("Sort by", "Order by"), a tab of the page; the page's address is known and the page is not protected; and the page holds no form state | asks |
+| Pressing a button (or a tab) | its WHOLE name is a listed harmless phrase for: show more or less, read more, load more, see all, expand, collapse, open a menu, the next or previous page of a list, a sort order ("Sort by", "Order by"), a tab of the page; the page's address is known and the page is not protected; and the page holds no form state that the press could send | asks |
 | Typing into the site's own search box, with or without Enter | the field's OWN label is wholly search words plus listed things ("Search", "Search products", "Search Wikipedia" on wikipedia.org; not "Search people to invite", "Search contacts", "Find an account to transfer to"); the page is not protected; text that holds a person's details asks unless the user named the site by its registered name | asks |
 
 **Form state** is any of: a field that holds text, or whose text cannot be read; a ticked box; a chosen option; a list with a
-choice; a field without a name; more on the page than Voxling reads. A page that holds any of it makes every button ask, because
-any button of a page may send what the page holds. (A link still only opens a page.)
+choice; a field without a name; more on the page than Voxling reads. A button asks when the page holds any of it **that the
+press could send**, because a button may send what stands with it. (A link still only opens a page.)
+
+**What a press could send** follows the parts the page itself marks, as the browser gives them: forms, the site's search,
+dialogs, navigation and side panels, the page's head and foot. Form state does NOT count for a button when
+
+- it stands in a panel the button is not in: a navigation or side panel, the head, the foot, a dialog, the site's search. (So
+  the display options of a reading site, with one of each chosen in their own panel, do not make "Show more" in the article
+  ask; and what the search box holds does not either.)
+- or the button stands inside a form, a search or a dialog of its own, and the state stands inside another one.
+
+It counts in every other case: in the same form or the same part as the button; loose in the article, in no form at all (a
+page may tie such a field to any form); on a page that marks no parts; and wherever the browser cannot say where the button or
+the state stands. Unnamed fields and "more than Voxling reads" always count. So a form of fields with a button called "Search"
+still asks, and so does "Next" beside a field that takes an answer. Typing into the site's own search box and pressing Enter
+sends that search form only, and is judged by the field alone, as before.
+
+**One press, one way.** A control is pressed by ONE action of its own, chosen by what it is: what opens for a menu or a part
+that opens (unless the control says it has nothing to open), toggle for a checkbox, select for a radio button or a tab,
+otherwise invoke or its default action. When that one fails, no other is tried: a page that had carried the first out would be
+pressed twice. A posted click is only for a control that offers no action at all.
 
 **A protected page** is a checkout, basket, order, payment, transfer, subscription, sign-in, account, settings, security, mail,
 dashboard or admin page, by its address (path, `#` part and the value of `route=`, `page=` or `view=`; in English, Arabic,

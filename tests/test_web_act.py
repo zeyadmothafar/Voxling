@@ -63,6 +63,13 @@ class Thing:
     top: int = 0  # ... and how far it is scrolled
     typed_only: bool = False  # a field that takes only what is typed in it
     hidden: bool = False
+    # The parts of the page it is inside of, nearest first: (kind, a name for that part). None: it cannot be told.
+    within: tuple[tuple[str, str], ...] | None = ()
+    opened: str = ""  # what it says of itself where it opens something: "closed", "open", "leaf"; "": nothing
+    fails: str = ""  # a press of it: "refused" (it gives an error and does nothing), "after" (it does it, then errors)
+    late: int = 0  # a field: how many readings after text went in still show what it held before
+    was: str | None = None
+    on_focus: Callable[["Page", "Thing"], None] | None = None  # what the page does when it takes the focus
 
 
 class Page:
@@ -126,6 +133,9 @@ class Fake:
         self.acts: list[tuple[str, str]] = []  # (the thing, the action of its own that was used)
         self.reads = 0
         self.before_read: Callable[[], None] | None = None
+        self.presses: list[tuple[str, str]] = []  # (the thing, the ONE pattern it was pressed by)
+        self.last: tuple[str, int] = ("", 0)
+        self.parts_asked = 0
         self.heading_places = True  # the browser says where a heading stands
         self.heading_scrolls = True  # and a heading can be scrolled to by itself
 
@@ -276,10 +286,12 @@ class Fake:
         self.acts.append((t.name, action))
         if action == "focus":
             self.page.focus = t
+            if t.on_focus is not None:
+                t.on_focus(self.page, t)
         elif action == "set_value":
             if t.typed_only:
                 return ActionResult(False, error="failed", detail="it takes only typing")
-            t.value = text
+            t.was, t.value = t.value, text
         else:
             self.page.do(t)
         return ActionResult(True, "uia-" + action)
@@ -309,7 +321,47 @@ class Fake:
     def patterns(self, item: Any) -> list[str]:
         how = item.ref.how if item.ref.how is not None else USUAL.get(item.ref.role, ())
         return [{"expand": "ExpandCollapse", "invoke": "Invoke", "toggle": "Toggle", "select": "SelectionItem",
-                 "set_value": "Value", "focus": "Focus"}[a] for a in how]
+                 "set_value": "Value", "focus": "Focus", "default": "LegacyIAccessible"}[a] for a in how]
+
+    def press(self, item: Any, pattern: str, state: str = "") -> ActionResult:
+        """One press by one pattern, as the real one does it: no other pattern is tried."""
+        t: Thing = item.ref
+        action = {"Invoke": "invoke", "LegacyIAccessible": "default", "Toggle": "toggle", "SelectionItem": "select",
+                  "ExpandCollapse": "expand"}[pattern]
+        self.presses.append((t.name, pattern))
+        self.last = (pattern, 0)
+        if not t.enabled:
+            return ActionResult(False, error="element_disabled", detail="it is disabled")
+        if pattern not in self.patterns(item):
+            return ActionResult(False, error="needs_drive", detail="it offers no such action")
+        if t.fails == "refused":
+            self.last = (pattern, 0x80004005)
+            return ActionResult(False, error="failed", detail="the page refused it")
+        self.acts.append((t.name, action))
+        self.page.do(t)
+        if t.fails == "after":
+            self.last = (pattern, 0x80004005)
+            return ActionResult(False, error="failed", sent=True, detail="it gave an error, but it may have worked")
+        return ActionResult(True, "uia-" + action)
+
+    def went(self, item: Any) -> tuple[str, int]:
+        return self.last
+
+    def states(self, item: Any) -> dict[str, str]:
+        t: Thing = item.ref
+        out = {}
+        if t.opened:
+            out["expanded"] = t.opened
+        if t.role == "checkbox" and t.state:
+            out["toggle"] = t.state
+        return out
+
+    def facts(self, item: Any) -> dict[str, Any]:
+        return {"patterns": self.patterns(item), "control_type": 50000, "aria_role": item.ref.role}
+
+    def parts(self, items: list[Any]) -> list[Any]:
+        self.parts_asked += 1
+        return [None if i.ref.within is None else [(kind, (key,)) for kind, key in i.ref.within] for i in items]
 
     def parents(self, item: Any):
         return None if item.ref.parents is None else list(item.ref.parents)
@@ -324,7 +376,11 @@ class Fake:
         return item.ref.of is holder.ref
 
     def value(self, item: Any):
-        return item.ref.value
+        t: Thing = item.ref
+        if t.late > 0 and t.was is not None:
+            t.late -= 1
+            return t.was
+        return t.value
 
     def reaches(self, hwnd: int, item: Any) -> bool:
         return hwnd == self.page.hwnd and self.page.focus is item.ref and not self.page.bar
@@ -3101,3 +3157,375 @@ def test_round2_a_a_tab_of_the_page_is_never_taken_for_a_tab_of_the_browser():
 
     for source in (inspect.getsource(web_links.from_browser), inspect.getsource(video._select_youtube_tab)):
         assert "own_tabs(" in source
+
+
+# =========================================================================== the second real run (30 Dec 2026)
+#
+# On a real page in a real Chrome the press of a menu button changed nothing and the search typed nothing, and the
+# result did not say why. Since then: a press goes by ONE pattern of the control's own and never by a second; a
+# change shows in what the control says of itself as well as in what the page lists; every stop has a one-word
+# code; form state counts only where the press could send it. The tests below build the made-up pages for each.
+
+
+def reading_page() -> Page:
+    """An article as a large encyclopedia lays it out in a wide window: a head with a menu button and the site's
+    search, a side panel of display options with one of each chosen, and the article."""
+    page = Page("https://en.example.org/wiki/Lighthouse", "Lighthouse - Example Encyclopedia", height=3000)
+    head = (("navigation", "site"), ("banner", "head"))
+    menu = page.add("button", "Main menu", 10, w=40, how=("expand", "default"), within=head, opened="closed")
+    menu.press = lambda p: (setattr(menu, "opened", "open"), p.add("link", "Random article", 60, address=p.url + "?r"))[0]
+    found = (("form", "search form"), ("search", "search"), ("banner", "head"))
+
+    def results(p: Page, text: str) -> None:
+        p.url = "https://en.example.org/w/index.php?search=" + text.replace(" ", "+")
+        p.title = f"{text} - Search results"
+    page.add("field", "Search Example Encyclopedia", 10, x=400, aid="searchInput", within=found, enter=results)
+    page.add("button", "Search", 10, x=720, w=80, within=found,
+             press=lambda p: results(p, p.things[1].value or ""))
+    looks = (("form", "appearance"), ("navigation", "appearance"), ("main", "content"))
+    for n, name in enumerate(["Small", "Standard", "Large", "Automatic", "Light", "Dark"]):
+        page.add("radio", name, 200 + 30 * n, x=1000, w=120, within=looks, state="on" if n in (1, 3) else "off")
+    page.add("text", "Lighthouse", 120, h=40, heading=1, within=(("main", "content"),))
+    page.add("text", "A made-up line about lighthouses.", 180, h=20, within=(("main", "content"),))
+    page.add("button", "Show more", 400, within=(("main", "content"),),
+             press=lambda p: p.add("text", "More made-up lines.", 420, h=20))
+    page.add("button", "Next", 460, within=(("main", "content"),), press=lambda p: setattr(p, "url", p.url + "?page=2"))
+    return page
+
+
+@pytest.mark.parametrize("role,cls,offered,says,pattern", [
+    # a menu button in a browser: it has no Invoke at all, and it opens by the pattern that opens
+    ("button", "menu", ["ExpandCollapse", "LegacyIAccessible"], {"expanded": "closed"}, "ExpandCollapse"),
+    ("button", "expand", ["ExpandCollapse", "LegacyIAccessible"], {"expanded": "open"}, "ExpandCollapse"),
+    # one that says it has nothing to open is not asked to open: its default action
+    ("button", "menu", ["ExpandCollapse", "LegacyIAccessible"], {"expanded": "leaf"}, "LegacyIAccessible"),
+    ("button", "menu", ["Toggle", "LegacyIAccessible"], {"toggle": "off"}, "Toggle"),
+    ("button", "expand", ["Invoke", "LegacyIAccessible"], {}, "Invoke"),
+    # a button that is not about opening something: what a press of it is, first
+    ("button", "pay", ["Invoke", "ExpandCollapse", "LegacyIAccessible"], {"expanded": "closed"}, "Invoke"),
+    ("button", "", ["LegacyIAccessible"], {}, "LegacyIAccessible"),
+    ("checkbox", "", ["Toggle", "Invoke", "LegacyIAccessible"], {}, "Toggle"),
+    ("radio", "", ["SelectionItem", "Invoke"], {}, "SelectionItem"), ("tab", "tab", ["SelectionItem"], {}, "SelectionItem"),
+    ("combobox", "", ["ExpandCollapse", "Value"], {}, "ExpandCollapse"),
+    ("button", "menu", [], {}, ""), ("button", "menu", ["Value"], {}, "")])  # no action of its own
+def test_real_run_2_a_control_is_pressed_by_the_one_pattern_that_fits_it(role, cls, offered, says, pattern):
+    assert web_act._way(role, cls, offered, says) == pattern
+
+
+@pytest.mark.parametrize("fails,pressed,ok,code", [("refused", [], False, "press_not_taken"),
+                                                   ("after", ["Main menu"], True, "")])
+def test_real_run_2_a_press_that_failed_is_never_tried_a_second_way(monkeypatch, fails, pressed, ok, code):
+    """The menu button offers two ways. When the first gives an error, the second is not tried: a page that had
+    carried the first out would get a second press, which shuts the menu it had just opened."""
+    page = reading_page()
+    for thing in page.things:
+        if thing.role == "radio":
+            thing.state = "off"
+    page.things[0].fails = fails
+    fake = show(monkeypatch, page)
+    out = run("web.press", {"text": "Main menu"})
+    assert fake.presses == [("Main menu", "ExpandCollapse")] and page.pressed == pressed  # one pattern, one press
+    assert out.ok is ok and out.data.get("stopped", "") == code and fake.sent == []  # and never a click instead
+    if not ok:
+        assert out.error == web_go.NOT_BY_STRUCTURE and "screen_job" in out.summary
+
+
+def test_real_run_2_a_menu_that_only_says_it_is_open_now_has_changed(monkeypatch):
+    """Its lines were on the page all along, so what the page lists is the same; the control itself says it."""
+    page = Page("https://en.example.org/wiki/Lighthouse", "Lighthouse - Example Encyclopedia", height=900)
+    menu = page.add("button", "Main menu", 10, w=40, how=("expand",), opened="closed")
+    menu.press = lambda p: setattr(menu, "opened", "open")
+    page.add("text", "A made-up line about lighthouses.", 180, h=20)
+    show(monkeypatch, page)
+    out = run("web.press", {"text": "Main menu"})
+    assert out.ok and out.verified is True and out.data["changed"] == ["the control now says it is open"]
+    menu.press = lambda p: None  # and one that says nothing new, on a page that shows nothing new: said honestly
+    out = run("web.press", {"text": "Main menu"})
+    assert not out.ok and out.verified is False and out.data["stopped"] == "nothing_changed"
+
+
+def test_real_run_2_while_tracing_a_press_says_what_it_measured_and_no_word_of_the_page(monkeypatch):
+    page = reading_page()
+    for thing in page.things:
+        if thing.role == "radio":
+            thing.state = "off"
+    show(monkeypatch, page)
+    assert "trace" not in run("web.press", {"text": "Main menu"}).data  # only the real check asks for it
+    page.things[0].opened = "closed"
+    monkeypatch.setattr(web_act, "TRACE", True)
+    trace = run("web.press", {"text": "Main menu"}).data["trace"]
+    assert trace["offered"] == ["ExpandCollapse", "LegacyIAccessible"] and trace["chosen"] == trace["used"] == "ExpandCollapse"
+    assert trace["ok"] is True and trace["sent_before_error"] is False and trace["ended"] == "" and trace["looks"] == 1
+    assert trace["before"]["by_kind"]["link"] + 1 == trace["after"]["by_kind"]["link"]
+    assert trace["before"]["control_says"] == {"expanded": "closed"} and trace["after"]["control_says"] == {"expanded": "open"}
+    assert {"says", "count", "names"} <= set(trace["differs"]) and trace["form_state"] == {
+        "counts": False, "elsewhere": 0, "take_an_answer": 0}
+    for thing in page.things:  # numbers, kinds and Voxling's own words: nothing the page says
+        assert thing.name not in repr(trace), thing.name
+    page.things[0].fails = "refused"
+    failed = run("web.press", {"text": "Main menu"}).data
+    assert failed["stopped"] == "press_not_taken" and failed["trace"]["ended"] == "80004005" and failed["trace"]["ok"] is False
+
+
+def test_real_run_2_every_stop_of_a_press_or_a_typed_value_says_where_it_stopped(monkeypatch):
+    def stopped(page: Page | None, name: str, args: dict[str, Any], **kw: Any) -> str:
+        show(monkeypatch, page, **kw)
+        out = run(name, args)
+        assert not out.ok, (name, args)
+        return out.data.get("stopped", "")
+    assert stopped(None, "web.press", {"text": "More"}) == stopped(None, "web.type", {"field": "search", "text": "tea"}) == "no_page"
+    canvas = Page("https://maps.example.com/", "Example Maps", height=800)
+    assert stopped(canvas, "web.press", {"text": "Zoom in"}) == "page_gives_nothing"
+    assert stopped(shop(), "web.press", {"text": "A control the page does not have"}) == "control_not_found"
+    assert stopped(shop(), "web.press", {"text": "Details", "nth": 9}) == "control_not_picked"
+    assert stopped(shop(), "web.press", {}) == "no_control_named"
+    assert stopped(shop(), "web.press", {"text": "Add to cart"}) == "needs_yes"  # called around the runner: nobody to ask
+    assert stopped(shop(), "web.press", {"text": "Decorative"}) in ("nothing_changed", "needs_yes")
+    page = shop()
+    next(t for t in page.things if t.name == "Show more").enabled = False
+    assert stopped(page, "web.press", {"text": "Show more"}) == "disabled"
+    wall = Page("https://accounts.example.com/signin", "Sign in - Example", height=800)
+    wall.add("field", "Email", 200)
+    assert stopped(wall, "web.type", {"field": "Email", "text": "reader@example.com"}) == "wall"
+    assert stopped(search_site(), "web.type", {"field": "a field the page does not have", "text": "tea"}) == "field_not_found"
+    assert stopped(search_site(), "web.type", {"field": "", "text": "tea"}) == "no_field_named"
+    assert stopped(search_site(), "web.type", {"field": "password", "text": "made-up"}) == "secret"
+    page = search_site()
+    page.things[1].enabled = False
+    assert stopped(page, "web.type", {"field": "search", "text": "tea"}) == "disabled"
+    page = search_site()
+    page.things[1].typed_only, page.things[1].how = True, ("set_value",)  # no value of its own, and no focus
+    assert stopped(page, "web.type", {"field": "search", "text": "tea"}) == "focus_did_not_reach_the_field"
+    page = search_site()
+    page.things[1].typed_only = True
+    show(monkeypatch, page)
+    monkeypatch.setattr(Fake, "write", lambda self, hwnd, text, over: False)
+    out = run("web.type", {"field": "search", "text": "tea"})
+    assert not out.ok and out.data["stopped"] == "keys_not_sent"
+    monkeypatch.undo()
+    page = search_site()
+    page.things[1].late = 99  # it goes on showing what it held before
+    page.things[1].value = "old words"
+    assert stopped(page, "web.type", {"field": "search", "text": "tea"}) == "read_back_differs"
+    page = search_site()
+    page.things[1].how, page.things[2].how = ("set_value",), ()  # neither Enter nor a button can send it
+    assert stopped(page, "web.type", {"field": "search", "text": "tea", "submit": True}) == "not_sent"
+    page = search_site()
+    page.things[1].enter = None  # sent, and the page stays as it is
+    assert stopped(page, "web.type", {"field": "search", "text": "tea", "submit": True}) == "nothing_changed"
+    page = form_page()
+    assert stopped(page, "web.type", {"field": "email", "text": "reader@example.com", "submit": True}) == "needs_yes"
+
+
+def test_real_run_2_switched_off_is_a_stop_with_its_own_word():
+    web_act.switch(False)  # (the fixture of this file puts it back as it was)
+    for name, args in (("press", {"text": "More"}), ("type", {"field": "search", "text": "tea"})):
+        out = getattr(web_act, "_" + name)(dict(args), ctx())
+        assert not out.ok and out.data == {"stopped": "not_switched_on"}
+
+
+def test_real_run_2_a_step_that_breaks_says_what_kind_of_error_and_where_in_voxlings_own_code(monkeypatch):
+    page = shop()
+    show(monkeypatch, page)
+
+    def broken(*args: Any, **kw: Any) -> Any:
+        raise KeyError("a made-up line of the page")
+    monkeypatch.setattr(web_act, "_classify", broken)
+    out, asker = through_runner("web.press", {"text": "Show more"})
+    assert not out["ok"] and asker.requests == [] and page.pressed == []
+    data = out["data"]
+    assert data["stopped"] == "error" and data["error_type"] == "KeyError" and re.fullmatch(r"web_act\._\w+:\d+", data["error_at"])
+    assert "made-up" not in repr(data)  # the kind of error and the place: never what the error said
+    monkeypatch.setattr(web_act, "_classify", lambda hands, live, item: (web_safe.Verdict(web_safe.EXPAND, "x"), web_act.Around()))
+    monkeypatch.setattr(web_act, "_mark", broken)
+    out, _asker = through_runner("web.press", {"text": "Show more"})
+    assert out["data"]["stopped"] == "error" and out["data"]["error_at"].startswith("web_act._press:")
+
+
+# ---- form state counts where the press could send it
+
+
+SITE, HEAD, MAIN = ("navigation", "site"), ("banner", "head"), ("main", "content")
+
+
+@pytest.mark.parametrize("control,thing,sends", [
+    (None, [MAIN], True), ([MAIN], None, True), (None, None, True),  # what cannot be told counts
+    ([], [], True), ([MAIN], [], True), ([], [MAIN], True),  # a page that marks no parts, or only the article
+    ([MAIN], [MAIN], True), ([("region", "a"), MAIN], [MAIN], True),  # the same part of the page
+    ([("form", "join"), MAIN], [("form", "join"), MAIN], True),  # the same form: the first review's case
+    ([MAIN], [("form", "join"), MAIN], True),  # a button outside the form it may send (a wizard's "Next")
+    ([SITE, HEAD], [("form", "looks"), ("navigation", "looks"), MAIN], False),  # a side panel the control is not in
+    ([MAIN], [("form", "looks"), ("navigation", "looks"), MAIN], False),
+    ([MAIN], [("complementary", "side")], False), ([MAIN], [("contentinfo", "foot")], False),
+    ([MAIN], [("form", "search form"), ("search", "search"), HEAD], False),  # what the site's search holds
+    ([("navigation", "looks"), MAIN], [("form", "looks"), ("navigation", "looks"), MAIN], True),  # inside that panel
+    ([("form", "search form"), ("search", "search"), HEAD], [("form", "join"), MAIN], False),  # a form of its own
+    ([("dialog", "cookies")], [("form", "join"), MAIN], False), ([("dialog", "cookies")], [("dialog", "cookies")], True),
+    ([MAIN], [("dialog", "letter")], False),
+    ([("form", "join"), MAIN], [MAIN], True),  # a loose field beside a form: a page may tie it to that form
+    ([("dialog", "cookies")], [MAIN], True), ([SITE, HEAD], [MAIN], True)])  # ... and what the article itself holds
+def test_real_run_2_what_a_press_could_send_follows_the_pages_own_parts(control, thing, sends):
+    def keyed(parts: Any) -> Any:
+        return None if parts is None else [(kind, (name,)) for kind, name in parts]
+    assert web_act._may_send(keyed(control), keyed(thing)) is sends
+
+
+@pytest.mark.parametrize("button", ["Main menu", "Show more", "Next"])
+def test_real_run_2_a_choice_in_a_side_panel_does_not_make_every_button_ask(monkeypatch, button):
+    """The second real run: on a very common site the wide page has display options with one of each chosen, in a
+    panel of their own. A menu, "Show more" or the next page elsewhere on the page sends none of that."""
+    page = reading_page()
+    fake = show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": button})
+    assert asker.requests == [] and out["ok"] and page.pressed == [button] and fake.parts_asked >= 1
+    assert web_act._around(fake, web_act._read(fake)).state == "an option is chosen"  # the page as a whole still holds it
+    # ... and what the site's search holds is not sent by them either
+    page = reading_page()
+    page.things[1].value = "made-up words"
+    show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": button})
+    assert asker.requests == [] and out["ok"] and page.pressed == [button]
+
+
+@pytest.mark.parametrize("button", ["Show more", "Next"])
+@pytest.mark.parametrize("where", ["the same form", "the article", "cannot be told", "no parts"])
+def test_real_run_2_what_the_press_could_send_still_makes_it_ask(monkeypatch, button, where):
+    """The other direction (the reviews' findings 3 and 5): a field that holds text in the form the button stands
+    in, or loose in the same part of the page, or anywhere the browser does not say; and a page that marks no
+    parts at all."""
+    page = reading_page()
+    form = (("form", "join"), MAIN)
+    held = page.add("field", "Your comment", 430, value="made-up words", within=form if where == "the same form" else (MAIN,))
+    pressed = next(t for t in page.things if t.name == button)
+    if where == "the same form":
+        pressed.within = form
+    elif where == "cannot be told":
+        held.within = None
+    elif where == "no parts":
+        for thing in page.things:
+            thing.within = ()
+        held.value = ""  # the chosen display options alone: with no parts marked, they count as before
+    show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": button}, answer=False)
+    assert len(asker.requests) == 1 and not out["ok"] and page.pressed == []
+    pressed.within = None  # ... and so does a button whose own place cannot be told
+    held.within = (("complementary", "side"),)
+    out, asker = through_runner("web.press", {"text": button}, answer=False)
+    assert len(asker.requests) == 1 and page.pressed == []
+
+
+def test_real_run_2_a_search_button_in_a_form_that_holds_text_still_asks(monkeypatch):
+    """The first review's case: a form of fields with a button called "Search" sends what the form holds."""
+    page = reading_page()
+    form = (("form", "members"), MAIN)
+    page.add("field", "First name", 500, value="Made-up", within=form)
+    page.add("button", "Search", 540, within=form, press=lambda p: setattr(p, "url", p.url + "?sent"))
+    page.things[2].name = "Go"  # (the site's own search button is called something else here)
+    show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": "Search"}, answer=False)
+    assert len(asker.requests) == 1 and not out["ok"] and page.pressed == []
+    assert "Made-up" in str(asker.requests[0]["detail"]) or "First name" in str(asker.requests[0]["detail"])  # it says what goes with it
+
+
+def test_real_run_2_next_beside_an_empty_field_in_the_article_still_asks(monkeypatch):
+    page = reading_page()
+    page.add("field", "Your answer", 440, value="", within=(MAIN,))  # it takes an answer: "Next" may send it
+    show(monkeypatch, page)
+    out, asker = through_runner("web.press", {"text": "Next"}, answer=False)
+    assert len(asker.requests) == 1 and page.pressed == []
+    out, asker = through_runner("web.press", {"text": "Show more"})  # (which sends no answer: it runs)
+    assert asker.requests == [] and out["ok"]
+
+
+def test_real_run_2_the_parts_of_a_page_are_read_from_its_own_tree_and_cannot_tell_is_not_none():
+    from voxling.win import uia
+
+    ids = iter(range(1, 1000))
+
+    def node(kind: int, parent: Any = None, aria: str = "", key: bool = True) -> Any:
+        rid = (42, next(ids)) if key else ()
+        return SimpleNamespace(CurrentControlType=kind, CurrentAriaRole=aria, parent=parent, GetRuntimeId=lambda: rid, rid=rid)
+    asked: list[Any] = []
+
+    def up(el: Any) -> Any:
+        asked.append(el)
+        return el.parent
+    context = SimpleNamespace(auto=SimpleNamespace(RawViewWalker=SimpleNamespace(GetParentElement=up)), COMError=OSError)
+    document = node(uia.CT_DOCUMENT, node(uia.CT_WINDOW))
+    main = node(uia.CT_PANE, document, "main")
+    panel = node(uia.CT_PANE, main, "Navigation")
+    form = node(uia.CT_PANE, panel, "form")
+    group = node(50026, form)
+    one, two = node(uia.CT_RADIO, group), node(uia.CT_RADIO, group)
+    loose = node(uia.CT_BUTTON, node(50026, document))
+    lost = node(uia.CT_BUTTON, node(50026, None))  # the walk leaves the tree before it reaches the page
+    nameless = node(uia.CT_BUTTON, node(50026, main, key=False))
+    refs = [SimpleNamespace(el=el) for el in (one, two, loose, lost, nameless)] + [None]
+    got = uia.UIAElements._parts_of(context, refs, 40)
+    chain = [("form", form.rid), ("navigation", panel.rid), ("main", main.rid)]
+    assert got == [chain, chain, [], None, None, None]
+    assert asked.count(group) == 1  # the second option of the group was read from what the first one found
+    assert uia.UIAElements._parts_of(context, [SimpleNamespace(el=one)], 2) == [None]  # not reached: cannot tell
+
+    def gone(el: Any) -> Any:
+        raise OSError("gone")
+    broken = SimpleNamespace(auto=SimpleNamespace(RawViewWalker=SimpleNamespace(GetParentElement=gone)), COMError=OSError)
+    assert uia.UIAElements._parts_of(broken, refs[:1], 40) == [None]
+
+
+# ---- typing
+
+
+def test_real_run_2_a_field_that_shows_its_new_text_a_moment_later_is_read_again(monkeypatch):
+    page = search_site()
+    page.things[1].value, page.things[1].late = "old words", 2
+    fake = show(monkeypatch, page)
+    out = run("web.type", {"field": "search", "text": "green tea"})
+    assert out.ok and out.verified is True and out.data["read_back"] is True and fake.sent == []
+
+
+def test_real_run_2_a_search_box_put_anew_when_it_takes_the_focus_still_gets_enter(monkeypatch):
+    """A site's search box is often replaced by the one that offers suggestions the moment it takes the focus. The
+    field that was typed into is gone then; the same field is found again on the page as it is now."""
+    page = search_site()
+    old = page.things[1]
+
+    def anew(p: Page, t: Thing) -> None:
+        new = Thing("field", t.name, t.y, aid=t.aid, parents=t.parents, enter=t.enter, value=t.value)
+        p.things[p.things.index(t)] = new
+        p.focus = new
+    old.on_focus = anew
+    fake = show(monkeypatch, page)
+    monkeypatch.setattr(web_act, "TRACE", True)
+    out = run("web.type", {"field": "search", "text": "white tea", "submit": True})
+    assert out.ok and out.data["sent"] == "Enter in the field" and "search?q=white+tea" in page.url
+    assert out.data["trace"]["send"] == {"field_has_the_keys": True, "field_found_anew": True,
+                                         "still_holds_the_text": True, "by": "Enter in the field"}
+    assert fake.sent == [("keys", "enter", 1)] and page.pressed == []
+    # one that did not keep the text: nothing is sent, by Enter or by the button (which would send something else)
+    page = search_site()
+
+    def emptied(p: Page, t: Thing) -> None:
+        new = Thing("field", t.name, t.y, aid=t.aid, parents=t.parents, enter=t.enter, value="")
+        p.things[p.things.index(t)] = new
+        p.focus, t.value = new, None
+    page.things[1].on_focus = emptied
+    fake = show(monkeypatch, page)
+    out = run("web.type", {"field": "search", "text": "white tea", "submit": True})
+    assert not out.ok and out.data["stopped"] == "not_sent" and fake.sent == [] and page.pressed == []
+    assert page.url == "https://library.example.com/"
+    # ... and a field that still has the keys, but no longer the text it was read back with: no Enter either
+    page = search_site()
+    page.things[1].on_focus = lambda p, t: setattr(t, "value", "something else")
+    fake = show(monkeypatch, page)
+    out = run("web.type", {"field": "search", "text": "white tea", "submit": True})
+    assert not out.ok and out.data["stopped"] == "not_sent" and fake.sent == [] and page.pressed == []
+
+
+def test_real_run_2_the_search_button_is_pressed_by_one_pattern_too(monkeypatch):
+    page = search_site()
+    page.things[1].how = ("set_value",)
+    page.things[2].how, page.things[2].fails = ("invoke", "default"), "refused"
+    fake = show(monkeypatch, page)
+    out = run("web.type", {"field": "search", "text": "oolong", "submit": True})
+    assert not out.ok and out.data["stopped"] == "not_sent" and fake.presses == [("Search", "Invoke")]

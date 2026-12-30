@@ -11,8 +11,12 @@
 #     off with Chrome's own policies and its "First Run" marker file (this machine only);
 #   - the screen is made 1920 x 1080, so the page shows its search box in a wide window;
 #   - the job waits until the machine has gone two minutes without any input.
-# While Voxling itself does not press or type on a web page (voxling/core/features.py), the parts "press"
-# and "type" say "not switched on" and are left out; "scroll" and "section" must both pass.
+# Voxling itself does not press or type on a web page yet (voxling/core/features.py): this check is where
+# that is proven first. It is run with --with-press-and-type, which switches the two on for the check's own
+# process and nowhere else, so "press" and "type" run here and must pass with "scroll" and "section".
+# "probe" presses and types nothing: it reads what kind of control each one is, which is what a failed
+# press or a failed search is explained with. (Without that switch, "press" and "type" say "not switched
+# on" and are left out.)
 # The page is a public encyclopedia article that shows no cookie question. The result holds seconds,
 # counts and kinds, and no text of any page; it is printed in the log and kept as a file.
 name: Real web check
@@ -31,7 +35,7 @@ concurrency:
 
 jobs:
   web-navigation:
-    name: scroll, section, press, type in Chrome
+    name: scroll, section, probe, press, type in Chrome
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -59,7 +63,7 @@ jobs:
 
       - name: Say what the check would do (touches nothing)
         shell: pwsh
-        run: python scripts/real_checks/web_navigation.py --only scroll,section,press,type
+        run: python scripts/real_checks/web_navigation.py --only scroll,section,probe,press,type --with-press-and-type
 
       - name: Set Chrome up for a machine nobody has used (this machine only)
         shell: pwsh
@@ -137,7 +141,7 @@ jobs:
         run: |
           # The section asked for is far down the page ("See also"), so reaching it needs a real scroll; the
           # contents list beside the article names it too, which must not count as having reached it.
-          python scripts/real_checks/web_navigation.py --real --browser Chrome --only scroll,section,press,type --section "See also" --out result.json
+          python scripts/real_checks/web_navigation.py --real --browser Chrome --only scroll,section,probe,press,type --with-press-and-type --section "See also" --out result.json
           $code = $LASTEXITCODE
           Write-Host ""
           Write-Host "The check ended with code $code (0: every part passed; 1: a part did not pass; 2: no browser; 3: it stopped or did not start; 4: it ran out of time)."
@@ -154,7 +158,7 @@ jobs:
             Write-Host "::error title=Real web check::Stopped: $($result.stopped)"
             $bad++
           }
-          foreach ($name in @("scroll", "section", "press", "type")) {
+          foreach ($name in @("scroll", "section", "probe", "press", "type")) {
             $part = $result.parts.$name
             if ($null -eq $part) {
               Write-Host "::error title=Real web check::The part '$name' did not run."
@@ -163,7 +167,8 @@ jobs:
               Write-Host "::notice title=Real web check::The part '$name' was left out: $($part.why)"
             } elseif ($part.state -ne "passed") {
               $why = if ($part.why) { $part.why } else { "no reason was given; see result.json above" }
-              Write-Host "::error title=Real web check::The part '$name' ended as '$($part.state)': $why"
+              $where = if ($part.stopped) { " (it stopped at: $($part.stopped))" } else { "" }
+              Write-Host "::error title=Real web check::The part '$name' ended as '$($part.state)': $why$where"
               $bad++
             } else {
               Write-Host "The part '$name' passed in $($part.took_s) s."

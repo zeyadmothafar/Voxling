@@ -946,3 +946,42 @@ def test_win32_helpers_work_without_the_ptr_export_on_32_bit_python(monkeypatch)
     w = uia_module._Win32()
     assert w.has_caption(1234), "GetWindowLongW answers when GetWindowLongPtrW does not exist"
     assert user32.fns["GetWindowLongW"].calls == [(1234, -16)]
+
+
+@windows_only
+def test_a_press_by_one_named_pattern_goes_to_that_pattern_and_to_no_other(
+    ui: UIAElements, own_app: FixtureApp, frame: Frame
+) -> None:
+    table = ui.snapshot(frame, own_app.hwnd)
+    search = find(table, "button", "Search")
+    clicks = own_app.state()["search_clicks"]
+    facts = ui.facts(search)
+    assert "Invoke" in facts["patterns"] and facts["enabled"] is True and facts["width"] > 0 and facts["height"] > 0
+    assert isinstance(facts["control_type"], int) and "Search" not in repr(facts)  # what it is, never what it says
+
+    result = ui.press_by(search, "Invoke")
+    assert result.ok and result.via == "uia-invoke" and ui.used(search) == "Invoke" and ui.last_hresult == 0
+    own_app.wait(lambda s: s["search_clicks"] == clicks + 1)
+
+    # A pattern the control does not offer: it is not pressed some other way instead.
+    refused = ui.press_by(search, "Toggle")
+    assert not refused.ok and refused.error
+    assert ui.press_by(search, "Click").error == "bad_command"
+    assert ui.press_by(Element(n=1, role="button", name="Ghost"), "Invoke").error == "stale_element"
+    time.sleep(0.4)
+    assert own_app.state()["search_clicks"] == clicks + 1
+
+    box = find(table, "checkbox", "Remember me")
+    was = ui.states(box).get("toggle")
+    assert was in ("on", "off") and "Toggle" in ui.facts(box)["patterns"]
+    assert ui.press_by(box, "Toggle").ok and ui.used(box) == "Toggle"
+    deadline = time.monotonic() + 3.0
+    while ui.states(box).get("toggle") == was and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert ui.states(box).get("toggle") == ("off" if was == "on" else "on")
+    assert ui.press_by(box, "Toggle", was).ok  # ... and back to the state that is asked for
+
+    # A window that is not a web page marks no page: where its things stand "cannot be told", which is not "nowhere".
+    assert ui.parts_of([search, box]) == [None, None]
+    ghost = Element(n=1, role="button", name="Ghost")
+    assert ui.states(ghost) == {} and ui.facts(ghost) == {} and ui.used(ghost) == "" and ui.parts_of([ghost]) == [None]
