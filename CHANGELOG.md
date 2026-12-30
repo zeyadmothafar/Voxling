@@ -27,6 +27,13 @@ draft releases only.
   and its result explains a failure by itself, in counts and kinds, with no text of a
   page.
 
+### Fixed
+
+- Scrolling a web page with the wheel (used only where the page gives no scroll
+  position and keys do nothing) no longer turns the wheel over a map, a picture, a
+  field, a slider, a list or a frame, where it would change that thing and not scroll
+  the page. It picks a free point of the page, and uses no wheel when there is none.
+
 ## [0.6.9] - 2026-12-30
 
 ### Added

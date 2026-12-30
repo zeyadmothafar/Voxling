@@ -13,6 +13,22 @@ updated.
 
 ---
 
+## 2026-12-30: The wheel was turned over whatever stood in the middle of a web page
+Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages; found by the third review by reading
+the code, not seen on a real page.
+
+**Seen.** `web.scroll` falls back to the wheel when a page gives no scroll position and keys do nothing. It turned the wheel at
+the middle of the page without looking at what stands there.
+
+**Why it matters.** Over a map the wheel changes the size, over a number box or a slider it changes the value, over a list or a
+frame it scrolls that and not the page.
+
+**Changed.** The wheel is turned at a point of the page that lies over none of: a picture, a field, a list box, a slider, a
+list, a tree, a row, a cell, a menu, a frame. The middle first, then four points around it. Where every one of them lies over
+such a thing, no wheel is used and the answer says the page could not be scrolled, with the hand-over to the on-screen worker.
+
+**Tests.** `test_the_wheel_is_never_turned_over_a_thing_that_takes_it_for_itself` in `tests/test_web_act.py`.
+
 ## 2026-12-30: Pressing and typing on a real page: one way per press, every stop says why, and a check that explains itself
 Status: **Parked, switched off.** In the code and tested with made-up pages only, on the branch
 `claude/web-navigation-0df22f`. Never proven in a real browser. Read this first if you pick it up:
@@ -43,7 +59,7 @@ Status: **Parked, switched off.** In the code and tested with made-up pages only
   changed; protected-page words that miss longer paths; a search field inside a dialog that sends; `web.pick` press with `url`
   or `tab` judged by the wrong browser; the user's own mail address counted as naming a site. Also open in released code:
   `web_read.own_tabs` keeps every tab when the browser's own tab ids cannot be read (fail closed only after a real run proves
-  those ids are read), and whether `web.scroll`'s wheel fallback should look at what is under the pointer first.
+  those ids are read).
 
 **Seen.** In the real Chrome run of the entry below the press of a menu button changed nothing and the site search typed
 nothing, and the check's result could not say why. The same run showed that the wide page of that very common site has display

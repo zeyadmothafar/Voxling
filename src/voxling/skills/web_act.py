@@ -632,10 +632,11 @@ def _move(hands: Any, win: tuple[int, str, str], target: float | None, pages: fl
             return _moved_unmeasured(after, asked, "keys")
     if target is None or target in (0.0, 100.0):
         vx, vy, vw, vh = before.view
-        if vw > 0 and vh > 0:
+        point = _wheel_point(before)
+        if point is not None:
             tried.append("wheel")
             notches = 60 if target is not None else max(1, int(round(abs(pages) * vh / 100.0)))
-            if hands.wheel(hwnd, vx + vw // 2, vy + vh // 2, notches if not down else -notches):
+            if hands.wheel(hwnd, point[0], point[1], notches if not down else -notches):
                 after = _settled(hands, win, mark)
                 if _signature(after) != mark:
                     return _moved_unmeasured(after, asked, "wheel")
@@ -656,15 +657,41 @@ def _page_keys(hands: Any, hwnd: int, key: str, times: int = 1) -> bool:
     return bool(hands.keys(hwnd, key, times))
 
 
-def _to_end(hands: Any, win: tuple[int, str, str], view: tuple[int, int, int, int]) -> str:
+def _to_end(hands: Any, win: tuple[int, str, str], live: Live) -> str:
     """Send the page to its end where it does not say where it is: by the End key where that is safe, else by the
     wheel over the page. How ("keys", "wheel"), or ""."""
     if _page_keys(hands, win[0], "end"):
         return "keys"
-    vx, vy, vw, vh = view
-    if vw > 0 and vh > 0 and hands.wheel(win[0], vx + vw // 2, vy + vh // 2, -60):
+    point = _wheel_point(live)
+    if point is not None and hands.wheel(win[0], point[0], point[1], -60):
         return "wheel"
     return ""
+
+
+# Things of a page that take the wheel for themselves: over a map (a picture) it changes the size, over a number
+# box or a slider it changes the value, over a list or a frame it scrolls that and not the page.
+_TAKES_THE_WHEEL = frozenset({"field", "combobox", "slider", "list", "tree", "row", "cell", "menu", "menuitem",
+                              "image", "document", "window"})
+
+
+def _wheel_point(live: Live) -> tuple[int, int] | None:
+    """Where on the page the wheel may be turned: a point of the page's own box that lies over none of the things
+    that take the wheel for themselves. The middle first, then four points around it; None when every one of them
+    lies over such a thing (then the wheel is not used at all)."""
+    vx, vy, vw, vh = live.view
+    if vw <= 0 or vh <= 0:
+        return None
+    for fx, fy in ((0.5, 0.5), (0.5, 0.25), (0.5, 0.75), (0.25, 0.5), (0.75, 0.5)):
+        px, py = vx + int(vw * fx), vy + int(vh * fy)
+        for item in live.items:
+            if item.role not in _TAKES_THE_WHEEL or not live.shown(item):
+                continue
+            x, y, w, h = item.screen_rect
+            if x <= px < x + w and y <= py < y + h:
+                break
+        else:
+            return px, py
+    return None
 
 
 def _settled(hands: Any, win: tuple[int, str, str], mark: str) -> Live:
@@ -810,7 +837,7 @@ def _scroll_to_words(hands: Any, win: tuple[int, str, str], words: str) -> Skill
         # Not on the page as it is loaded: go to its end, where a page that loads as it goes brings more.
         count = len(live.items)
         place = hands.scroll(hwnd, 100.0)
-        if "at" not in place and not _to_end(hands, win, live.view):
+        if "at" not in place and not _to_end(hands, win, live):
             break
         if not _grew(hands, win, count, place):
             break
@@ -896,7 +923,7 @@ def _keep_going(hands: Any, win: tuple[int, str, str], times: int) -> SkillResul
             break
         count = len(live.items)
         place = hands.scroll(hwnd, 100.0)
-        via = "pattern" if "at" in place or place.get("fits") else _to_end(hands, win, live.view)
+        via = "pattern" if "at" in place or place.get("fits") else _to_end(hands, win, live)
         if place.get("fits") or not via:
             stopped = "the page has nothing more to scroll"
             break

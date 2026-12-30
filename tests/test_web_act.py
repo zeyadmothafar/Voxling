@@ -3159,6 +3159,29 @@ def test_round2_a_a_tab_of_the_page_is_never_taken_for_a_tab_of_the_browser():
         assert "own_tabs(" in source
 
 
+def test_the_wheel_is_never_turned_over_a_thing_that_takes_it_for_itself(monkeypatch):
+    """Third review: the wheel was sent to the middle of the page whatever stood there. Over a map it changes the
+    size, over a number box or a slider the value, over a list it scrolls the list."""
+    page = Page("https://maps.example.com/places", "Places - Example Maps", height=3000)
+    page.add("image", "A made-up map", 200, x=300, w=600, h=500)  # over the middle of the view
+    page.add("text", "A made-up line about places.", 20, h=20)
+    fake = show(monkeypatch, page, pattern=False, keys=False)
+    out = run("web.scroll", {"amount": "little"})
+    wheel = [s for s in fake.sent if s[0] == "wheel"]
+    assert out.ok and out.data["via"] == "wheel" and len(wheel) == 1
+    x, y = wheel[0][1], wheel[0][2]
+    assert not (VIEW[0] + 300 <= x < VIEW[0] + 900 and VIEW[1] + 200 <= y < VIEW[1] + 700)  # beside the map
+    # ... and where every such point lies over one, the wheel is not used at all: said, with the hand-over
+    for role in ("image", "field", "slider", "list", "combobox", "document"):
+        page = Page("https://shop.example.com/", "Example Shop", height=3000)
+        page.add(role, "A made-up thing", 0, x=0, w=VIEW[2], h=VIEW[3])
+        page.add("text", "A made-up line.", 900, h=20)
+        fake = show(monkeypatch, page, pattern=False, keys=False)
+        out = run("web.scroll", {"amount": "little"})
+        assert not out.ok and all(s[0] != "wheel" for s in fake.sent) and "screen_job" in out.summary, role
+        assert not run("web.scroll", {"to": "bottom"}).ok and all(s[0] != "wheel" for s in fake.sent), role
+
+
 # =========================================================================== the second real run (30 Dec 2026)
 #
 # On a real page in a real Chrome the press of a menu button changed nothing and the search typed nothing, and the
