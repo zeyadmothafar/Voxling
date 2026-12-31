@@ -1194,6 +1194,29 @@ def test_full_screen_comes_before_the_summary_when_both_are_asked(request_):
     assert "full screen" in web_go.full_screen_left(c)
 
 
+@pytest.mark.parametrize("said", [
+    "شغل الفيديو شاشة كاملة ولخصه", "حط الفيديو على الشاشة الكاملة", "افتحه بالشاشة الكاملة", "ملء الشاشة", "لخصه وحطه فل سكرين",
+    "no, full screen please", "don't stop, put it full screen", "it is still not in full screen", "exit the menu and go full screen",
+    "zet hem op volledig scherm en vat hem samen", "ponlo en pantalla completa", "mets-le en plein écran"])
+def test_full_screen_in_the_usual_words(said):
+    assert web_go.wants_full_screen(SkillContext(settings=None, secrets={}, request=said, lines=[said]))
+
+
+@pytest.mark.parametrize("said", [
+    "exit full screen and summarise", "don't put it full screen, just summarise", "summarise it without full screen", "leave full screen",
+    "full screen off and summarise it", "niet op volledig scherm, vat het samen", "sal de pantalla completa y resume", "no lo pongas en pantalla completa",
+    "ne le mets pas en plein écran", "quitte le plein écran et résume", "بدون شاشة كاملة، بس لخصه", "اطلع من الشاشة الكاملة ولخصه",
+    "لا تحطه شاشة كاملة"])
+def test_full_screen_that_is_not_wanted(said):
+    c = SkillContext(settings=None, secrets={}, request=said, lines=[said])
+    assert "full screen" not in web_go.summary_next(c) and web_go.full_screen_left(c) == ""
+
+
+def test_full_screen_of_an_earlier_line_is_not_asked_again():
+    lines = ["open the video of sam lee in full screen", "now summarise the one of dana olm"]
+    assert not web_go.wants_full_screen(SkillContext(settings=None, secrets={}, request=" ".join(lines), lines=lines))
+
+
 @pytest.mark.parametrize("request_", ["open the latest interview with sam lee and summarise it", "", "maximise the window"])
 def test_nothing_is_said_about_full_screen_when_it_was_not_asked(request_):
     c = SkillContext(settings=None, secrets={}, request=request_)
