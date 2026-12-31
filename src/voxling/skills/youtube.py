@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Iterator
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, unquote
 
 from voxling.core.text import N_, fmt
 
@@ -112,6 +112,10 @@ def _video_card(node: dict[str, Any], order: int, today: date | None) -> Card | 
         if told:
             card.age_days, card.when = told[0], when
     channel = _text(node.get("ownerText")) or _text(node.get("longBylineText")) or _text(node.get("shortBylineText"))
+    # The channel's own short name ("@..."): often the one people say.
+    handle = _find(node.get("ownerText") or node.get("longBylineText") or node.get("shortBylineText"), "canonicalBaseUrl")
+    if handle.startswith("/@"):
+        card.extra["handle"] = unquote(handle[2:])
     card.extra.update(channel=channel, length=_text(node.get("lengthText")), views=_text(node.get("viewCountText")))
     return card
 

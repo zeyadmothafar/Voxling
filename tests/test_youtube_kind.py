@@ -13,7 +13,7 @@ from tests.test_web_navigation import (  # the stand-ins of the search tests: Yo
 from voxling.brain.decide import Answer
 from voxling.skills import web, web_results, youtube, youtube_kind as yk
 from voxling.skills.web_page import VIDEO, Card
-from voxling.skills.youtube_kind import ABOUT, LIKELY, OFF, SURE, WEAK
+from voxling.skills.youtube_kind import ABOUT, LIKELY, MAYBE, OFF, SURE, WEAK
 
 NAME = "Elena Marsh"
 
@@ -105,7 +105,10 @@ def test_a_long_video_that_reads_like_one_is_opened_and_said_to_look_like_one(mo
 
 def test_nothing_about_the_person_is_never_called_the_interview(monkeypatch, no_model):
     got, launched, _asked = opened(monkeypatch, {"results?": yt_page(OTHER)})
-    assert launched == [watch(7)] and "NOT an interview" in got.summary
+    assert launched == [watch(7)] and "do not call it the interview that was asked for" in got.summary
+    # The name may be written otherwise there: that none exists is not known either.
+    assert 'do not name "elena marsh"' in got.summary and "do not say that there is none" in got.summary
+    assert got.data["is_that_kind"] is None and "you found no" not in got.summary
 
 
 def test_the_kind_is_taken_from_the_users_own_words_when_the_search_leaves_it_out(monkeypatch, no_model):
@@ -135,6 +138,8 @@ def test_a_results_page_read_in_the_browser_is_judged_the_same_way():
     assert pick["url"] == watch(4) and "the newest interview" in why
     pick, why = web_results.choose_result(rows[:1], "Elena Marsh interview", site="youtube", latest=True)
     assert pick["url"] == watch(1) and "NOT an interview" in why
+    pick, why = web_results.choose_result(rows, "Elena Marsh interview", site="youtube", latest=True, said="the latest of elena marsh")
+    assert pick["url"] == watch(1) and "interview" not in why, "the user asked for no interview"
     pick, why = web_results.choose_result(rows, "Elena Marsh", site="youtube", latest=True)
     assert pick["url"] == watch(1) and "the newest of the 2 dated videos" in why
 
@@ -227,6 +232,7 @@ def test_a_part_of_the_name_needs_a_clear_yes(monkeypatch):
     ("bande annonce Lune Rouge", "trailer", ("lune", "rouge")), ("مراجعة هاتف نور", "review", ("هاتف", "نور")),
     ("reseña del teléfono Nova", "review", ("telefono", "nova")), ("شرح الجداول المحورية", "tutorial", ("جداول", "محوريه")),
     ("discurso de Elena Marsh", "speech", ("elena", "marsh")), ("lezing Elena Marsh", "talk", ("elena", "marsh")),
+    ("laatste aflevering podcast De Tafel", "podcast", ("tafel",)), ("critique du film Lune Rouge", "review", ("film", "lune", "rouge")),
     ("cats", "", ()), ("peace talks", "", ()), ("conférence de presse Marsh", "", ()),
 ])
 def test_what_is_asked_for_in_five_languages(query, kind, about):
@@ -261,7 +267,28 @@ def test_the_request_names_the_kind_only_right_beside_its_one_latest(request_, k
     ("Elena Marsh: the red dot (documentary)", "Files", "1:01:31", False, ABOUT),
     ("Interview with Dana Marsh", "Green Fingers", "41:00", False, ABOUT),
     ("Interview with Dana Olm", "Green Fingers", "41:00", False, OFF),
-    ("مقابلة مع إيلينا مارش", "قناة", "41:00", False, LIKELY),  # the name in another script: it cannot be compared
+    ("مقابلة مع إيلينا مارش", "قناة", "41:00", False, SURE),  # the same name in other letters
+    ("مقابلة مع الفائزة", "قناة", "41:00", False, LIKELY),  # other letters, and no such name: it cannot be compared
+    # Another is the one interviewed.
+    ("Interview with Robin Vale about Elena Marsh", "City Stage", "41:00", False, ABOUT),
+    ("Full interview: Robin Vale on Elena Marsh lawsuit", "City Stage", "41:00", False, ABOUT),
+    ("Interview with Robin Vale", "Elena Marsh Daily", "41:00", False, ABOUT),
+    ("Robin Vale interview", "Elena Marsh Daily", "41:00", False, ABOUT),
+    ("Elena Marsh interviews Robin Vale", "City Stage", "41:00", False, ABOUT),
+    ("Elena Marsh lawsuit: interview with Robin Vale", "City Stage", "41:00", False, ABOUT),
+    ("Entrevista con Robin Vale sobre Elena Marsh", "Museo", "41:00", False, ABOUT),
+    ("Interview met Robin Vale over Elena Marsh", "Museum", "41:00", False, ABOUT),
+    ("Entretien avec Robin Vale sur Elena Marsh", "Musée", "41:00", False, ABOUT),
+    ("My longest interview yet", "Elena Marsh Daily", "41:00", False, LIKELY),
+    ("Interview with Elena Marsh's lawyer Robin Vale", "City Stage", "41:00", False, ABOUT),
+    ("Interview with the man who fired Elena Marsh", "City Stage", "41:00", False, ABOUT),
+    ("Why the Elena Marsh interview went wrong", "City Stage", "41:00", False, WEAK),
+    # The person is, however it is said.
+    ("Robin Vale interviews Elena Marsh", "City Stage", "41:00", False, SURE),
+    ("Interview with founder Elena Marsh about chips", "City Stage", "41:00", False, SURE),
+    ("Full interview: Elena Marsh on her next ten years", "City Stage", "41:00", False, SURE),
+    ("Entrevista a Elena Marsh", "Museo", "41:00", False, SURE),
+    ("Elena Marsh's first interview", "City Stage", "41:00", False, SURE),
 ])
 def test_how_surely_a_result_is_the_interview(title, channel, length, live, want):
     assert yk.level(yk.ask_of("Elena Marsh interview"), title, channel, yk.seconds(length), live) == want
@@ -275,6 +302,154 @@ def test_how_surely_a_result_is_the_interview(title, channel, length, live, want
 ])
 def test_the_other_kinds(query, title, length, want):
     assert yk.level(yk.ask_of(query), title, "A channel", yk.seconds(length)) == want
+
+
+# =========================================================================== a review of 31 Dec 2026
+
+
+def fresh(n: int, title: str, when: str, channel: str, length: str, handle: str = ""):
+    node = video(n, title, when, channel, length)
+    if handle:
+        node["videoRenderer"]["ownerText"]["runs"][0]["navigationEndpoint"] = {"browseEndpoint": {"canonicalBaseUrl": "/@" + handle}}
+    return node
+
+
+def test_a_new_episode_of_a_show_does_not_have_to_say_podcast(monkeypatch, no_model):
+    episode = fresh(1, "Dana Olm: why we build bridges", "1 day ago", "The Long Table", "1:50:00")
+    said = fresh(2, "The Long Table podcast: Robin Vale", "2 months ago", "The Long Table", "1:20:00")
+    clip = fresh(3, "Why bridges fall", "3 hours ago", "The Long Table", "4:00")
+    got, launched, _ = opened(monkeypatch, {WEEK: yt_page(clip, episode), YEAR: yt_page(said)}, "The Long Table podcast")
+    assert launched == [watch(1)] and got.data["is_that_kind"] is True and "NOT a podcast" not in got.summary
+
+
+@pytest.mark.parametrize("handle", ["bellreviews", ""])
+def test_a_reviewer_known_by_another_name(monkeypatch, no_model, handle):
+    pages = {"results?": yt_page(fresh(1, "Nova 4 Review: two weeks later", "2 days ago", "Marcus Bell", "14:00", handle),
+                                 fresh(2, "Orbit 9 Review", "3 weeks ago", "Marcus Bell", "15:00", handle),
+                                 fresh(3, "Studio tour", "1 day ago", "Marcus Bell", "9:00", handle))}
+    got, launched, _ = opened(monkeypatch, pages, "bellreviews review")
+    assert launched == [watch(1)] and "NOT a review" not in got.summary
+    assert "you found no" not in got.summary
+    if handle:
+        assert got.data["is_that_kind"] is True
+    else:
+        assert got.data["is_that_kind"] is None and "do not say that there is none" in got.summary
+
+
+def test_a_game_is_known_by_its_short_name(monkeypatch, no_model):
+    pages = {"results?": yt_page(fresh(1, "Red Harbour Rising VI Trailer 3", "3 days ago", "Harbour Games", "2:40"),
+                                 fresh(2, "RHR 6 Trailer 3 LEAKED? everything we know", "1 day ago", "Rumour Mill", "5:40"),
+                                 fresh(3, "RHR 6 fan reactions", "2 days ago", "Rumour Mill", "11:00"))}
+    for query in ("rhr 6 trailer", "rhr trailer", "rhr6 trailer"):
+        got, launched, _ = opened(monkeypatch, pages, query)
+        assert launched == [watch(1)] and got.data["is_that_kind"] is True, (query, got.summary)
+
+
+@pytest.mark.parametrize("query, title, want", [
+    ("ns 5 review", "NovaStation 5 Review", SURE), ("ns5 review", "NovaStation 5 review", SURE), ("nova s26 review", "Nova S 26 review", SURE),
+    ("mr bell review", "Is it good? MrBell reviews", SURE), ("Red Harbour Rising trailer", "RHR official trailer", SURE),
+    ("nova fold phone review", "Nova Fold Ultra review", SURE), ("nova watch review", "Nova Timepiece review", MAYBE),
+    ("nova 4 review", "Nova 3 review", ABOUT), ("nova 4 review", "Orbit 9 review", OFF),
+])
+def test_a_product_by_its_short_and_its_full_name(query, title, want):
+    assert yk.level(yk.ask_of(query), title, "A channel", 150) == want
+
+
+def test_a_borderline_video_reaches_the_decision_model(monkeypatch):
+    model = Decisions("Nova 4 Review")
+    monkeypatch.setattr(yk, "BACKEND", lambda ctx, client: model)
+    named = fresh(2, "bellreviews review of the year", "5 days ago", "Fans", "12:00")
+    page = yt_page(fresh(1, "Nova 4 Review", "2 days ago", "Marcus Bell", "14:00"), named)
+    got, launched, _ = opened(monkeypatch, {"results?": page}, "bellreviews review")
+    assert launched == [watch(1)] and got.data["is_that_kind"] is True and len(model.asked) == 1
+
+
+@pytest.mark.parametrize("query, said", [
+    ("Talk by Mira Sol", "play talk by mira sol"), ("Talk Mira Sol", "play the song talk by mira sol"),
+    ("Trailer Park Boys", "play trailer park boys"), ("Trailer Park Boys", "open the trailer park boys episode"),
+    ("job interview tips", "open a video with job interview tips"), ("speech recognition", "open a video about speech recognition"),
+    ("Interview with the Lighthouse", "play interview with the lighthouse"), ("The Talk", "play the talk"),
+])
+def test_a_name_or_a_topic_opens_the_first_result(monkeypatch, no_model, query, said):
+    page = yt_page(fresh(1, f"{query} (official)", "3 years ago", "Mira Sol", "3:12"),
+                   fresh(2, f"{query} full interview talk trailer", "1 year ago", "Loops", "1:00:00"))
+    got, launched, _ = opened(monkeypatch, {"results?": page}, query, said, open="first")
+    assert launched == [watch(1)] and "the first video in YouTube's results" in got.summary
+    assert "asked_kind" not in got.data and "NOT a" not in got.summary
+
+
+@pytest.mark.parametrize("query", [
+    "avances en inteligencia artificial", "cours du bitcoin", "cours de la bourse", "speech recognition", "The Talk",
+    "job interview tips", "job interview", "Trailer Park Boys", "freedom of speech", "small talk", "how to talk with people",
+    "entrevista de trabajo", "نصائح مقابلة العمل", "peer review", "climate conference", "text to speech", "معنى كلمة وطن"])
+def test_a_word_that_is_part_of_a_name_or_a_topic_asks_for_no_kind(monkeypatch, no_model, query):
+    assert not yk.ask_of(query)
+    page = yt_page(fresh(1, query, "2 days ago", "A channel", "9:00"))
+    got, launched, _ = opened(monkeypatch, {"results?": page}, query)
+    assert launched == [watch(1)] and "NOT a" not in got.summary and "the newest of the 1 videos" in got.summary
+
+
+def test_a_kind_the_model_added_to_the_search_does_not_count(monkeypatch, no_model):
+    assert not yk.ask_of("Elena Marsh interview", "", "show me the latest video of elena marsh")
+    assert yk.ask_of("Elena Marsh interview", "", "شغل آخر مقابلة مع إيلينا مارش")
+    assert yk.ask_of("interview Elena Marsh", "", "the latest interview with elena marsh")
+    # Said in an earlier line of the same request, it still does.
+    assert yk.ask_of("Elena Marsh interview", "", "an interview with elena marsh . no, the latest one")
+
+
+@pytest.mark.parametrize("said, plain", [
+    ("open an interview with elena marsh", True), ("play the latest elena marsh interview", True), ("find some interviews with elena", True),
+    ("open the full interview with elena marsh on youtube", True), ("abre una entrevista con elena", True), ("شغل مقابلة مع ايلينا", True),
+    ("open een interview met elena", True), ("mets l'interview d'elena marsh", True), ("play a song called interview by elena", False),
+    ("open a job interview video", False), ("play interview with the lighthouse", False), ("", False)])
+def test_asked_for_in_so_many_words(said, plain):
+    assert yk.asked_plainly([said], yk.KINDS[0]) is plain
+
+
+def test_an_interview_asked_for_and_none_among_the_results_opens_the_first(monkeypatch, no_model):
+    got, launched, _ = opened(monkeypatch, {"results?": yt_page(CLIP, STORY)}, request="open an interview with elena marsh", open="first")
+    assert launched == [watch(1)] and "its title does not show that it is the interview asked for" in got.summary
+    assert got.data["is_that_kind"] is False
+
+
+def test_a_longer_name_is_another_person_unless_the_results_agree(monkeypatch, no_model):
+    other = fresh(1, "Elena Olm interview", "1 day ago", "City Stage", "31:00")
+    hers = fresh(2, "Elena interview: the full hour", "9 days ago", "City Stage", "1:00:00")
+    got, launched, _ = opened(monkeypatch, {WEEK: yt_page(other), MONTH: yt_page(hers)}, "Elena interview")
+    assert launched == [watch(2)], got.summary
+    got, launched, _ = opened(monkeypatch, {"results?": yt_page(other)}, "Elena interview")
+    assert launched == [watch(1)] and "its title names elena olm, and only elena was asked for" in got.summary
+    # One known by the first name alone: every title has the surname, and an old one without it does not win.
+    more = fresh(3, "Interview with Elena Olm", "8 days ago", "Museum", "40:00")
+    got, launched, _ = opened(monkeypatch, {WEEK: yt_page(other, more), MONTH: yt_page(hers)}, "Elena interview")
+    assert launched == [watch(1)] and "only elena was asked for" not in got.summary
+
+
+def test_a_name_in_arabic_letters_is_held_against_english_titles(monkeypatch, no_model):
+    other = fresh(1, "Interview with Dana Olm", "1 day ago", "City Stage", "31:00")
+    hers = fresh(2, "Sara Najib full interview", "1 month ago", "City Stage", "31:00")
+    said = "شغل آخر مقابلة مع سارة نجيب"
+    got, launched, _ = opened(monkeypatch, {"results?": yt_page(other, hers)}, "مقابلة سارة نجيب", said)
+    assert launched == [watch(2)] and got.data["is_that_kind"] is True, got.summary
+    # The search was made with the English name: that is the one that counts.
+    got, launched, _ = opened(monkeypatch, {"results?": yt_page(other, hers)}, "Sara Najib interview", said)
+    assert launched == [watch(2)]
+    got, launched, _ = opened(monkeypatch, {"results?": yt_page(other)}, "مقابلة سارة نجيب", said)
+    assert launched == [watch(1)] and "could not check that it is about" in got.summary
+
+
+def test_the_decision_model_decides_where_a_name_cannot_be_read(monkeypatch):
+    model = Decisions("Moonbird")
+    monkeypatch.setattr(yk, "BACKEND", lambda ctx, client: model)
+    page = yt_page(fresh(1, "Interview with Dana Olm", "1 day ago", "City Stage", "31:00"),
+                   fresh(2, "Interview with Moonbird", "9 days ago", "City Stage", "31:00"))
+    _got, launched, _ = opened(monkeypatch, {"results?": page}, "مقابلة سارة نجيب", "آخر مقابلة مع سارة نجيب")
+    assert launched == [watch(2)]
+
+
+def test_letters_without_an_accent_to_take_off():
+    assert yk.level(yk.ask_of("Søren Østby interview"), "Soren Ostby interview", "A channel", 1800) == SURE
+    assert yk.level(yk.ask_of("Soren Ostby interview"), "Interview with Søren Østby", "A channel", 1800) == SURE
 
 
 def test_lengths():

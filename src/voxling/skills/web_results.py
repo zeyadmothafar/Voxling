@@ -197,12 +197,12 @@ def best(results: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
     return results[0] if results else None
 
 
-def _latest_of_kind(pool: list[dict[str, Any]], query: str) -> tuple[dict[str, Any], str] | None:
+def _latest_of_kind(pool: list[dict[str, Any]], query: str, said: str = "") -> tuple[dict[str, Any], str] | None:
     """"The latest interview with ...", from a results page read in the browser: the newest video that is one by its
     title, else the closest one and that it is not. None when no kind of video was asked for."""
     from . import web_page, youtube_kind
 
-    ask = youtube_kind.ask_of(query)
+    ask = youtube_kind.ask_of(query, said=said)
     if not ask:
         return None
     judge = youtube_kind.Judge(ask)
@@ -220,7 +220,7 @@ def _latest_of_kind(pool: list[dict[str, Any]], query: str) -> tuple[dict[str, A
 
 
 def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web", nth: int = 1,
-                  latest: bool = False) -> tuple[dict[str, Any] | None, str]:
+                  latest: bool = False, said: str = "") -> tuple[dict[str, Any] | None, str]:
     """(the result to open, why it) for "open the first / the third / the latest": on YouTube only a video counts
     (never a short, a channel or a playlist); "latest" is the newest by the age the page gives each result."""
     pool = [r for r in results if r.get("kind") == "video"] if site == "youtube" else list(results)
@@ -228,7 +228,7 @@ def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web
     if not pool:
         return None, f"the results hold no {what}"
     if latest and site == "youtube":
-        by_kind = _latest_of_kind(pool, query)
+        by_kind = _latest_of_kind(pool, query, said)
         if by_kind is not None:
             return by_kind
     if latest:

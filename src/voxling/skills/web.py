@@ -846,7 +846,8 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         from . import web_go
 
         pages = [r for r in found.results if not _RUNNABLE_URL.search(urlsplit(r["url"]).path)]
-        pick, why = web_results.choose_result(pages, query, site=site, nth=nth, latest=latest)
+        pick, why = web_results.choose_result(pages, query, site=site, nth=nth, latest=latest,
+                                              said=" . ".join(_all_said(ctx)))
         if pick is None:
             if pages or not found.results:
                 return SkillResult(False, f"{searched} Nothing was opened: {why}. Tell the user what it shows "
@@ -881,6 +882,13 @@ def _said_now(ctx: SkillContext | None) -> str:
     return " ".join(str(lines[-1] if lines else getattr(ctx, "request", "") or "").split())
 
 
+def _all_said(ctx: SkillContext | None) -> list[str]:
+    """What the user said for this request, line by line; [] when not known."""
+    lines = [str(x) for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
+    whole = str(getattr(ctx, "request", "") or "").strip()
+    return lines or ([whole] if whole else [])
+
+
 def _says_first(request: str) -> bool:
     """Did the user say "the first video": the first one, whatever kind it is?"""
     from . import web_page
@@ -901,10 +909,13 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
         query = " ".join(w for w in query.split() if web_page.fold(w).strip(".,:;!?") not in web_page._LATEST) or query
     # The kind of video asked for ("interview") decides the pick: this week's news about a person is not one (31 Dec 2026).
     request = _said_now(ctx)
-    ask = youtube_kind.ask_of(query, request if latest else "")
+    lines = _all_said(ctx)
+    ask = youtube_kind.ask_of(query, request if latest else "", " . ".join(lines))
     if ask.from_request and ask.kind is not None:
         query = f"{query} {ask.kind.noun}"
-        ask = youtube_kind.ask_of(query)
+        ask = youtube_kind.ask_of(query) or ask
+    if not latest and not youtube_kind.asked_plainly(lines, ask.kind):
+        ask = youtube_kind.Ask()  # "play Talk by ...", "play Trailer Park Boys": a name, so the first result, as asked
     judge = youtube_kind.Judge(ask, request, ctx if latest else None) if ask else None
     found = youtube.latest(query, judge=judge) if latest else youtube.results(query)
     videos = youtube._usable(found.cards)
@@ -937,9 +948,13 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     elif judge is not None and nth == 1 and not _says_first(request):
         # "Open an interview with ...": the first of that kind in YouTube's order; "the first video" stays the first.
         judge.add(videos[:youtube.LATEST_POOL])
-        ranked = judge.ranked(newest=False)
-        pick = ranked[0] if ranked else videos[0]
-        why, by_kind = judge.why(pick, newest=False), True
+        pick, by_kind = next((c for c in judge.ranked(newest=False)), videos[0]), True
+        if judge.final(pick) >= youtube_kind.LIKELY:
+            why = judge.why(pick, newest=False)
+        else:  # none that shows it is one: YouTube's own first result
+            pick = videos[0]
+            why = (f"the first video in YouTube's results; its title does not show that it is the {ask.kind.noun} asked for, "
+                   "so say only what it is")
     else:
         index = nth - 1 if nth > 0 else len(videos) + nth
         if not 0 <= index < len(videos):
@@ -961,7 +976,8 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     is_one = True
     if by_kind and judge is not None and ask.kind is not None:
         is_one = judge.final(pick) >= youtube_kind.LIKELY
-        data["asked_kind"], data["is_that_kind"] = ask.kind.noun, is_one
+        data["asked_kind"] = ask.kind.noun
+        data["is_that_kind"] = is_one or (None if judge.final(pick) == youtube_kind.MAYBE else False)  # None: cannot be told
     log.info("web.search: YouTube: results %.2f s (%s), video facts %.2f s, opened and checked (%s) %.2f s",
              read_s, ", ".join(found.tried) or "all time", facts_s, opened["ok"], opened["took_s"])
     when = (f" It was published on {facts.published}" + (f' ("{pick.when}")' if pick.when else "") + "."
