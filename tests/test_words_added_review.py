@@ -347,9 +347,8 @@ def test_a_question_is_put_only_with_what_the_user_added_in_it(monkeypatch, when
 
             monkeypatch.setattr(job_worker.JobWorker, "_taken_back", said_then)
         go_on.set()
-        await _ended(h)
+        note = await reported(h)
         asking = tools.pending
-        note = h.backend.texts[-1]
         assert not ran and asking is not None and not asking.decision.done()
         tools._decide(asking, True, "click")
         await live.until(lambda: ran)
