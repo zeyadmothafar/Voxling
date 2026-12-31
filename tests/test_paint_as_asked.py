@@ -93,7 +93,7 @@ class FakePaint:
             self.moves += 1
             if self.now == "brush":
                 ink = self.colours[2 if self.right else 1]
-                if self.jump and self._bad and self.moves == 8:
+                if self.jump and self._bad and self.moves == 4:
                     pen.line([self.path[-1], self.jump, self.path[-1]], fill=ink, width=self.px)
                 pen.line([self.path[-1], at], fill=ink, width=self.px)
             self.path.append(at)

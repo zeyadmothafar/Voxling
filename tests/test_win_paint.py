@@ -255,6 +255,114 @@ def test_text_rows_are_drawn_with_the_pencil():
     assert [s[1] for s in strokes(poster.sent)] == [[(5, 15), (10, 15)], [(7, 16)]]
 
 
+# --------------------------------------------------------------------------- no line from one part to the next
+# 31 Dec 2026: while four small flowers were drawn, long thin dark lines fanned out over the lawn from one to the others.
+# In a real Paint one mouse move at the resting pointer's place in the middle of a stroke draws just that. Windows gives
+# a window such moves by itself (a menu, a dialog or the orb changes under the pointer), but only once the window has no
+# posted messages left: so when Voxling waits with the button down.
+
+HOUSE_AND_FLOWERS = {"width": 960, "height": 600, "shapes": [
+    {"type": "sky"}, {"type": "ground", "y": 600}, {"type": "sun", "x": 800, "y": 40, "width": 100, "height": 100},
+    {"type": "cloud", "x": 90, "y": 60, "width": 160, "height": 90}, {"type": "cloud", "x": 560, "y": 50, "width": 160, "height": 90},
+    {"type": "house", "x": 340, "y": 250, "width": 300, "height": 400}, {"type": "tree", "x": 80, "y": 280, "width": 150, "height": 380},
+    {"type": "tree", "x": 760, "y": 280, "width": 150, "height": 380}, {"type": "line", "points": [[0, 700], [1000, 700]], "color": "#335522", "line_width": 2},
+    *({"type": "line", "points": [[x, 790], [x, 900]], "color": "#2F7A33", "line_width": 3} for x in (200, 330, 660, 790)),
+    *({"type": "circle", "x": x, "y": 780, "radius": 6, "fill": c, "outline": "#222222", "line_width": 1}
+      for x, c in ((200, "red"), (330, "yellow"), (660, "purple"), (790, "orange"))),
+    *({"type": "flower", "x": x, "y": 720, "width": 60, "height": 200, "color": c}
+      for x, c in ((120, "red"), (260, "yellow"), (720, "purple"), (860, "orange")))]}
+SMALL_PARTS = [Part("line", 0, [(20, 20), (20, 60)], line=GREEN, width=3), Part("line", 1, [(200, 40)], line=RED, width=3),
+               Part("line", 2, [(300, 50), (301, 50)], line=RED, width=1), Part("poly", 3, [(50, 150), (52, 150), (51, 151)], fill=BLUE),
+               Part("poly", 4, [(100, 150), (100, 150)], line=INK, width=1), Part("oval", 5, box=(200, 150, 212, 162), fill=RED, line=INK, width=1),
+               Part("rect", 6, box=(300, 150, 301, 190), fill=GREEN), Part("line", 7, [(20, 250), (180, 252), (330, 210)], line=INK, width=5),
+               Part("line", 8, [(20, 300), (330, 300)], line=BLUE, width=14), Part("runs", 9, runs=[(330, 20, 25), (331, 20, 20)], fill=INK)]
+
+
+def pictures():
+    from voxling.skills import draw
+
+    traced = draw.trace(draw.normalize({**HOUSE_AND_FLOWERS, "shapes": [dict(x) for x in HOUSE_AND_FLOWERS["shapes"]]}), (960, 600))
+    return {"the house with flowers": (traced.parts, (960, 600)), "small parts": (SMALL_PARTS, (400, 340))}
+
+
+class RestingPointer(Poster):
+    """A Paint with the real pointer resting over it: whenever Voxling waits, Windows gives it one move at the pointer.
+    ``joined``: the points of a stroke that were pulled to the pointer."""
+
+    AT = (77, 88)
+
+    def __init__(self):
+        super().__init__()
+        self.down, self.joined, self.waits = None, [], 0
+
+    def __call__(self, hwnd, msg, wparam, lparam):
+        at = (lparam & 0xFFFF, (lparam >> 16) & 0xFFFF)
+        if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN):
+            assert self.down is None, "pressed while it is still down"
+            self.down = at
+        elif msg in (WM_LBUTTONUP, WM_RBUTTONUP):
+            self.down = None
+        return super().__call__(hwnd, msg, wparam, lparam)
+
+    def wait(self, _seconds):
+        self.waits += 1
+        if self.down is not None:
+            self.joined.append(self.down)
+
+
+@pytest.mark.parametrize("which", ["the house with flowers", "small parts"])
+def test_no_stroke_ever_joins_two_parts(which):
+    parts, size = pictures()[which]
+    ops = paint.schedule(paint.plan(parts, (0, 0, *size)))
+    assert len({op.tool for op in ops}) >= 3 and len({op.colour for op in ops}) >= 4
+    poster, controls = RestingPointer(), Controls()
+    menus = []  # was the button down while a menu, a tool or a colour was chosen?
+    for name in ("tool", "size", "colour"):
+        real = getattr(controls, name)
+        setattr(controls, name, lambda *a, _real=real: (menus.append(poster.down), _real(*a)))
+    p = Painter(0xCA, controls, poster, sleep=poster.wait, bounds=size)
+    for op in ops:
+        start = len(poster.sent)
+        p.draw(op)
+        assert poster.down is None  # let go before the next part
+        mine = poster.sent[start:]
+        # Every move without a press has no button in it, and comes right before a press at the same place.
+        for a, b in zip(mine, mine[1:]):
+            if a[0] == WM_MOUSEMOVE and a[1] == 0:
+                assert b[0] in (WM_LBUTTONDOWN, WM_RBUTTONDOWN) and b[2:] == a[2:]
+            if b[0] == WM_MOUSEMOVE and b[1]:
+                assert a[0] in (WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_RBUTTONDOWN) and a[1] == b[1]
+        firsts = [(op.runs[0][1], op.runs[0][0])] if op.runs else [op.path[0]]
+        presses = [points for _down, points in strokes(mine)]
+        assert presses[0][0] == Geometry().client(firsts[0])  # it starts with a press of its own, at its own first point
+        if op.tool in ("brush", "area", "pencil"):  # and no point it goes through lies outside the part
+            x1, y1, x2, y2 = op.bbox
+            for x, y in (q for points in presses for q in points):
+                assert x1 <= x - paint.CANVAS_MARGIN <= x2 and y1 <= y - paint.CANVAS_MARGIN <= y2
+    assert poster.waits > len(ops) // 3 and poster.joined == []  # it waits, and never with the button down
+    assert menus and set(menus) == {None}
+
+
+def test_a_long_line_is_drawn_in_pieces_that_meet():
+    p, _, poster = painter(pace=Pace(move_s=0.001))
+    p.draw(Op("brush", RED, [(0, 0), (300, 0), (300, 200)], size=3))
+    pieces = [points for _down, points in strokes(poster.sent)]
+    assert len(pieces) > 5 and all(len(points) <= paint.STROKE_MOVES + 1 for points in pieces)
+    assert all(a[-1] == b[0] for a, b in zip(pieces, pieces[1:]))  # each goes on where the last one ended
+    assert pieces[0][0] == (5, 5) and pieces[-1][-1] == (305, 205)
+    for op in (Op("area", RED, [(0, 0), (300, 0), (300, 200)]), Op("rect", RED, [(0, 0), (300, 200)])):
+        poster.sent.clear()
+        p.draw(op)  # a selection and a shape are one drag, whatever their size
+        assert len([1 for _down, points in strokes(poster.sent) if len(points) > 1]) == 1
+
+
+def test_the_time_a_line_takes_is_kept():
+    waited = []
+    p = Painter(0xCA, Controls(), Poster(), sleep=waited.append, pace=Pace(move_s=0.004, step_px=10))
+    p.draw(Op("brush", RED, [(0, 0), (600, 0)], size=3))
+    assert abs(sum(waited) - 60 * 0.004) < 1e-9
+
+
 # --------------------------------------------------------------------------- stopping
 
 def test_stopping_in_the_middle_of_a_stroke_lets_go_of_the_button():
@@ -271,9 +379,11 @@ def test_stopping_in_the_middle_of_a_stroke_lets_go_of_the_button():
         p.run([Op("brush", RED, [(0, 0), (500, 0)], size=3), Op("brush", BLUE, [(0, 9), (9, 9)], size=3)])
     assert poster.sent[-1][0] == WM_LBUTTONUP  # let go, where it stopped
     assert poster.sent[-1][2] == poster.sent[-2][2] < 100
-    assert sum(1 for m in poster.sent if m[0] == WM_LBUTTONDOWN) == 1 and p.done == 0
+    downs, ups = ([m for m in poster.sent if m[0] == what] for what in (WM_LBUTTONDOWN, WM_LBUTTONUP))
+    assert len(downs) == len(ups) == 5 and p.done == 0  # five pieces of the line, each let go of
+    sent = len(poster.sent)
     p.release()  # again: nothing more is sent
-    assert poster.sent[-1][0] == WM_LBUTTONUP and len([m for m in poster.sent if m[0] == WM_LBUTTONUP]) == 1
+    assert len(poster.sent) == sent
 
 
 def test_a_stop_before_a_stroke_sends_nothing():
