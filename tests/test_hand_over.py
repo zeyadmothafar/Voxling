@@ -200,7 +200,7 @@ def test_an_act_of_several_steps_goes_to_the_screen_worker_and_nothing_is_clicke
         # It counts as that job, not as clicks nobody confirmed.
         assert not any(line.startswith("act:") for line in h.session._job_steps)
         busy = await live.call_tool(h, "act", call_id="t2", lines=['click @"Save"'])
-        assert busy["ok"] is False and "do not stop it" in busy["error"] and h.els.acts == []
+        assert busy["status"] == "in_progress" and "do not stop it" in busy["note"] and "error" not in busy and h.els.acts == []
         _said(h, "I'm on it.", b"HANDOFF")
         await live.until(lambda: b"HANDOFF" in h.speaker.played)
         _said(h, " I've added the expense.", b"CLAIM")

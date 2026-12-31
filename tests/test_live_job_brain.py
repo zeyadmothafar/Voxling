@@ -346,8 +346,9 @@ def test_a_step_of_the_live_model_during_a_worker_job_is_refused_without_invitin
         await live.call_tool(h, "task", call_id="d1", op="delegate", text="make the deck and mail it")
         await live.until(lambda: h.session.tools.job_running)
         out = await live.call_tool(h, "act", call_id="s1", lines=["press ctrl+s"])
-        assert out["ok"] is False and "job worker is doing this request" in out["error"]
-        assert "stop it first" not in out["error"]
+        # Not run, and nothing the voice could report as a failure (31 Dec 2026: "the image system did not respond").
+        assert out["status"] == "in_progress" and "job worker is doing this request" in out["note"]
+        assert "ok" not in out and "error" not in out and "stop it first" not in out["note"]
         gate.set()
         await live.until(lambda: not h.session.tools.job_running)
         await h.session.stop()

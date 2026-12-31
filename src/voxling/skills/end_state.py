@@ -134,6 +134,11 @@ class EndState:
     matched: bool = False  # the request counts or describes things, and they are all there
     charts: list[dict[str, Any]] = field(default_factory=list)
     changed: bool = False  # something was made or changed
+    cover: str = ""  # the last comparison in words: "yes", "no" (clearly not all of it) or "" (not clear, not asked)
+    in_words: bool = False  # the job's end also tells the user something: an answer asked for is not missing here
+    heard: list[str] = field(default_factory=list)  # what the user said while the job ran, maybe not for it (``JobWorker.add``)
+    asked: list[str] = field(default_factory=list)  # the request and what was asked for on top of it meanwhile, in their words
+    doubted: bool = False  # the job ended as not sure: what is there clearly did not cover the request, after one more try
     covered: bool = False  # what is there was compared with the whole request in words, and covers it (``LiveSession``)
     todo: list[tuple[str, dict[str, Any]]] = field(default_factory=list)  # the skill calls that make what is missing
     together: list[str] = field(default_factory=list)  # documents that hold several items, where each was to get its own
@@ -733,11 +738,12 @@ def made(steps: Iterable[Step]) -> list[str]:
 
 
 async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call: Any = None, since: float = 0.0,
-               asked: dict[str, int] | None = None, how: counted.Spread | None = None) -> EndState:
+               asked: dict[str, int] | None = None, how: counted.Spread | None = None,
+               lines: Iterable[str] = ()) -> EndState:
     """The end state of a job. ``request``: the user's words; ``also``: the job's own text, when the words are not
     all of it. ``call(name, args)`` runs a skill that only reads (``SkillRunner.read_only``); None: nothing is read
     again, and the steps' own results decide. ``asked`` and ``how``: the counts of the request where the user changed them on
-    the way (``DraftTracker``); its words in one piece do not tell which came last."""
+    the way (``DraftTracker``); its words in one piece do not tell which came last. ``lines``: what they said, one by one."""
     started = time.monotonic()
     steps = list(steps)
     open_: list[Step] = []
@@ -827,7 +833,7 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
         if gone:  # said once, as what is missing
             out.doubts = [d for d in out.doubts if not any(s.words == d and s.name in CHARTS for s in left)]
             out.visible = [d for d in out.visible if d in out.doubts]
-    _deck_pictures(out, steps, request, also)
+    _deck_pictures(out, steps, request, also, lines)
     out.there = _made(steps, out.charts, left, out.together)
     out.seconds = time.monotonic() - started
     log.info("end of the job: %d there, %d missing, %d not confirmed, %d did not take, %d settled, %.0f ms%s",
@@ -841,14 +847,14 @@ _LAYOUT_SAID = {"poster": "filling the slide with the slide's words inside the p
                 "full": "filling the whole slide", "beside": "beside the text"}
 
 
-def _deck_pictures(out: EndState, steps: list[Step], request: str, also: str) -> None:
+def _deck_pictures(out: EndState, steps: list[Step], request: str, also: str, lines: Iterable[str] = ()) -> None:
     """A deck's pictures against the user's words: "the text inside the picture" is a poster on every slide that
     has a picture, "takes the whole slide" a picture that covers it. What the deck skills read back says how each
     slide stands (``data.layouts``, slide number -> beside, full or poster); a slide that stands otherwise is
     missing, with the one call that lays it out as asked."""
     from . import deck_wishes
 
-    wish = deck_wishes.layout(request) or deck_wishes.layout(also)
+    wish = deck_wishes.layout([also, *(lines or [request])])  # the job's own text first: what the user said later wins
     if not wish:
         return
     layouts: dict[str, str] = {}

@@ -4326,6 +4326,13 @@ class LiveSession:
                 await self._ask_for_answer(owed, out_before)
                 return
         doubted = yes_no_verdict((answers or {}).get("doubted")) == "yes"
+        if request == self._job_request and getattr(self.final.end, "doubted", False):
+            # The job ended as "not sure": every step read itself back, and what is there is still not clearly what was
+            # asked for. No read-back and no look settles that: never the green check, and the voice is not told that it
+            # is proved (review of 31 Dec 2026).
+            self._show_end(False)
+            if verdict != "yes":
+                return
         if verdict != "yes":
             claimed = yes_no_verdict((answers or {}).get("claims_done")) == "yes"
             if (claimed or doubted) and request == self._job_request:

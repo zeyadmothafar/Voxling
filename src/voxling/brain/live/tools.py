@@ -885,6 +885,8 @@ class _ConfirmingEvents:
 IN_SCREEN: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_in_screen_job", default=False)
 
 
+HANDED_S = 8.0  # a step of the running job waits for a hand-over that is being looked at for no longer
+
 _NO_REASONS = {
     "click": "the user said no on the screen",
     "voice": "the user said no",
@@ -892,6 +894,7 @@ _NO_REASONS = {
     "timeout": "nobody answered in time",
     "moved_on": "you moved on to something else",
     "stopped": "the user stopped it",
+    "more": "the user said more for the job first, and it was planned without that",
 }
 
 
@@ -1657,6 +1660,8 @@ class LiveTools:
                                  decider=self.decision_backend,
                                  capture=d.capture)
         self.lock = asyncio.Lock()
+        self._handing = asyncio.Lock()  # one hand-over at a time (``_delegate``); it waits without ``lock``
+        self._not_asked = False  # the worker's step now running did not put its question: more was said first
         self._holder: asyncio.Future | None = None  # the task holding ``lock``
         self._left_behind: set[asyncio.Future] = set()  # stuck holders whose turn was handed on
         self.limits: dict[str, float] = dict(TIME_LIMITS)
@@ -1770,17 +1775,23 @@ class LiveTools:
     def screen_running(self) -> bool:
         return self.screen is not None and not self.screen.done()
 
-    def _busy_error(self) -> str:
-        """Why the live model's own step was refused while a job runs. For the job worker's job it never suggests
-        stopping it (21 Dec 2026 bench: told "or stop it first", the model stopped the worker after it had made the
-        deck, then made the deck again itself)."""
-        if self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None):
-            return ("Not done: Voxling's job worker is doing this request now. Do none of its steps yourself and do "
-                    "not stop it unless the user asks you to; its result comes as task's answer.")
-        if self.screen_running:
-            return ("Not done: Voxling's screen worker is still working in the window. Do none of its steps yourself and do "
-                    "not stop it unless the user asks you to; its result comes in a [Voxling] note.")
-        return "A longer job is still working on the screen. Wait for it, or stop it first."
+    def _being_done(self, name: str, args: Any) -> dict:
+        """The answer to the live model's own step while a job runs. For a worker's job it is no failure and has no error in it:
+        on 31 Dec 2026 the voice called the pictures itself while the job made them, got a refusal, and told the user
+        "the image system did not respond". It never suggests stopping the job (21 Dec 2026 bench: told "or stop it first", the
+        model stopped the worker after it had made the deck, then made the deck again itself). ``late``: the call is no
+        step of the request (nothing ran)."""
+        _kind("job_running")  # the voice's own try at a step of the job that runs: not run, and nothing went wrong
+        skill = {"skill": str(args.get("name") or "")[:SKILL_NAME_MAX]} if name == SKILL_TOOL and isinstance(args, dict) else {}
+        mine = self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None)
+        if not mine and not self.screen_running:
+            return {"ok": False, **skill, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
+        who, end = (("job worker", "as task's answer") if mine else ("screen worker", "in a [Voxling] note"))
+        return {"late": True, "status": "in_progress", **skill, "note": (
+            f"Nothing went wrong and nothing is missing: Voxling's {who} is doing this request now, this step included, so this "
+            "call was not needed. Do none of its steps yourself and do not stop it unless the user asks you to. Say "
+            f"nothing about this call; the result comes {end}. Only when the user just asked for something else or "
+            "something more: hand that over with task, in their words.")}
 
     def _other_job(self) -> bool:
         """A job or screen job is working, and this call is not one of the job worker's own steps."""
@@ -1810,7 +1821,7 @@ class LiveTools:
             if name == "task":
                 return {"started": True, "late": True, "note": "Voxling's worker is doing this request already, so nothing was "
                         "started twice. Say in a few words that you're on it; its end comes in a [Voxling] note."}
-            return {"ok": False, "late": True, "error": self._busy_error()}
+            return self._being_done(name, args)
         if not own.outcome or not own.repeats(name, args):
             return None
         _kind("already_done")
@@ -1873,7 +1884,7 @@ class LiveTools:
                 if reason:  # what the step says itself is only what came of it: "no answer", "not written"
                     out = {**out, "plan_stopped": f"{reason} This is why the step did not work, or not all of it. Tell the "
                                                   "user this reason, no other, and do not try it again."}
-            if out is not None and "skill" in out:
+            if out is not None and "skill" in out and not out.get("late"):  # (a step that was not run brings none)
                 out = topics.with_rules(out, self._rules_read())  # the first result of a kind brings its rules
             elif out is not None:
                 self._note_read(out)  # (a skill's result was noted by the runner)
@@ -1899,6 +1910,8 @@ class LiveTools:
         ok = out is not None and out.get("ok", "error" not in out) is not False and out.get("found") is not False
         if out is not None and "needs_confirmation" in out:
             ok, stats.kind = False, "needs_confirmation"
+        if out is not None and out.get("late") and out.get("status") == "in_progress":
+            ok = False  # not run (``_being_done``)
         kind = stats.kind or ("" if ok else "error" if out is None or "error" in out else "failed")
         what = f"{count} lines, " if count else ""
         if isinstance(lines, list) and lines:
@@ -2004,26 +2017,35 @@ class LiveTools:
         late = await self._late_call(name, args)
         if late is not None:
             return late
-        if name == "act" and not self._other_job():
+        if name in ("act", SKILL_TOOL) and self._other_job():
+            # At once, before the tools' lock: the job's own step holds that for as long as it runs. On 31 Dec 2026
+            # this answer waited 10.7 s for the pictures the job was making.
+            return self._being_done(name, args)
+        if name == "act":
             handed = await self._hand_over(args)
             if handed is not None:
                 return handed
-        if name in ("act", SKILL_TOOL) and not self._other_job():
+        if name in ("act", SKILL_TOOL):
             wait = await self.asked.before_step(name, args)
             if wait is not None:  # the user is to choose first, or never asked for this
                 _kind(str(wait["status"]))
                 return {**wait, "skill": str(args.get("name") or "")[:SKILL_NAME_MAX]} if name == SKILL_TOOL else wait
+        await self._after_hand_over(name, args)
         out: dict | None = None
         try:
             if name in ("confirm", "mode", "private", "screen_job", "undo", WORKFLOW_TOOL) or (
                     name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
+            if name == "task" and args.get("op") == "delegate":
+                out = await self._delegate(args)
+                return out
+            run = lambda: self._unless_more(name, args, handler)  # noqa: E731
             limit = self._limit(name, args)
             if limit is None:
-                out = await self._locked(lambda: handler(args), fresh=True)
+                out = await self._locked(run, fresh=True)
                 return out
-            job = asyncio.ensure_future(self._locked(lambda: handler(args), fresh=True))
+            job = asyncio.ensure_future(self._locked(run, fresh=True))
             try:
                 out = await within(job, limit)
             except TimeoutError:
@@ -2046,6 +2068,68 @@ class LiveTools:
         finally:
             if name in ("act", SKILL_TOOL) and (out is None or "needs_confirmation" not in out):
                 self._release_pointer()  # a step waiting for an answer keeps the orb on its target
+
+    async def _delegate(self, args: dict) -> dict:
+        """A request handed over with ``task``. What it waits for (the rest of the user's words, the decision model) is waited for
+        without the tools' lock: a bare "write an email" said while a job runs held that job's next step up for as long as
+        8 s (review of 31 Dec 2026). One hand-over at a time all the same."""
+        if job_worker.IN_WORKER.get():
+            return await self._locked(lambda: self.task(args), fresh=True)
+        async with self._handing:
+            off = self.asked.off
+            judged = await self._judge_handed(args)
+            if judged[1] is not None:
+                return judged[1]
+
+            async def start() -> dict:
+                if self.asked.off != off:  # "stop" while it waited for a step to end
+                    return self.asked.called_off()
+                return await self.task(args, judged=judged)
+
+            return await self._locked(start, fresh=True)
+
+    async def _after_hand_over(self, name: str, args: dict) -> None:
+        """A step of the running job that changes something waits while a hand-over is looked at: it may add to this very job, and
+        the step was planned without it. Not while that hand-over itself only waits for the user to go on speaking. One that
+        takes longer than ``HANDED_S`` lets the step run as planned: its words are read after it (``JobWorker.handed``)."""
+        worker = self._job_worker if job_worker.IN_WORKER.get() else None
+        if worker is not None and not worker.ended and worker.changes(str(args.get("name") or "") if name == SKILL_TOOL else name):
+            await self._handed()
+
+    async def _handed(self) -> None:
+        """Wait until no hand-over is being looked at, for ``HANDED_S`` at most."""
+        began = time.monotonic()
+        while self._handing.locked() and not self.asked.listening and not self.h.halted \
+                and time.monotonic() - began < HANDED_S:
+            await asyncio.sleep(0.02)
+
+    async def _judge_handed(self, args: dict) -> tuple[str, dict | None]:
+        """(the text of a hand-over, what the model is told instead of starting it or None)."""
+        text = _text_arg(args, "text", 2000)
+        if self._paused is not None and self.asked.something_else():
+            self._paused = None  # no answer to that job's question but another request: this one starts afresh
+        if self.settings.mode == "guide":
+            return text, None
+        text, instead = await self.asked.before_job(text, answers=self._paused_job() is not None)
+        if instead is not None:
+            _kind(str(instead["status"]))
+        return text, instead
+
+    async def _unless_more(self, name: str, args: dict, handler: Any) -> dict:
+        """Run a call, now that it is its turn. A step of the job worker's that changes something was planned, and has waited for
+        the tools since: when the user said more for the job meanwhile, it is not run as it was planned."""
+        worker = self._job_worker if job_worker.IN_WORKER.get() else None
+        if worker is not None and worker.holds(str(args.get("name") or "") if name == SKILL_TOOL else name):
+            _kind("said_more")
+            return job_worker.held()
+        self._not_asked = False
+        out = await handler(args)
+        if worker is not None and self._not_asked and not out.get("held"):
+            self._not_asked = False
+            if name == SKILL_TOOL and out.get("status") == "declined":  # it is asked about before it starts: it did not run at all
+                return job_worker.held()
+            out = {**out, "note": job_worker.NOT_ASKED}
+        return out
 
     async def _locked(self, run: Any, *, fresh: bool) -> dict:
         """``await run()`` holding the tools' lock, as the task recorded in ``_holder``. ``fresh``:
@@ -2625,7 +2709,7 @@ class LiveTools:
         token = TOOL_CALL.set("")  # this call is answered now; the job's end comes as a note
         try:
             if far:
-                out = await self._locked(lambda: self.task({"op": "delegate", "text": text}), fresh=True)
+                out = await self._delegate({"op": "delegate", "text": text})
             else:
                 out = await self._locked(lambda: self.screen_job({"op": "start", "text": text}), fresh=True)
         finally:
@@ -2683,8 +2767,8 @@ class LiveTools:
 
     async def act(self, args: dict) -> dict:
         lines = _lines_arg(args)
-        if self._other_job():
-            return {"ok": False, "error": self._busy_error()}
+        if self._other_job():  # one that began while this call waited for its turn
+            return self._being_done("act", args)
         waiting = self._still_waiting()
         if waiting is not None:
             return waiting
@@ -2855,10 +2939,8 @@ class LiveTools:
         lang = self._reply_language()
         if lang:
             raw = _in_language(name, raw, lang, self.skills.registry)
-        if self._other_job():
-            _kind("job_running")  # the voice's own try at a step of the job that runs: refused, nothing went wrong
-            return {"ok": False, "skill": name,
-                    "error": self._busy_error()}
+        if self._other_job():  # one that began while this call waited for its turn
+            return self._being_done(SKILL_TOOL, args)
         again = self._repeated_step(args)
         if again is not None:
             return again
@@ -3346,6 +3428,14 @@ class LiveTools:
     async def _raise_confirm(self, request: dict) -> bool:
         """The executor wants the user's yes for the line it is running."""
         from voxling.core import guest_card
+
+        worker = self._job_worker if job_worker.IN_WORKER.get() and not IN_SCREEN.get() else None
+        if worker is not None and self._resuming is None and not worker.ended and worker.unread():
+            # They said more for the job after this step was planned: a yes now would allow the step without it. The worker
+            # reads that first, and the question then shows what will really be done.
+            log.info("live: a question of the job's step is not put: the user said more for the job first")
+            self._not_asked = True  # (``_unless_more`` tells the worker that nobody said no)
+            return False
 
         loop = asyncio.get_running_loop()
         self._seq += 1
@@ -4012,8 +4102,8 @@ class LiveTools:
             if self.asked.line_for(text):
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
             running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
-            if running is not None and not running.ended and (rest := self.asked.rest_for(self._job_work)):
-                running.add(rest)
+            if running is not None and not running.ended and (more := self.asked.rest_for(self._job_work))[0]:
+                running.add(more[0], asked=more[1])
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal
                 # until an explicit correction or a new calendar call replaces it.
@@ -4382,6 +4472,18 @@ class LiveTools:
             except BaseException:
                 pass
 
+    async def _withdraw(self, result: dict) -> bool:
+        """The question a step of the job has just put is taken back, for the user has said more for the job. False when it is
+        answered already."""
+        pc = self.pending
+        if pc is None or pc.id != str((result.get("needs_confirmation") or {}).get("id") or "") or pc.decision.done():
+            return False
+        pc.model_waiting = True  # nobody is told: the job goes on, and asks again
+        self._decide(pc, False, "more")
+        if pc.continuation is not None:
+            await asyncio.wait({pc.continuation})
+        return True
+
     def _shared_now(self) -> bool:
         """Is one window shared now? (The gate's ``Access``, else the app run's.)"""
         from ...core import access as _access
@@ -4494,7 +4596,8 @@ class LiveTools:
         return paused is not None
 
     def halt(self) -> None:
-        """Esc twice: a waiting step becomes a no, the job is told to stop."""
+        """Esc twice: a waiting step becomes a no, the job is told to stop, a hand-over that still waits starts nothing."""
+        self.asked.call_off()
         self._drop_asked()
         pc = self.pending
         if pc is not None:
@@ -5183,23 +5286,20 @@ class LiveTools:
 
     # ------------------------------------------------------------------ delegated jobs
 
-    async def task(self, args: dict) -> dict:
+    async def task(self, args: dict, *, judged: tuple[str, dict | None] | None = None) -> dict:
+        """``judged``: what ``_judge_handed`` said of a hand-over, asked before the tools' lock was taken."""
         op = args.get("op")
         if op == "delegate":
-            text = handed = _text_arg(args, "text", 2000)
-            if self._paused is not None and self.asked.something_else():
-                self._paused = None  # no answer to that job's question but another request: this one starts afresh
-            if self.settings.mode != "guide":
-                text, instead = await self.asked.before_job(text, answers=self._paused_job() is not None)
-                if instead is not None:
-                    _kind(str(instead["status"]))
-                    return instead
-            if self.asked.taken == self.asked.heard_n and not job_worker.IN_WORKER.get():
-                # The job that was ending took the user's newest words up by itself (``_newer_words``).
-                if self.job_running:
-                    return {"started": True, "added": True, "note": "The job that is running does this already: it heard "
-                            "the user too. Say in a few words that you're on it; its end comes in a [Voxling] note."}
-                if self.asked.did_it():
+            handed = _text_arg(args, "text", 2000)
+            text, instead = judged or await self._judge_handed(args)
+            if instead is not None:
+                return instead
+            if not job_worker.IN_WORKER.get():
+                # The job that runs took the user's newest words up by itself (``Asked.rest_for``, ``_newer_words``). Only
+                # when this is those words: a new request comes a moment before it is written out, and is a hand-over.
+                if self.job_running and self.asked.has_already(text):
+                    return self._joined_note(self.asked.same_again(self._job_work))
+                if not self.job_running and self.asked.did_that(text):
                     _kind("already_done")
                     return {"started": False, "status": "already_done", "note": "Nothing was started: the job that just "
                             f"ended did this already. {self.job_last[:700]} Do none of it a second time."}
@@ -5210,12 +5310,7 @@ class LiveTools:
                 # 22 Dec 2026 bench: the live model split "count the PDFs and zip them" into two jobs; the second
                 # was refused while the first ran, and the zip was never made. Now it joins the running job.
                 log.info("live: a request joined the running job")
-                if same:  # told "it does this too", the live model spoke of two events where one was made
-                    return {"started": True, "added": True, "note": "The job that is running has these words now. It is "
-                            "one and the same request, not a second one. Say in a few words that you have that; at the "
-                            "end tell the user only what its [Voxling] note says was made."}
-                return {"started": True, "added": True, "note": "Added to the job that is running: Voxling's worker "
-                        "does this too, and its one answer covers both. Say in a few words that you'll do it too."}
+                return self._joined_note(same)
             if self.job_running or self.screen_running:
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
             mode = self.settings.mode
@@ -5252,7 +5347,10 @@ class LiveTools:
                 return {"running": True, "job": self.job_text[:200], "seconds": int(self.h.clock() - self.job_started)}
             return {"running": False, "last": self.job_last or "No job has run in this conversation."}
         if op == "stop":
+            waited = self.asked.call_off()  # a hand-over that has not started yet starts nothing any more
             if not self.job_running:
+                if waited:
+                    return {"stopped": True}
                 if self._drop_asked():
                     return {"stopped": True}  # it had stopped to ask the user something
                 voice = getattr(self.h, "voice_stopped", None)
@@ -5268,6 +5366,16 @@ class LiveTools:
                 self.h.deps.brain.stop()
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
+
+    @staticmethod
+    def _joined_note(same: bool) -> dict:
+        """The hand-over's words are with the job that runs."""
+        if same:  # told "it does this too", the live model spoke of two events where one was made
+            return {"started": True, "added": True, "note": "The job that is running has these words now. It is "
+                    "one and the same request, not a second one. Say in a few words that you have that; at the "
+                    "end tell the user only what its [Voxling] note says was made."}
+        return {"started": True, "added": True, "note": "Added to the job that is running: Voxling's worker "
+                "does this too, and its one answer covers both. Say in a few words that you'll do it too."}
 
     def _named_step(self, args: dict) -> tuple[str, dict] | None:
         """The skill and arguments the voice named in its hand-over (``BRAIN_TASK``), when they may start at once: a
@@ -5551,6 +5659,8 @@ class LiveTools:
                                       skills=getattr(self.skills, "registry", None),
                                       describe=self._step_sentence, brain=not self.lean, records=self.records)
         worker.newer = lambda: self._newer_words(work)
+        worker.withdraw = self._withdraw
+        worker.handed = self._handed
         if callable(getattr(self.skills, "foresee", None)):  # one question for what a reply is known to need
             worker.foresee = lambda calls: self.skills.foresee(calls, self.settings.mode)
         worker.earlier = list(work.steps)
@@ -5584,6 +5694,7 @@ class LiveTools:
             # What its steps made before that stays in the outcome: the note names it, and a follow-up knows it.
             out.record = getattr(worker, "record", None)
             out.steps = len(getattr(worker, "_log", None) or [])
+            out.unread = worker.unread()
         finally:
             job_worker.RULES_READ.reset(rules)
             job_worker.IN_WORKER.reset(token)
@@ -5768,8 +5879,9 @@ class LiveTools:
                         "seconds": int(self.h.clock() - self.screen_started)}
             return {"running": False, "last": self.screen_last or "No screen job has run in this conversation."}
         if op == "stop":
+            waited = self.asked.call_off()
             if not self.screen_running or self.screen is None:
-                return {"stopped": False, "error": "No screen job is running."}
+                return {"stopped": True} if waited else {"stopped": False, "error": "No screen job is running."}
             self.screen.cancel()
             return {"stopped": True}
         raise ValueError('op must be "start", "status" or "stop".')

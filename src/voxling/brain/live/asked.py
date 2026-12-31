@@ -52,6 +52,8 @@ DECIDE_S = 1.2  # the longest an unclear job waits for the decision model
 HEAR_S = 1.0  # the longest it waits for words of the user that are still being written out
 CUT_S = 2.5  # a request that stops in the middle ("Show my calendar and then add.") waits this long for its rest, ...
 CUT_SPEAKING_S = 8.0  # ... and this long while the user still speaks
+BARE_S = 2.5  # a request that names no content while the user speaks on: this long for the first words to be written out
+WRITTEN_S = 1.0  # ... and what they said is written out this soon after they stop
 KEEP_S = 300.0  # a request held for the user's choice is kept this long
 KEEP_LINES = 8  # of the user's lines, the ones compared with a job
 WORK_S = 1800.0  # unfinished work can go on for this long
@@ -794,6 +796,40 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
     return ""
 
 
+# A thing spoken of as one that is there: "the pictures", "each slide".
+_DEFINITE = re.compile(
+    r"(?<!\w)(?:the|each|every|all|both|its|their|these|those|this|that|el|la|los|las|cada|todas?|todos?|le|les|l|chaque|tous|toutes|"
+    r"de|het|elke?|alle|iedere?|كل|كلها|كلهم|جميع)(?: \w+)? $|(?<!\w)l'$")
+
+
+def _of_the_work(folded: str, names: Iterable[str]) -> bool:
+    """One of these things is spoken of as one that is there: "the pictures", "each slide"."""
+    return any(_DEFINITE.search(folded[:m.start()]) or re.match(r"[وف]?(?:ال|لل|بال|كال)", m.group())
+               for name in names for m in THINGS[name].finditer(folded))
+
+
+# A line that points at something: "make the font bigger", "take the text out of the pictures". Without it, a request that does
+# not go on with the work ("make a presentation about cats", "open YouTube") is plainly one of its own.
+_POINTS = re.compile(r"(?<!\w)(?:the|each|every|all|both|its?|their|them|these|those|this|that|el|la|los|las|cada|le|les|chaque|de|het|elke?|ze)(?!\w)"
+                     r"|(?<!\w)[وفبكل]?ال\w|(?<!\w)لل\w")
+# A line that refuses or stops something: "no lo envies", "stop sending", "stuur niets". Said while a job runs it is never a
+# request of its own.
+_REFUSES = re.compile(r"^(?:(?:and|but|please|y|pero|et|mais|en|maar|و|بس) )*(?:no|not|don't|dont|do not|never|stop|cancel|nunca|para|deja de|non|ne|arrete\w*|"
+                      r"jamais|nee|niet|nooit|geen|لا|ما(?! ه[وي])|مش|مو|بلاش|وقف\w*|الغ\w*)(?!\w)|^n'|(?<!\w)(?:nothing|nada|rien|niets|niks|ولا شي\w*)(?!\w)|"
+                      r" (?:pas|niet)$")
+# What stands around a request and changes nothing in it.
+_AROUND = (r"(?:please|and|also|then|too|as well|can you|could you|por favor|y|tambien|puedes|s'il te plait|s'il vous plait|et|aussi|alsjeblieft|en|ook|"
+           r"لو سمحت|من فضلك|كمان|و)")
+_AROUND_IT = re.compile(rf"^(?:{_AROUND} )+|(?: {_AROUND})+$")
+
+
+def same_words(a: str, b: str) -> bool:
+    """The same request, word for word: only "and", "please" or "too" around it may differ. A shared word or a shared thing is no
+    match ("make a presentation about cats" is not the one about robots; review of 31 Dec 2026)."""
+    a, b = (_AROUND_IT.sub("", " ".join(fold(x).split())) for x in (a, b))
+    return bool(a) and a == b
+
+
 _THANKS = frozenset(fold("eso es todo tout alles okay thanks thank great good nice cool perfect fine alright gracias genial vale merci super parfait bedankt "
                          "dank prima goed شكرا تمام ممتاز حلو").split())
 
@@ -968,6 +1004,25 @@ def cut_off(line: str) -> bool:
     return kind_of(line) in (REQUEST, LOOK) and _OPEN_END.search(fold(line)) is not None
 
 
+def bare(line: str) -> bool:
+    """A request to make something that says nothing of what goes in it: "I want you to write an email". "Open Teams" is
+    whole, so is "save the document", and so is anything with a name, a subject, a number or a site in it."""
+    folded = fold(line)
+    return (kind_of(line) == REQUEST and bool(things(folded) & _FILLED) and not _WHOLE.match(_bare(folded))
+            and not _of_the_work(folded, things(folded) & _FILLED) and not _details(folded) - {"hey", "hello", "voxling"} and not re.search(r"\d", folded) and not counts(folded) and not sites(folded)
+            and re.search(r"(?<!\w)(?:this|that|these|those|it|them|same|esta?|est[eo]s?|ese|esa|lo|ce|cette|ces|cela|ca|"
+                          r"dit|dat|deze|die|هاد|هاي|هذا|هذه|نفس)(?!\w)", folded) is None)
+
+
+# Done to a thing that is there: nothing more has to be said.
+_WHOLE = re.compile(
+    r"^(?:open|close|print|save|delete|remove|erase|find|search|show|move|copy|export|download|upload|undo|stop|abre|abrir|cierra|guarda|borra\w*|busca\w*|"
+    r"ouvre|ouvrir|ferme|enregistre|supprime|cherche|sluit|bewaar|verwijder|zoek|افتح\w*|سكر\w*|اغلق|احفظ\w*|احذف\w*|امسح|ابحث)(?!\w)")
+
+# What a request fills with something: a name, a subject, a day.
+_FILLED = frozenset({"document", "sheet", "deck", "pdf", "mail", "message", "event"})
+
+
 def _answers(text: str) -> bool:
     """Their words can be the answer to the options, not only a question about them."""
     return kind_of(text) != QUESTION or bool(_PICKS.search(fold(text)) or sites(text))
@@ -979,6 +1034,26 @@ _WHOLE_JOBS = frozenset({"web.articles_to_docs", "web.mail_with_files", "office.
 _LOOKS = READ_ONLY_SKILLS | {"files.find_and_read", "web.links", "web.search"}
 _STOPPED = re.compile(r"(?<!\w)(?:never ?mind|forget (?:it|about it)|cancel|leave it|not now|no thanks|dejalo|olvidalo|"
                       r"laisse tomber|oublie|laat maar|vergeet het|خلاص|انسي|بلاش|لا شكرا|الغي)(?!\w)")
+# The whole line takes a request back: these, with only the words of ``_OFF_WITH`` around them.
+_OFF = (r"(?:never ?mind(?: (?:it|that))?|(?:forget|scratch|drop|skip|leave|stop|cancel) (?:it|that|this|everything|all of it)(?: there)?|forget about (?:it|that)|"
+        r"stop|cancel|abort|not now|(?:that's )?enough|no|nope|nah|don't (?:bother|do (?:it|that|anything))|"
+        r"i(?:'ve)? changed my mind|i (?:don't|do not) (?:need|want) (?:it|that|this)(?: any ?more)?|"
+        r"mejor no|ya no(?: lo (?:quiero|necesito))?|ahora no|para|basta|detente|cancela(?:lo)?|dejalo|olvidalo|no lo hagas|(?:he cambiado|cambie) de (?:idea|opinion)|"
+        r"non|laisse(?:z)?(?: tomber)?|oublie(?:z)?(?: ca)?|arrete(?:z)?|annule(?:z)?|pas maintenant|ne (?:le|la) fais pas|j'ai change d'avis|"
+        r"nee|niet doen|laat maar|vergeet (?:het|maar)|niet nu|toch niet|stop maar|annuleer|doe maar niet|ik heb me bedacht|"
+        r"لا|خلاص|خلص|بلاش|وقف|توقف|الغ(?:ي|يه|يها)?|انس(?:ي|اه|اها|ي الموضوع|ي الامر)?|مش (?:هلا|الان|دلوقتي)|ليس الان|ما بدي (?:ياه|ياها)|غيرت رايي)")
+_OFF_WITH = (r"(?:ok|okay|oh|ah|hmm+|um+|uh|well|actually|sorry|wait|please|just|now|then|voxling|thanks|thank you|for now|"
+             r"espera|perdon|por favor|ya|gracias|vale|bueno|en fait|attends|pardon|s'il te plait|s'il vous plait|merci|bon|finalement|"
+             r"wacht|eigenlijk|alsjeblieft|bedankt|استني|لحظه|لو سمحت|من فضلك|شكرا|طيب|اوكي)")
+_IS_OFF = re.compile(rf"^(?:{_OFF_WITH} )*{_OFF}(?: (?:{_OFF}|{_OFF_WITH}))*$")
+
+
+def calls_off(text: str) -> bool:
+    """A line that takes back the request still being started, and says nothing else. "Never mind, to Dana" and "cancel my
+    appointment" are part of the request."""
+    return _IS_OFF.match(" ".join(fold(text).split())) is not None
+
+
 _PICKS = re.compile(r"(?<!\w)(?:how about|what about|maybe|let's (?:go with|use|take)|go with|i(?:'ll| will)? (?:take|prefer|choose|pick|like)|que tal|"
                     r"mejor|prefiero|plutot|je prefere|prends|liever|doe maar|neem|خلينا|خلي|بفضل|افضل|خذ|خد)(?!\w)")
 
@@ -991,6 +1066,7 @@ class Asked:
         self.lines: list[Line] = []
         self.heard_n = 0  # lines heard; a sentence heard in two pieces counts twice
         self.same_line = False  # the piece heard last went into the line before it
+        self.piece = ""  # what was heard last, without the line it went into
         self.held: Held | None = None
         self.news_site = ""  # what the user answered when asked which news site: not asked again
         self.cut_told = -1  # the line that stops in the middle of which the model was told
@@ -998,7 +1074,12 @@ class Asked:
         self.unfinished: tuple[str, float] | None = None  # a job that ended with something left, and when
         self.works: list[Work] = []  # the user's pieces of work, the latest last
         self.on: tuple[Work, str, int] | None = None  # the newest line goes on with this work: how, and which line
-        self.taken = -1  # the line a job took up by itself when it was about to end (``newer_words``)
+        self.taken = -1  # the line a job took up by itself: while it runs (``rest_for``), or about to end (``newer_words``)
+        self._took: tuple[Work, list[str]] | None = None  # ... with the work it is part of, and all such lines of that work
+        self.told = -1  # the line a running job was only told of (``rest_for``)
+        self.off = 0  # how often a hand-over that had not started yet was to be called off (``call_off``)
+        self.handing = 0  # hand-overs that wait or are judged now
+        self.listening = False  # ... and one of them waits for the rest of the user's words
         self.checks: list[tuple[str, str, float]] = []  # (verdict, why, seconds) of each job, for tests and probes
 
     # ------------------------------------------------------------------ what is said
@@ -1014,7 +1095,7 @@ class Asked:
         if not text:
             return
         now, said = self.tools.h.clock(), self._spoken()
-        self.heard_n += 1
+        self.heard_n, self.piece = self.heard_n + 1, text
         last = self.lines[-1] if self.lines else None
         self.same_line = last is not None and not said and now - last.at <= PIECES_S
         if self.same_line:
@@ -1190,41 +1271,70 @@ class Asked:
     def also(self, work: Work) -> None:
         """More was asked for while ``work``'s job runs, and it does that too: the newest line is part of it now."""
         drafts = self.tools.skills.drafts
-        line = self.lines[-1].text if self.lines else ""
+        line = self.piece or (self.lines[-1].text if self.lines else "")
         if drafts is not work.drafts:
             self.works = [w for w in self.works if w.drafts is not drafts]
             work.later = [*work.later, ("", line[:600])][-8:]
             self.tools.skills.drafts = work.drafts
-        if line:
+        if line and self.taken != self.heard_n:
             work.drafts.add(line)
 
     def newer_words(self, work: Work) -> str:
         """What the user said since ``work``'s job began that goes on with it, and nothing has taken up: the job does
         that before it ends. "" when there is nothing, or when it is something else."""
         on = self._on_now()
-        text = self.lines[-1].text if self.lines else ""
-        if on is None or on[0] is not work or (on[1] == PART_OF_IT and not _says_something(text)):
+        text = self.piece
+        if on is None or on[0] is not work or self.told == self.heard_n or (on[1] == PART_OF_IT and not _says_something(text)):
             return ""
-        for line in self.lines:
-            line.used = True
-        self.taken = self.heard_n
-        work.drafts.add(text)
+        self._taken_up(work, text)
         log.info("asked: the user said more while the job was ending (%s): it does that too", on[1])
         return text
 
-    def rest_for(self, work: Work | None) -> str:
-        """The newest line is the rest of the sentence ``work``'s job was started with ("in a Word document on my desktop"): the
-        job needs it now, not when it ends. "" when it is anything else."""
-        on = self._on_now()
-        text = self.lines[-1].text if self.lines else ""
-        if on is None or on[0] is not work or on[1] != PART_OF_IT or not rest_of_sentence(text):
-            return ""
+    def rest_for(self, work: Work | None) -> tuple[str, bool]:
+        """The newest line, for ``work``'s job that runs now, and whether it is surely asked of it. Every line goes to the job
+        while it can still change something, except a request that is plainly one of its own and refuses nothing (the live model
+        hands that over) and a bare "okay, thanks". No rule here decides whether a line is about the job: one that may not be is only told, as
+        something the user said, and the job's worker judges it (``JobWorker.add``).
+
+        31 Dec 2026: "the information should be inside the pictures" was kept in ``Work.later``, and the job made the deck
+        without it. A filter for remarks then lost "don't send it", which is far worse than a worker that reads "dinner is
+        ready". The newest piece alone counts: two pieces said close together are one ``Line``, which starts with the request."""
+        text, on, kind = self.piece, self._on_now(), kind_of(self.piece)
+        if work is None or on is not None and on[0] is not work or not [
+                w for w in fold(text).split() if w not in _FILLER and w not in _THANKS]:
+            return "", False
+        asks = kind in (REQUEST, LOOK)
+        if on is None and asks and not _POINTS.search(fold(text)) and not _REFUSES.search(fold(text)):
+            return "", False
+        if on is not None and (rest_of_sentence(text) or asks and on[1] not in (SAYS_SO, SAID_AGAIN)):
+            self._taken_up(work, text)
+            log.info("asked: the user asked for more while the job runs (%s): it hears it now", on[1])
+            return text, True
+        self.told = self.heard_n
+        work.drafts.heard.append((len(work.drafts.lines), text))
+        log.info("asked: the user said something while the job runs: it hears it now, and judges it")
+        return text, False
+
+    def _taken_up(self, work: Work, text: str) -> None:
+        """The job that runs does this too: no other job starts for it."""
         for line in self.lines:
             line.used = True
-        self.taken = self.heard_n
-        work.drafts.add(text)
-        log.info("asked: the rest of the sentence came after the job began: it hears it now")
-        return text
+        had = self._took[1] if self._took is not None and self._took[0] is work else []
+        self.taken, self._took = self.heard_n, (work, [*had, text])
+        work.drafts.add(text, handed=False)
+
+    def has_already(self, job: str) -> bool:
+        """The live model hands over ``job``, and it is word for word what the job was asked, or a line that job took up by
+        itself. Anything else is a hand-over like any other: a new request often comes a moment before its words are
+        written out, when the newest line is still the one that was taken."""
+        if self.taken != self.heard_n or self._took is None:
+            return False
+        work, lines = self._took
+        return any(same_words(job, x) for x in (work.words, *lines))
+
+    def did_that(self, job: str) -> bool:
+        """``has_already``, for a job that has ended and did it."""
+        return self.has_already(job) and self.did_it()
 
     def nothing_since(self, since: float) -> bool:
         """Nothing has been heard since ``since``: the user's words may still be on their way."""
@@ -1320,11 +1430,39 @@ class Asked:
         the answer to its own question, and this text goes to it: only a plain question of the user's stops it."""
         if job_worker.IN_WORKER.get():
             return job, None
-        started = time.perf_counter()
+        off = self.off
+        self.handing += 1
+        try:
+            text, instead = await self._judged(job, answers)
+        finally:
+            self.handing -= 1
+        return (job, self.called_off()) if self.off != off else (text, instead)
+
+    def call_off(self) -> bool:
+        """The user stops: a hand-over that waits for the rest of their words, or is still judged, starts nothing. Was there one?"""
+        self.off += 1
+        return self.handing > 0
+
+    def called_off(self) -> dict:
+        """What the live model is told instead of starting a request the user has just taken back."""
+        for line in self.lines:
+            line.used = True
+        for work in self.works:
+            work.dropped = work.dropped or work.state == NEW
+        log.info("asked: the request was called off before it started")
+        self.checks.append(("called off", "", 0.0))
+        return {"started": False, "status": "called_off", "note": (
+            "Nothing was started: the user took this request back before it began. Do not start it, and do not ask about it. "
+            "Say in a word or two that it is off.")}
+
+    async def _judged(self, job: str, answers: bool) -> tuple[str, dict | None]:
+        started, off = time.perf_counter(), self.off
         if not self.lines or self.lines[-1].used:
             await self._more_words()  # called before their words were written out: the line before must not decide
         if not self.lines:
             return job, None
+        if not answers and self.tools.job_running and self.has_already(job):
+            return job, None  # the job that runs has these words already: ``task`` says so
         if answers:
             verdict = judge(job, self.lines)
             if verdict.what == ANSWER:
@@ -1333,10 +1471,17 @@ class Asked:
                 line.used = True
             return job, None
         if not self.lines[-1].used and cut_off(self.lines[-1].text) and not self._heard_more(job):
-            job, instead = await self._rest_of_it(job)
+            job, instead = await self._listen(self._rest_of_it(job))
             if instead is not None:
                 self.checks.append(("cut off", "", time.perf_counter() - started))
                 return job, instead
+        elif not self.lines[-1].used and self._speaks_on() and bare(self.lines[-1].text) and not self._heard_more(job):
+            job, another = await self._listen(self._speaking_on(job))
+            if self.off != off:
+                return job, None
+            if another:  # the line is a request of its own, and the live model hands that one over itself
+                self.checks.append((RUN, "bare, then another request", time.perf_counter() - started))
+                return job, None
         held = self._held_now()
         if held is not None:
             return (job, self._waiting(held)) if self._undecided_yet(held) else (self._whole(held, job), None)
@@ -1344,7 +1489,7 @@ class Asked:
         if held is not None:
             return (self._whole(held, job), None) if held.answers else (job, self._waiting(held, first=True))
         on = self._on_now()
-        if on is None and self.lines[-1].used:  # nothing new was said: the same work again, or the rest of it?
+        if on is None and self.lines[-1].used or self.told == self.heard_n and not self.tools.job_running:  # nothing new was said: the same work again, or the rest of it?
             again = getattr(self.tools.h, "already_done", None)
             note = await again(job) if callable(again) else ""
             if note:
@@ -1416,12 +1561,19 @@ class Asked:
         numbers = set(re.findall(r"\d+", mine)) - set(re.findall(r"\d+", line))
         return bool(numbers) or len(_details(mine) - _details(line)) >= 2
 
+    async def _listen(self, waits: Any) -> Any:
+        self.listening = True
+        try:
+            return await waits
+        finally:
+            self.listening = False
+
     async def _rest_of_it(self, job: str) -> tuple[str, dict | None]:
         """The user's line stops in the middle: (the job with the rest of it, None), or what the model is told instead
         of starting half a request. Told once: a job for the same line after that runs."""
-        n, line, began = self.heard_n, self.lines[-1], time.monotonic()
+        n, line, began, off = self.heard_n, self.lines[-1], time.monotonic(), self.off
         hearing = getattr(self.tools, "_hearing_user", None)
-        while self.heard_n == n and self.cut_told != n:
+        while self.heard_n == n and self.cut_told != n and self.off == off:
             waited = time.monotonic() - began
             if waited >= CUT_SPEAKING_S or waited >= CUT_S and not (callable(hearing) and hearing(line.at)):
                 self.cut_told = n
@@ -1432,11 +1584,67 @@ class Asked:
                     "in it), and do not ask the user for what they said. Else ask, in one short sentence, only for what is "
                     "missing. Do not open the app meanwhile.")}
             await asyncio.sleep(0.05)
-        if self.heard_n != n:
+        if self.heard_n != n and calls_off(self.piece):
+            self.off += 1
+        elif self.heard_n != n:
             rest = self.lines[-1].text if self.lines[-1] is not line else line.text
             log.info("asked: the request stopped in the middle; its rest came after %.1f s", time.monotonic() - began)
             job = f'{job}\nThe rest of what the user said: "{rest[:1200]}"'
         return job, None
+
+    def _speaks_on(self) -> bool:
+        """The user speaks again after the newest line. Only a sure sign counts: words being written out, the service's own
+        word for it, or a start of speech after the line (the local detector stays on for a moment after every line, and
+        a whole request must never wait for that)."""
+        h = self.tools.h
+        try:
+            if str(getattr(h, "_in_line", "") or "").strip():
+                return True
+            talking = getattr(h, "_talking", None)
+            if not callable(talking) or not talking(quiet=True):
+                return False
+            return bool(getattr(h, "_activity", False)) or float(getattr(h, "_speech_at", 0.0) or 0.0) > self.lines[-1].at
+        except Exception:  # noqa: BLE001 - a host without these: nothing to wait for
+            return False
+
+    async def _speaking_on(self, job: str) -> tuple[str, bool]:
+        """"I want you to write an email" was said, the user goes on ("to Sam, about the invoice"), and the job was handed over
+        after the first clause (31 Dec 2026: an empty draft was opened, and the rest cost a second job). (The job with
+        what they said meanwhile, whether that was another request instead.) With nobody speaking, nothing waits."""
+        n, began, quiet, off = self.heard_n, time.monotonic(), 0.0, self.off
+        drafts, more = self.tools.skills.drafts, []
+        work = self._work_of(drafts)
+        while (now := time.monotonic()) - began < CUT_SPEAKING_S and self.off == off:
+            if self.heard_n != n:
+                n, quiet = self.heard_n, now
+                if calls_off(self.piece):  # not one more word of the request, and not another request beside it
+                    self.off += 1
+                    break
+                if not self.same_line and self._on_now() is None:
+                    self.tools.skills.drafts = drafts  # the job that starts now is for the line before
+                    if work is not None:
+                        self._keep(work)
+                    for old in self.lines[:-1]:
+                        old.used = True
+                    log.info("asked: the user went on with another request; the first one starts as it is")
+                    return self._with_rest(job, more), True
+                more.append(self.piece)
+            if self._speaks_on():
+                quiet = 0.0
+                if not more and now - began >= BARE_S and not str(getattr(self.tools.h, "_in_line", "") or "").strip():
+                    break  # sound, and no words: the room
+            elif not quiet:
+                quiet = now
+            elif now - quiet >= WRITTEN_S:
+                break
+            await asyncio.sleep(0.05)
+        log.info("asked: a request that names no content, and the user spoke on: waited %.1f s, %d more piece(s)",
+                 time.monotonic() - began, len(more))
+        return self._with_rest(job, more), False
+
+    @staticmethod
+    def _with_rest(job: str, more: list[str]) -> str:
+        return f'{job}\nThe rest of what the user said: "{" ".join(more)[:1200]}"' if more else job
 
     async def _more_words(self) -> bool:
         """The service hears the user before it has written their words out: wait for a line that is on its way."""

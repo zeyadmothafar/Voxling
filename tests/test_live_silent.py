@@ -373,7 +373,7 @@ def test_a_voice_that_wakes_up_while_the_job_runs_joins_it_and_repeats_nothing(m
         joined = await call_tool(h, "task", call_id="late1", op="delegate", text=WORDS)
         assert joined["started"] is True and "nothing was started twice" in joined["note"]
         refused = await zips(h, "late2")
-        assert refused["ok"] is False and "doing this request now" in refused["error"]
+        assert refused["status"] == "in_progress" and "doing this request now" in refused["note"] and "error" not in refused
         assert calls == []
         model.gate.set()
         await job_over(h)
@@ -411,7 +411,7 @@ def test_a_voice_that_wakes_up_while_the_job_is_being_started_joins_it(monkeypat
         gate.set()
         await until(lambda: h.backend.result("late") is not None)
         await job_over(h)
-        assert h.backend.result("late")["ok"] is False
+        assert h.backend.result("late")["status"] == "in_progress"
         assert calls == [{"path": "Reports"}] and len(entered) == 1
         await h.session.stop()
 
