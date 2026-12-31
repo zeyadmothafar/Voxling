@@ -197,3 +197,58 @@ Verse verf droogt binnen zes uur, volledig uitgehard zeven dagen.
 Maandag vrij, dinsdag vergadering, woensdag tandarts, donderdag sporten."""
 
 SENTENCES = {code: text.splitlines() for code, text in (("en", EN), ("es", ES), ("fr", FR), ("nl", NL))}
+
+# Dishes, places and titles in other languages, named in a sentence of the language itself.
+LISTS = {
+    "en": """Popular ones are phở, bún chả, gỏi cuốn, bánh xèo and chả giò.
+Try żurek, bigos, pierogi z mięsem, gołąbki and placki ziemniaczane.
+Phở bò, bún chả, bánh mì, gỏi cuốn, chả giò.
+Good starters: gambas al ajillo, patatas bravas, pan con tomate, croquetas.
+Best known are mantı, içli köfte, imam bayıldı, lahmacun and künefe.
+Desserts: crème brûlée, tarte tatin, île flottante, mousse au chocolat.
+They serve rösti, käsespätzle, sauerbraten mit klößen and apfelstrudel.
+Stops: Płaszów, Bieżanów, Kraków Główny, Zakopane.
+Nearby villages: Trà Vinh, Bến Tre, Vĩnh Long, Sóc Trăng.
+You pass Göreme, Ürgüp, Avanos and Kayseri on the way.
+Beaches near Lisbon: Praia da Adraga, Praia do Guincho, Costa da Caparica.
+Cheap areas include La Latina, Lavapiés, El Rastro and Las Letras.
+His best novels are Cien años de soledad and El amor en los tiempos del cólera.
+Top films: Das Boot, Der Untergang, Das Leben der Anderen, Lola rennt.
+Albums: Clube da Esquina, Águas de Março, Construção, Tropicália.
+Three episodes left: La casa de papel, Las chicas del cable, El tiempo entre costuras.
+Next up is Der Name der Rose, narrated by Gert Heidenreich.""".splitlines(),
+    "es": """Los más pedidos son phở, bún chả, gỏi cuốn, bánh xèo y chả giò.
+Platos: żurek, bigos, pierogi z mięsem, gołąbki, placki ziemniaczane.
+Postres: crème brûlée, tarte tatin, île flottante, mousse au chocolat.
+Prueba mantı, içli köfte, imam bayıldı y künefe.
+Paradas: Płaszów, Bieżanów, Kraków Główny, Zakopane.
+Pueblos cercanos: Trà Vinh, Bến Tre, Vĩnh Long, Sóc Trăng.
+Playas: Praia da Adraga, Praia do Guincho, Costa da Caparica.
+Sus mejores películas son The Shape of Water y Pan's Labyrinth.
+Suena Bridge over Troubled Water, de Simon and Garfunkel.
+Las mejores son Das Leben der Anderen y Der Untergang.
+Tapas: gambas al ajillo, patatas bravas, pan con tomate, croquetas.""".splitlines(),
+    "fr": """Les plus connus sont phở, bún chả, gỏi cuốn, bánh xèo et chả giò.
+Plats : żurek, bigos, pierogi z mięsem, gołąbki, placki ziemniaczane.
+Entrées : gambas al ajillo, patatas bravas, pan con tomate, croquetas.
+Goûtez mantı, içli köfte, imam bayıldı et künefe.
+Arrêts : Płaszów, Bieżanów, Kraków Główny, Zakopane.
+Villages voisins : Trà Vinh, Bến Tre, Vĩnh Long, Sóc Trăng.
+Plages : Praia da Adraga, Praia do Guincho, Costa da Caparica.
+Ses meilleurs films sont The Shape of Water et Pan's Labyrinth.
+Je lance Bridge over Troubled Water, de Simon and Garfunkel.
+Ses romans sont Cien años de soledad et El amor en los tiempos del cólera.
+Desserts : crème brûlée, tarte tatin, île flottante, mousse au chocolat.""".splitlines(),
+    "nl": """Bekende gerechten zijn phở, bún chả, gỏi cuốn, bánh xèo en chả giò.
+Gerechten: żurek, bigos, pierogi z mięsem, gołąbki, placki ziemniaczane.
+Voorgerechten: gambas al ajillo, patatas bravas, pan con tomate, croquetas.
+Toetjes: crème brûlée, tarte tatin, île flottante, mousse au chocolat.
+Probeer mantı, içli köfte, imam bayıldı en künefe.
+Haltes: Płaszów, Bieżanów, Kraków Główny, Zakopane.
+Dorpen dichtbij: Trà Vinh, Bến Tre, Vĩnh Long, Sóc Trăng.
+Stranden: Praia da Adraga, Praia do Guincho, Costa da Caparica.
+Zijn beste films zijn The Shape of Water en Pan's Labyrinth.
+Ik speel Bridge over Troubled Water, van Simon and Garfunkel.
+Duitse films: Das Boot, Der Untergang, Das Leben der Anderen, Lola rennt.
+Zijn romans zijn Cien años de soledad en El amor en los tiempos del cólera.""".splitlines(),
+}

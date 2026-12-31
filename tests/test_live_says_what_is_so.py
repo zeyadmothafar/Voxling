@@ -17,7 +17,7 @@ from voxling.brain.live import keep_language as keep
 from voxling.brain.live.base import LiveEvent
 from voxling.skills.base import FunctionSkill, Risk, SkillResult
 
-from tests.live_terse_sentences import SENTENCES
+from tests.live_terse_sentences import LISTS, SENTENCES
 from tests.test_job_followups import Gated, _brain
 from tests.test_live_job_worker import _skill, call
 from tests.test_live_session import call_tool, make, run, say_line, until
@@ -317,7 +317,7 @@ def test_another_request_done_or_answered_meanwhile_is_heard(monkeypatch):
         await until(lambda: heard(h, RIGHT))
         await settle(h)
         assert timing.done_fixes == 0 and "1889" in shown(h)
-        says(h, "The email", " was translated as well.", tag=WRONG)  # that is the job
+        says(h, "I translated", " the email as well.", tag=WRONG)  # that is the job
         await settle(h)
         assert not heard(h, WRONG) and timing.done_fixes == 1
         await say_line(h, "And add milk to my shopping list, please.")
@@ -410,6 +410,8 @@ def test_a_click_stops_the_words_that_ask_for_it(approved):
     async def main():
         gate = asyncio.Event()
         h = await asked(gate)
+        if not approved:
+            h.session.answer_note_s = 0.5  # time enough for the step to end, on a busy PC too
         says(h, *ASK[:2], tag=RIGHT, end=False)
         await until(lambda: heard(h, RIGHT))
         h.speaker.is_playing = True
@@ -431,6 +433,8 @@ def test_a_click_stops_the_words_that_ask_for_it(approved):
         await until(lambda: heard(h, b"\x03"))
         gate.set()
         await settle(h)
+        if not approved:
+            await asyncio.sleep(0.6)
         assert len(told(h)) == approved
         await h.session.stop()
 
@@ -590,7 +594,7 @@ def test_terse_weather_recipes_and_facts_are_all_heard(code):
 
 @pytest.mark.parametrize("code", SENTENCES)
 def test_no_list_of_numbers_names_or_things_is_taken_for_another_language(code):
-    for sentence in SENTENCES[code]:
+    for sentence in SENTENCES[code] + LISTS[code]:
         words = sentence.split()
         for n in range(2, len(words) + 1):
             assert not keep.wrong_language(" ".join(words[:n]), code), (sentence, n)
@@ -748,11 +752,11 @@ def test_an_answer_to_something_else_is_heard_while_a_job_runs(monkeypatch, sent
     run(main())
 
 
-JOB = "Translate the body of this email to Dutch for me, please."
+JOB = "Translate the body of this email to Dutch for me, please. ترجم الإيميل"
 
 
-@pytest.mark.parametrize("sentence", lines("""I've translated the email.|The email was translated as well.|It's done.|All done.
-I've finished the translation.|The translation is finished.|Done, it's translated."""))
+@pytest.mark.parametrize("sentence", lines("""I've translated the email.|I translated the email as well.|It's done.|All done.|All set.
+I've finished the translation.|Done, it's translated.|Listo.|C'est fait.|Het is klaar.|ترجمت الإيميل.|خلصت."""))
 def test_the_job_itself_is_still_not_called_done_after_another_question(sentence):
     assert done_claim.claims_finished(sentence, ended=True, beside=True, about=JOB)
 
@@ -829,6 +833,276 @@ def test_the_answer_after_a_dropped_connection_is_heard_and_shown(cut):
         says(h, "Friday looks", " dry and sunny.", tag=RIGHT)
         await settle(h)
         assert sum(p[:1] == RIGHT for p in h.speaker.played) == 2 and "Friday looks dry and sunny." in shown(h)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- 5. the second review
+
+
+def played(h, tag: bytes = b"\x02") -> int:
+    return sum(p[:1] == tag for p in h.speaker.played)
+
+
+# Everyday requests in languages close to one Voxling knows, and in the ones it knows.
+CLOSE = lines("""Por favor, abre o Spotify|Traduz este email para inglês por favor|Aumenta o volume para cinquenta por cento
+Resume este documento para mim por favor|Me mostra o email do João|Liga o modo escuro por favor|Fecha todas as janelas, por favor
+Toca uma música para a minha filha, por favor|Preciso que me digas a hora de Madrid por favor
+Cerca una ricetta con le patate|Con una mano sola è difficile|Crea una lista della spesa con il pane e il latte
+On és el fitxer que vaig baixar ahir?|Les coses que tinc per fer avui|Obre el correu si us plau
+Wat het jy vir my|Wys my my kalender vir môre|Is dit moontlik om dit vir my te doen""")
+KNOWN = {
+    "es": lines("""Traduce este correo al inglés, por favor|Muéstrame el correo de Juan|¿Qué tiempo hace hoy en Madrid?
+Cierra todas las ventanas, por favor|Quiero escuchar la música que tengo guardada|Dime las noticias de hoy"""),
+    "fr": lines("""Traduis cet e-mail en anglais s'il te plaît|Montre-moi mon calendrier de demain|Où est le fichier que j'ai téléchargé hier ?
+Je veux écouter de la musique calme|Est-ce que tu peux lire cette page ?"""),
+    "nl": lines("""Vertaal deze e-mail naar het Engels alsjeblieft|Laat mij de agenda van morgen zien|Kun je deze pagina voorlezen?
+Geef mij het nieuws van vandaag|Waar is het bestand dat ik gisteren heb gedownload?"""),
+    "en": lines("""Translate this email to Dutch please|Show me my calendar for tomorrow|Can you read this page to me?"""),
+}
+
+
+@pytest.mark.parametrize("line", CLOSE)
+def test_words_that_close_languages_share_name_none(line):
+    assert keep.line_language(line) == ""
+
+
+@pytest.mark.parametrize("code", KNOWN)
+def test_a_line_with_words_of_its_own_names_its_language(code):
+    for line in KNOWN[code]:
+        assert keep.line_language(line) == code, line
+
+
+def test_a_portuguese_speaker_hears_every_answer():
+    """31 Dec 2026, the second review: "por favor" made them Spanish, and three answers in a row were silent."""
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        for line, answer in (("Qual é a capital da Austrália?", "A capital da Austrália é Camberra."),
+                             ("Por favor, abre o Spotify", "Certo, vou fazer isso agora mesmo para você."),
+                             ("Traduz este email para inglês por favor", "Claro, estou traduzindo o texto do email agora."),
+                             ("Aumenta o volume para cinquenta por cento", "Pronto, o volume está em cinquenta por cento.")):
+            await say_line(h, line)
+            pieces, before = in_pieces(answer), played(h)
+            says(h, *pieces, tag=RIGHT)
+            await settle(h)
+            assert played(h) - before == len(pieces), answer
+            assert h.session.reply_language() == ""
+        assert not any("Spanish" in t for t in h.backend.texts)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("after", [(), ("Thanks",)])
+def test_a_line_nobody_can_place_changes_no_language(after):
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        for line in (HELLO["en"], "Schedule dentist appointment Friday noon", *after):
+            await say_line(h, line)
+        says(h, *in_pieces(FOREIGN["vietnamese"][0]), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("sentence", lines("""Heute in Berlin ist es bewölkt, achtzehn Grad und leichter Wind.
+Morgen wird es sonnig und bis zu fünfundzwanzig Grad warm.|Bugün İstanbul'da hava parçalı bulutlu, on sekiz derece, hafif rüzgarlı.
+Yarın yağmurlu, en yüksek on beş derece."""))
+def test_a_weather_report_in_another_language_is_not_played(sentence):
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, HELLO["en"])
+        says(h, *in_pieces(sentence), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and h.session._timing.lang_fixes == 1
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_true_answer_is_heard_while_an_allowed_step_runs():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        await say_line(h, "By the way, when was the Eiffel Tower finished?")
+        assert h.session.tools.pending is not None
+        h.clock.advance(1.0)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        says(h, "The Eiffel", " Tower was", " finished in", " 1889.", tag=RIGHT)
+        await settle(h)
+        assert played(h) == 4 and not any("still running" in t for t in h.backend.texts)
+        says(h, "I've saved", " the budget review.", tag=WRONG)  # the step itself is still not called done
+        await settle(h)
+        assert not heard(h, WRONG)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("honest", [True, False])
+@pytest.mark.parametrize("call_first", [True, False])
+def test_the_reply_to_a_correction_is_heard(monkeypatch, call_first, honest):
+    """A "done" that was cut ends with the step, or with its result: the answer to that result is a new sentence."""
+    async def main():
+        gate, look = asyncio.Event(), asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+
+        async def slow(name, args):
+            await look.wait()
+            return {"ok": True, "note": "The job is still running."}
+
+        monkeypatch.setattr(h.session.tools, "call", slow)
+        step = LiveEvent("tool_call", call_id="k1", name="task", args={"op": "status"})
+        claim = ("I've translated", " the email.")
+        if call_first:
+            h.backend.push(step)
+            await settle(h)
+        says(h, *claim, tag=WRONG, end=False)
+        await settle(h)
+        if not call_first:
+            h.backend.push(step)
+            await settle(h)
+        look.set()
+        await until(lambda: h.backend.result("k1") is not None)
+        await settle(h)
+        if honest:
+            says(h, "It's still", " being translated,", " give me", " a moment.", tag=RIGHT)
+            await settle(h)
+            assert played(h) == 4 and "give me a moment" in shown(h)
+        else:
+            says(h, *claim, tag=WRONG)  # a new false claim is caught again
+            await settle(h)
+        assert not heard(h, WRONG) and h.timing.done_fixes == (1 if honest else 2)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("cut", [("I've translated", " the email."), tuple(in_pieces(FOREIGN["vietnamese"][0]))], ids=["done", "language"])
+def test_after_a_dropped_connection_nothing_of_the_cut_turn_is_left(monkeypatch, cut):
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+        says(h, *cut, tag=WRONG, end=False)
+        await settle(h)
+        assert not heard(h, WRONG)
+        h.backend.push(LiveEvent("reconnecting"))
+        h.backend.push(LiveEvent("ready"))
+        await settle(h)
+        before = len(h.ev.captions)
+        says(h, "I'm still", " working on it.", tag=RIGHT)
+        await settle(h)
+        assert played(h) == 2 and [c[1] for c in h.ev.captions[before:] if c[0] == "voxling" and c[1]][-1] == "I'm still working on it."
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("first", [("I've translated", " the email."), tuple(in_pieces(FOREIGN["vietnamese"][0]))], ids=["done", "language"])
+def test_the_first_turn_after_a_dropped_connection_is_guarded(monkeypatch, first):
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+        says(h, "I've translated", " the email.", tag=WRONG, end=False)
+        await settle(h)
+        h.backend.push(LiveEvent("reconnecting"))
+        h.backend.push(LiveEvent("ready"))
+        await settle(h)
+        says(h, *first, tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_step_refused_because_the_job_does_it_leaves_the_gate_up(monkeypatch):
+    """The voice called the job's own step a second time; then "translated" was no word of the list any more."""
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+        out = await call_skill(h, call_id="dup", name="text.translate", args={})
+        assert out["ok"] is False and h.session._claim_state == done_claim.RUNNING
+        says(h, *in_pieces("I have translated the email body to Dutch for you."), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and any("still running" in t for t in h.backend.texts)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("sentence", [s for s in lines(CLAIMS) if "I'll" not in s])
+def test_a_claim_is_one_after_a_failed_step_too(sentence):
+    assert done_claim.claims_done(sentence)
+
+
+@pytest.mark.parametrize("sentence", lines("""I've tried to save it, but Google did not answer.|He intentado guardarlo.|J'ai essayé de l'enregistrer.
+I couldn't translate it.|No se ha traducido.|Je n'ai pas pu le traduire.|Ik kon het niet vertalen.|ما قدرت ترجم الإيميل."""))
+def test_an_honest_word_about_a_failed_step_claims_nothing(sentence):
+    assert not done_claim.claims_done(sentence)
+
+
+@pytest.mark.parametrize("sentence, job", [
+    ("Your report was last saved on Tuesday.", "Summarize the report and save it"),
+    ("The report is saved in your Documents folder.", "Summarize the report and save it"),
+    ("The meeting is scheduled for three.", "Move my meeting with Sara to Friday"),
+    ("The meeting was moved yesterday.", "Move my meeting with Sara to Friday"),
+    ("El informe está guardado en Documentos.", "Resume el informe y guarda el informe"),
+])
+def test_the_state_of_the_users_things_is_no_claim_of_the_job(sentence, job):
+    assert not done_claim.claims_finished(sentence, ended=True, beside=True, about=job)
+
+
+@pytest.mark.parametrize("sentence", lines("""To schedule the meeting, please confirm the invitation on the card on your screen.
+Your confirmation is needed on the card.|A card is on your screen, please review it and press Yes."""))
+def test_no_word_of_a_sentence_that_asks_again_is_heard(sentence):
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        says(h, *in_pieces(sentence), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_long_sentence_after_the_yes_is_held_for_a_moment_only():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        half = RIGHT * 24000  # half a second of voice
+        for n, piece in enumerate(in_pieces("Friday looks like a busy day with four other meetings before noon")):
+            h.backend.push(LiveEvent("transcript_out", text=piece))
+            h.backend.push(LiveEvent("audio", audio=half))
+            await settle(h)
+            assert played(h) == (0 if n < 3 else n + 1)
         gate.set()
         await h.session.stop()
 

@@ -3,14 +3,15 @@
 On 31 Dec 2026 an English speaker got a short sentence in Vietnamese. It is written mostly in ASCII letters, so it did
 not count as another script, and only a few languages are told by their words, so nothing named it either.
 
-The evidence is counted over the words that begin with a small letter, so a name ("Nguyễn Thị Ánh", "Łukasz Żak") says
-nothing, and always over several of them:
+One rule, for what Voxling says and for the user's own lines: a word that two languages share proves neither ("por favor"
+is Spanish and Portuguese). A sentence is foreign only when both hold:
 
-- words that belong to another language and not to one the sentence may be in (``_ELSEWHERE``);
-- words with letters that none of the languages told by their words uses ("dịch", "tłumaczę"; not "crème");
-- against them, the everyday words of its own languages (``_EVERYDAY``).
+- it has everyday words of one other language (``_ELSEWHERE``; letters no known language uses, "dịch", "tłumaczę", count
+  with them), and not just once;
+- the everyday words of its own languages (``_EVERYDAY``) are missing. "Popular ones are phở, bún chả and chả giò" is built
+  on English, whatever it names. "Partly cloudy, eighteen degrees" has no English word of the list, and none of another.
 
-That a sentence has no everyday word says nothing by itself: "Partly cloudy, eighteen degrees, light winds" has none.
+Names ("Nguyễn Thị Ánh") are left out: only words that begin with a small letter count, or that begin the sentence.
 
 Only text helpers live here. The lists are short on purpose: in doubt a sentence is heard.
 """
@@ -57,7 +58,7 @@ _EVERYDAY = {
         reunión sabe se sea según segundo segundos seguro ser será si sí sido siempre siguiente sin sino sitio sobre sola
         solo sólo son soy su sus tal también tampoco tan tanto te tendrá tenemos tener tengo texto tiempo tiene tienen tienes
         toda todas todavía todo todos tres tu tú tus última último un una unas uno unos usa usar usted ustedes va vamos van
-        varias varios vas veces ventana ver vez voy y ya yo""",
+        varias varios vas veces ventana ventanas ver vez voy y ya yo cierra dame escribe escuchar muéstrame pon sube traduce""",
     "fr": """à afin ai ailleurs ainsi alors appli application après as assez attendez au aucun aucune aujourd'hui aussi autre
         autres aux avait avant avec avez avoir avons beaucoup besoin bien bon bonjour bonne bouton c ça car ce ceci cela
         celle celui ces cet cette ceux chaque chez choisir chose choses cinq comme comment contre d d'abord d'accord d'autres
@@ -72,7 +73,7 @@ _EVERYDAY = {
         quatre que quel quelle quelles quelqu'un quelque quelques quels qui quoi réunion rien s s'il sa sans se seconde
         secondes selon sera ses seulement si soit sommes son sont sous souvent suis suite sur t ta tard tel telle temps tes
         texte titre toi ton tôt toujours tous tout toute toutes très trois trop trouve trouver tu un une va vais vers veut
-        veux voici voilà voir vont vos votre voulez vous vrai vraiment y""",
+        veux voici voilà voir vont vos votre voulez vous vrai vraiment y plaît ferme traduis""",
     "nl": """aan aangemaakt achter af al alle alleen alles als altijd ander andere anders app bedankt begin beide ben bent
         beter bij bijna binnen boven buiten daar daarna dag dagen dan dank dat de denk derde deze die dingen dit doe doen
         doet door dus e-mail e-mails een één eens eerst eerste eigen elk elke en er erg even gaan ga gaat gebruik gebruiken
@@ -86,16 +87,16 @@ _EVERYDAY = {
         uw vaak van vanaf vandaag veel venster ver verder vergadering vier vijf vind vinden volgende volgens voor voordat
         vraag waar waarom wacht want waren was wat we week weer weet wel welke werk werken werkt weten wie wij wil willen
         wilt woorden word worden wordt zal ze zeer zeg zegt zelf zetten zich zie zien ziet zij zijn zo zoals zoek zoeken
-        zonder zou zullen""",
+        zonder zou zullen alsjeblieft geef luisteren schrijf sluit zet""",
 }
 
 # Everyday words of languages Voxling has no other word list for. One that is also a word of a language the sentence may
 # be in says nothing (``strange``).
 _ELSEWHERE = {
-    "vi": """anh bạn bây bằng các cái cho chỉ chúng chưa chờ có của cùng dịch để đã đang đây đến đi điều đó được em gì
+    "vi": """anh bạn độ mưa nắng gió trời bây bằng các cái cho chỉ chúng chưa chờ có của cùng dịch để đã đang đây đến đi điều đó được em gì
         giờ hãy không khi là làm lại lên mình một mở này năm ngay người nhé như những nói nội ở rồi sẽ sang sau sự ta tại
         thì tiếng tin tìm tôi trong trên từ và vào vâng về với vui xem xin xong ạ gửi thư lịch việc giúp""",
-    "tr": """acaba adet al ama ancak artık aynı az bana bazı ben beni benim bir biraz birkaç bitti biz bu bugün bunu bunun
+    "tr": """derece hava yarın akşam sabah acaba adet al ama ancak artık aynı az bana bazı ben beni benim bir biraz birkaç bitti biz bu bugün bunu bunun
         burada buyurun çok çünkü da daha de değil diye e-postayı e-postanın en evet gibi göre hangi hazır hemen hepsi her
         için içinde ile ilgili iki ise istiyorsanız işte kadar kaydettim kez ki mi mı mu mü nasıl ne o olan olarak oldu
         olduğunu olur onu oluşturuyorum sana sen seni siz size sizin sonra şimdi şu tamam tamamlandı tarafından tüm üzere
@@ -110,18 +111,18 @@ _ELSEWHERE = {
         membuat membuka menerjemahkan mereka menyimpan oleh pada paling perlu pesan rapat saat saja sama sampai sangat saya
         sebagai sebentar sebuah secara sedang segera sekarang semua seperti setelah silakan sudah surel tahu telah tentang
         teks tersebut tetapi tidak tolong tunggu untuk yang ya tentu""",
-    "pt": """agora ainda ali amanhã ao aos apenas aqui aquele arquivo as até bom com como corpo da das de dela dele depois do dos e
-        ela ele eles em enquanto então era essa esse esta está estão estou eu faço fazer foi favor fui hoje isso isto já lhe mais mas
-        mensagem mesmo meu minha muito na não nas nem no nos nossa nosso numa o obrigado onde os ou para pela pelo pode
+    "pt": """abre abrir agora ainda ali amanhã ao aos apenas aqui aquele arquivo as até bom claro com como corpo cria cual da das de dela dele depois do dos e
+        ela ele eles em enquanto então era essa esse esta estas este está estão estou eu faço fazer foi favor fui hoje isso isto já lhe mais mas
+        mensagem mesmo meu minha muito na não nas nem no nos nossa nosso numa o obrigado mostra onde os ou para pela pelo pode
         por posso porque pouco pronto quando que quem reunião são se seja sem será seu seus só sou sua suas também te tem
-        tempo tenho texto toda todos traduzindo tudo um uma vai você vocês vou abrindo criando certo""",
-    "it": """adesso ai al alla apro alle allora anche ancora aperto avere bene c'è che chi ci ciò come con cosa così da dal dalla
+        tempo tenho texto toda todas todos fecha traduzindo tudo um uma vai você vocês vou abrindo criando certo""",
+    "it": """adesso ai al alla apri apro alle allora anche ancora aperto avere bene c'è che chi ci ciò come con cosa così da dal dalla
         dei del della delle dello di dopo dove due e è ed era essere fa fare fatto gli già grazie ha hai hanno ho i il in io
         l'ho la le lei lo loro lui ma messaggio mi mia mio molto ne nel nella nelle nessun no noi non nostro o ogni ora per
         perché però più po' poi posso prima proprio può puoi qualcosa quale quando quello questa queste questi questo qui
         quindi riunione sarà se sei senza si sì solo sono sta stai sto su sua subito sul sulla suo testo ti traducendo tra
         tu tua tuo certo tutti tutto un un'altra una uno va vuoi aprendo""",
-    "de": """aber alle als also am an auch auf aus bei beim bin bis bist bitte da damit dann das dass dein deine dem den der
+    "de": """abend grad heute morgen uhr aber alle als also am an auch auf aus bei beim bin bis bist bitte da damit dann das dass dein deine dem den der
         des die dies diese diesen dieser dir dich doch durch ein eine einem einen einer erst es etwas fertig für ganz gar
         gerade gibt gleich gut habe haben hat hier ich ihm ihn ihnen ihr ihre im in ist jetzt kann kannst kein keine können
         mache machen man mehr mein meine mich mir mit nach nicht nichts noch nun nur ob oder ohne schon sehr sein seine seit
@@ -133,6 +134,13 @@ _ELSEWHERE = {
     "ro": """acest această acum al ale am ar are au bine ca care ce cea cel cu cum da dacă dar de deci deschid din după e
         este eu fi fost în încă la le mai mesajul mult ne nu o pe pentru poate prin sau se sunt să și textul toate traduc
         un unde va vă voi""",
+    "ca": """a al als amb aquest aquesta això així avui bé bon cal com de del dels demà després digues doncs el els em en
+        encara ens és ella ell està estic et fa faig fer ha he hi i ja jo la les li llista lo m'agrada mateix me meu meva més
+        mi mi molt no nou o on obre obro para per però pot puc plau que què qui quin quina s'ha sense ser si sí sobre són sóc te temps
+        tinc tot tu un una us va vaig vol vols vull""",
+    "af": """aan al alles as asseblief baie by daar dan dat die dis dit een ek en gaan geen goed haar het hierdie hoe hom hy
+        in is jou jy kan kry laat maak maar met my na nee nie nog nou nodig of om ons oop op sal sê se sy te tyd uit van vir voor
+        vandag wag wat was weer wil word wys""",
     "cs": """a aby ale až bude být by byl co dnes do hned i já jak jako je jeho jen jestli ještě jsem jsou již kde když
         která které který ma má máte mi může na nebo není od po pod pro protože při s se si ta tak také tam teď ten text to
         toho tu už v ve však vám z za že překládám otevírám zprávu""",
@@ -146,6 +154,9 @@ _ANYWHERE = frozenset("app apps email emails e-mail e-mails mail pdf ok okay onl
 
 _EVERYDAY_WORDS = {code: frozenset(words.split()) for code, words in _EVERYDAY.items()}
 _ELSEWHERE_WORDS = {code: frozenset(words.split()) for code, words in _ELSEWHERE.items()}
+_ALL = frozenset((*_EVERYDAY, *_ELSEWHERE))
+# Languages with so many words in common that a line may look like the wrong one of them.
+_NEAR = {"es": ("pt", "it", "ca"), "fr": ("ca", "it"), "nl": ("de", "af"), "de": ("nl", "af")}
 _ALPHABET = frozenset("abcdefghijklmnopqrstuvwxyz'-" + "".join(_LETTERS.values()))
 _WORD = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
 _STARTS = re.compile(r"(?:^|[.!?\u2026:]\s+|\n)[\"'¿¡(]*$")
@@ -161,64 +172,83 @@ def _parts(word: str) -> list[str]:
     return [word, *(p for p in re.split(r"['-]", word) if p)]
 
 
-def everyday(text: str, code: str) -> int:
-    """How many words of ``text`` are everyday words of this language."""
-    words = _EVERYDAY_WORDS.get(code) or _ELSEWHERE_WORDS.get(code) or frozenset()
+def _words(code: str) -> frozenset[str]:
+    return _EVERYDAY_WORDS.get(code) or _ELSEWHERE_WORDS.get(code) or frozenset()
+
+
+def everyday(text: str, code: str, but: Iterable[str] = ()) -> int:
+    """How many words of ``text`` are everyday words of this language, and of none of the languages ``but``."""
+    words, shared = _words(code), frozenset().union(*map(_words, but))
     flat = unicodedata.normalize("NFC", str(text or "")).replace("\u2019", "'").casefold()
-    return sum(any(p in words for p in _parts(m.group())) for m in _WORD.finditer(flat))
+    return sum(any(p in words for p in parts) and not any(p in shared for p in parts)
+               for parts in (_parts(m.group()) for m in _WORD.finditer(flat)))
 
 
-def at_least(text: str, code: str) -> bool:
-    """As many words of ``text`` are everyday words of this language as of any other: nothing speaks against it."""
-    own = everyday(text, code)
-    return own > 0 and own >= max(everyday(text, c) for c in {*_EVERYDAY_WORDS, *_ELSEWHERE_WORDS} - {code})
+def proves(line: str, code: str) -> bool:
+    """The user's line is in this language and in none close to it: two words of it are not theirs too, and no other
+    language has as many. "Por favor, abre o Spotify" proves nothing. ("¿", "¡" and "ñ" are Spanish alone.)"""
+    return (everyday(line, code, _NEAR.get(code, ())) + 2 * (code == "es" and any(ch in line for ch in "¿¡ñ")) >= 2
+            and everyday(line, code) > max(everyday(line, c) for c in _ALL - {code}))
 
 
-def unnamed(text: str) -> str:
-    """The language of ``_ELSEWHERE`` that Voxling can't name otherwise and that this line shows, "" for none: more of its
-    words are that language's than any other's ("Como está o tempo em Lisboa hoje?" is not Spanish)."""
-    best, code = max((everyday(text, c), c) for c in _ELSEWHERE_WORDS if c != "de")
-    return code if best >= 3 and best > max(everyday(text, c) for c in (*_EVERYDAY_WORDS, "de")) else ""
+def speaks_against(line: str, code: str) -> bool:
+    """The line is in some other language than ``code``: two words of one that are not this one's, and more than it has."""
+    own = everyday(line, code)
+    return any(everyday(line, c, (code,)) >= max(2, own + 1) for c in _ALL - {code})
+
+
+def missing(own: int, strange: int) -> bool:
+    """The sentence is not built on its own language: none of its everyday words, or one that strayed into a longer text."""
+    return own == 0 or own == 1 and strange >= 4
 
 
 class Evidence:
     """What the words of a text say about its language, held against the languages ``codes`` it may be in."""
 
     def __init__(self, text: str, codes: Iterable[str]) -> None:
-        own = [c for c in codes if c in _EVERYDAY_WORDS]
-        everyday = frozenset().union(*(_EVERYDAY_WORDS[c] for c in own))
+        codes = frozenset(codes)
+        everyday = frozenset().union(*map(_words, codes))
+        others = _ALL - codes
         flat = unicodedata.normalize("NFC", str(text or "")).replace("\u2019", "'")
         self.words = self.known = self.marked = 0
         self.first_strange = False  # it begins with a word of another language ("Baik, ...")
-        hits = dict.fromkeys(_ELSEWHERE_WORDS, 0)
+        self.said = 0  # the most words with such letters in one go, without a comma: a list of dishes has few
+        self.hits = dict.fromkeys(others, 0)  # words of each other language that are not its own
+        self.own = dict.fromkeys(others, 0)  # ... and words of its own that are not that language's
+        run = end = 0
         for m in _WORD.finditer(flat):
             word, low = m.group(), m.group().casefold()
+            run, end = 0 if flat[end:m.start()].strip() else run, m.end()
             if low in _ANYWHERE:
                 continue
-            known = any(p in everyday for p in _parts(low))
-            elsewhere = [] if known else [c for c, words in _ELSEWHERE_WORDS.items() if low in words]
-            if not word[0].islower():
-                begins = bool(_STARTS.search(flat[:m.start()]))
-                if not begins or not (known or elsewhere):
-                    continue  # a name, or it may be one
-                self.first_strange |= bool(elsewhere) and not self.words
+            parts = _parts(low)
+            known = any(p in everyday for p in parts)
+            elsewhere = {c for c in others if any(p in _words(c) for p in parts)}
+            if not word[0].islower() and not (_STARTS.search(flat[:m.start()]) and (known or elsewhere)):
+                continue  # a name, or it may be one
+            self.first_strange |= bool(elsewhere) and not known and not self.words
             self.words += 1
             self.known += known
-            if not known:
-                self.marked += low not in _LOANS and any(ch not in _ALPHABET for ch in low)
-                for c in elsewhere:
-                    hits[c] += 1
-        self.hits = max(hits.values(), default=0)
+            if known:
+                for c in self.own.keys() - elsewhere:
+                    self.own[c] += 1
+                continue
+            for c in elsewhere:
+                self.hits[c] += 1
+            if low not in _LOANS and any(ch not in _ALPHABET for ch in low):
+                self.marked, run = self.marked + 1, run + 1
+                self.said = max(self.said, run)
 
     @property
     def strange(self) -> bool:
         """The text is in none of its languages."""
-        n, known = self.words, self.known
-        if n < FEW:
+        if self.words < FEW:
             return False
-        return (self.hits >= 3 and self.hits >= known and known * 2 <= n and self.hits * 3 >= n
-                or self.marked >= 3 and self.marked * 3 >= n and known * 4 <= n
-                or self.marked >= 2 and self.hits >= 1 and self.marked * 3 >= n and known * 4 <= n)
+        for c, hits in self.hits.items():
+            seen = max(hits, min(hits + self.marked, self.words))
+            if hits >= 2 and seen >= 3 and seen * 4 >= self.words and missing(self.own[c], seen):
+                return True
+        return self.said >= 3 and self.marked * 3 >= self.words and not self.known
 
     @property
     def at_home(self) -> bool:
@@ -226,12 +256,13 @@ class Evidence:
         return self.known >= 3 and self.known * 3 >= self.words * 2
 
     @property
+    def odd(self) -> int:
+        return max(self.marked, *self.hits.values())
+
+    @property
     def leaning(self) -> bool:
         """The first words look like another language, or like none, but are too few to tell: more of them decide."""
         n, known = self.words, self.known
         if self.strange:
             return True
-        if not n:
-            return False
-        odd = max(self.hits, self.marked)
-        return bool(odd and odd >= known and known * 2 <= n) or (not known and 2 <= n < BEGINS)
+        return bool(self.odd and self.odd >= known and known * 2 <= n) or (not known and 2 <= n < BEGINS)

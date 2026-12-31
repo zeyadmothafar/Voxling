@@ -10,9 +10,10 @@ things hold it now (``LiveSession`` uses them):
   played (``wrong_language``). It is cut off and corrected, with the user's question; a second one starts the session
   again with the language pinned and asks the question there (``answer_note``); if that fails too, a notice on the
   screen says so. On 22 Dec there were two corrections a request at most, and the third Arabic answer was played;
-- a language in Latin letters that Voxling can't name (Vietnamese to an English speaker, 31 Dec 2026) is told by what
-  its words are not (``foreign_words``): the share with letters the conversation's language never uses, and the share
-  that are none of its everyday words, over several words. Names, titles and a quoted word say nothing;
+- a sentence in Latin letters (Vietnamese to an English speaker, 31 Dec 2026) is wrong when it has everyday words of
+  another language and none of its own (``foreign_words``). Names, titles and a quoted word say nothing;
+- the user's own line names a language only by words that no close one shares (``line_language``), and once the
+  conversation's is known, a line that is merely not recognised changes nothing (``odd_line``);
 - its audio waits for its words: gemini-4-live sends the first words with the first audio (48 of 49 turns in the same
   message, once 16 ms later), so an ordinary reply does not wait, and a turn that starts wrong is never heard;
 - the screen notes end with the language to keep (``SCREEN_NOTE`` before it is known): in a live probe an Arabic
@@ -88,7 +89,7 @@ def same_script_family(a: str, b: str) -> bool:
 
 
 # A title or name inside a sentence, the small words between its capitals included.
-_SMALL = r"(?:de|da|do|dos|das|del|della|di|der|die|den|dem|des|du|la|le|les|el|los|las|il|van|von|und|et|y|e|en)"
+_SMALL = r"(?:de|da|do|dos|das|del|della|di|der|die|den|dem|des|du|la|le|les|el|los|las|il|van|von|und|et|y|e|en|of|the|in|and|with|to|over|for)"
 _CAPITAL = r"[^\W\d_a-zß-öø-ÿ][\w'-]*"
 _TITLE = re.compile(rf"(?<=[^\W\d_][ ,:]) ?{_CAPITAL}(?: (?:{_SMALL} )*{_CAPITAL})*(?: {_SMALL}$)?")
 
@@ -152,22 +153,25 @@ def _strange_latin(text: str, code: str, allowed: Iterable[str]) -> foreign_word
     return foreign_words.Evidence(text, codes)
 
 
-def _at_home(text: str, code: str, *, sure: bool = False) -> bool:
-    """The text is plainly in ``code``, though a few of its words are another language's too: "Je m'en occupe tout de
-    suite" (two words Dutch has as well), or a title read out in it ("It's called Das Leben der Anderen"). In doubt it is;
-    ``sure``: only when enough words say so (the first words of a sentence, which may still turn out otherwise)."""
+def _at_home(text: str, code: str) -> bool:
+    """Enough words of a sentence that has only begun say that it is in ``code``: "Je m'en occupe tout de suite" (two of
+    them are Dutch as well)."""
     seen = _strange_latin(text, code, ())
-    if seen is None:
-        return False
-    if seen.at_home or not sure and foreign_words.at_least(text, code):
-        return True
+    if seen is None or seen.at_home:
+        return seen is not None
     rest = _TITLE.sub(" ", text)
     if rest == text or language_said(rest) not in ("", code):
         return False
     left = _strange_latin(rest, code, ())
-    if left is None or sure:
-        return left is not None and left.known >= 2 and left.known * 3 >= left.words * 2
-    return left.known >= 1 and left.known * 2 >= left.words
+    return left.known >= 2 and left.known * 3 >= left.words * 2
+
+
+def _foreign(text: str, code: str, found: str) -> bool:
+    """The text is in ``found`` and not in ``code``: it has everyday words of that language, and those of its own are
+    missing (``foreign_words``). A title read out inside it ("It's called Das Leben der Anderen") counts for neither."""
+    rest = _TITLE.sub(" ", text)
+    theirs = foreign_words.everyday(rest, found, (code,))
+    return theirs > 0 and foreign_words.missing(foreign_words.everyday(rest, code, (found,)), theirs)
 
 
 def _last_sentence(text: str) -> tuple[str, str]:
@@ -180,7 +184,7 @@ def _last_sentence(text: str) -> tuple[str, str]:
 def _nameless(text: str, code: str, allowed: Iterable[str]) -> bool:
     """The turn, or its last sentence, is in a language with Latin letters that is none of these. After more than a word
     or two in the right language it takes a longer sentence: that may be a title or a line of text read out."""
-    whole = _strange_latin(text, code, allowed)
+    whole = _strange_latin(_TITLE.sub(" ", text), code, allowed)
     if whole is None:
         return False
     before, last = _last_sentence(text)
@@ -188,16 +192,26 @@ def _nameless(text: str, code: str, allowed: Iterable[str]) -> bool:
         return True
     if not before or letters(last) < (READ_OUT_LETTERS if len(before.split()) > 2 else 0):
         return False
-    return bool((end := _strange_latin(last, code, allowed)) and end.strange)
+    return bool((end := _strange_latin(_TITLE.sub(" ", last), code, allowed)) and end.strange)
 
 
 def odd_line(line: str, code: str) -> bool:
-    """The user's own line, in Latin letters, does not look like the conversation's language either: they may speak one
-    Voxling can't name, and then an answer in it is right."""
-    if in_latin(line) and foreign_words.unnamed(spoken_part(line)):
-        return True
-    seen = _strange_latin(spoken_part(line), code, ()) if in_latin(line) else None
-    return seen is not None and seen.words >= 2 and seen.known * 3 < seen.words
+    """The user's own line, in Latin letters, is in another language than ``code``: they may speak one Voxling can't name,
+    and then an answer in it is right. A line that is only not recognised ("Schedule dentist appointment Friday noon")
+    says nothing."""
+    text = spoken_part(line)
+    if not in_latin(line) or not foreign_words.tells(code):
+        return False
+    return foreign_words.speaks_against(text, code) or foreign_words.Evidence(text, (code,)).strange
+
+
+def line_language(line: str) -> str:
+    """The language the user's line is in (``spoken_language``), "" when its words may as well be those of a language close
+    to it: "Por favor, abre o Spotify" has three words of Spanish, and is Portuguese."""
+    found = spoken_language(line)
+    if not in_latin(line):
+        return found
+    return next((code for code in (found, "es", "fr", "nl") if code and foreign_words.proves(line, code)), "")
 
 
 def _asked_for(found: str, said: str, allowed: Iterable[str]) -> bool:
@@ -268,9 +282,7 @@ def wrong_language(said: str, code: str, *, allowed: Iterable[str] = (), ended: 
     last = _SENTENCE.split(own_script.rstrip(".!? "))[-1]
     for part in (own_script, last):
         found = language_said(part) if letters(part) >= DRIFT_LETTERS else ""
-        if found and found != code and _at_home(part, code):
-            continue
-        if found and found != code and not _asked_for(found, part, allowed):
+        if found and found != code and not _asked_for(found, part, allowed) and _foreign(part, code, found):
             return found
     return OTHER if _nameless(own_script, code, allowed) else ""
 
@@ -281,7 +293,7 @@ def _may_be_nameless(text: str, code: str, allowed: Iterable[str]) -> bool:
     if seen is None:
         return False
     if before:  # in the middle of a turn only words that are surely not its language's wait
-        return seen.leaning and max(seen.hits, seen.marked) > 0
+        return seen.leaning and seen.odd > 0
     return seen.leaning or seen.first_strange and seen.words == 1
 
 
@@ -300,11 +312,11 @@ def may_be_wrong(said: str, code: str, *, allowed: Iterable[str] = (), script_on
         return False
     if not ended and _may_be_nameless(text, code, allowed):
         return True
-    if letters(text) >= FIRST_LETTERS or _at_home(text, code, sure=not ended):
+    if letters(text) >= FIRST_LETTERS or not ended and _at_home(text, code):
         return False
     votes = _votes(text)
     if ended:  # in doubt it is heard: only words of another language, and more of them, keep the last ones back
-        return any(n > votes[code] and foreign_words.everyday(text, other) > foreign_words.everyday(text, code)
+        return any(n > votes[code] and _foreign(text, code, other)
                    for other, n in votes.items() if other != code and other not in allowed)
     if not votes[code] and code != "en" and "en" not in allowed:
         return True  # no word of the language yet: a searched answer to a French or Dutch speaker slips into English

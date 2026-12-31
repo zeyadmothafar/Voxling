@@ -18,9 +18,11 @@ Clicks and keys that went through are not done either (``UNSEEN``; 22 Dec 2026: 
 that changed nothing). For one plain step the window must show that something changed. After several steps, or one the user
 is asked about, the words "it's done" wait until a look at the screen has confirmed them (``LiveSession._look_at_claim``).
 
-While a job or a long step still runs (``RUNNING``) more counts as a claim (``claims_finished``; 31 Dec 2026: "I've
-translated the email" was said 4 s into the job, and "translated" was no word of the list): any work told as done. It is
-judged clause by clause, so "I've translated it, and I'll paste it now" claims and "I'll have it ready soon" does not.
+Any work told as done counts ("I've translated the email", 31 Dec 2026), after a step in every one of these states. While a
+job or a long step still runs (``RUNNING``, ``claims_finished``) it is judged clause by clause, so "I've translated it, and
+I'll paste it now" claims and "I'll have it ready soon" does not. Once the user has gone on to something else, only Voxling
+saying that it has done the work itself counts ("I've saved it", "It's done"): "The report was last saved on Tuesday"
+answers them.
 
 Only text helpers live here; the session keeps the state.
 """
@@ -79,8 +81,8 @@ def claims_done(text: str) -> bool:
         sentence = sentence.strip()
         if not sentence or sentence.endswith(("?", "\u061f", "¿")) or sentence.startswith("¿"):
             continue  # "Is it installed?" asks
-        latin = bool(_SUCCESS.search(sentence)) and not _NOT_A_CLAIM.search(sentence)
-        arabic = bool(_SUCCESS_AR.search(sentence)) and not _NOT_A_CLAIM_AR.search(sentence)
+        latin = bool(_SUCCESS.search(sentence) or _FINISHED.search(sentence)) and not _NOT_A_CLAIM.search(sentence)
+        arabic = bool(_SUCCESS_AR.search(sentence) or _FINISHED_AR.search(sentence)) and not _NOT_A_CLAIM_AR.search(sentence)
         if latin or arabic:
             return True
     return False
@@ -106,24 +108,24 @@ _FINISHED = re.compile(
     rf"\b(?:is|are|was|were|it's|that's|they're|(?:has|have|it's)\s+{_BY_NOW}been)\s+{_BY_NOW}(?:{_WORKED}|ready)\b|"
     r"\bhere(?:'s| is| are)\s+(?:the|your)\s+(?:\w+\s+){0,3}?(?:translat\w+|results?|summary|draft|finished|final|version)\b|"
     # Spanish
-    r"\b(?:he|hemos)\s+(?:ya\s+)?(?!empez|comenz|inici|ped|vist|o[ií]d|entend|recib|le[ií]d|encontr|encarg|pasad)"
+    r"\b(?:he|hemos)\s+(?:ya\s+)?(?!empez|comenz|inici|ped|vist|o[ií]d|entend|recib|le[ií]d|encontr|encarg|pasad|intent|tratad|prob)"
     r"(?:\w+[ai]do|\w+ído|hecho|escrito|puesto|resuelto)\b|"
     r"\b(?:traduje|termin[eé]|acab[eé]|guard[eé]|cre[eé]|envi[eé]|hice|escrib[ií]|complet[eé]|a[ñn]ad[ií]|agregu[eé]|cambi[eé]|"
     r"program[eé]|prepar[eé]|resum[ií]|traducid[oa]s?|resumid[oa]s?|escrit[oa]s?|preparad[oa]s?)\b|"
     r"\baqu[ií]\s+(?:est[aá]|tienes)\s+(?:la|el|tu)\s+(?:traducci[oó]n|resumen|resultado|texto|borrador)\b|"
     # French
     r"\b(?:j'ai|on a|nous avons)\s+(?:(?:bien|d[ée]j[aà]|maintenant|tout|enfin)\s+)*(?!commenc|demand|lanc|not|trouv|confi|"
-    r"d[ée]marr|entam|transf)(?:\w+é|fini|traduit|[ée]crit|mis|fait|rempli|r[ée]ussi)\b|"
+    r"d[ée]marr|entam|transf|essay|tent)(?:\w+é|fini|traduit|[ée]crit|mis|fait|rempli|r[ée]ussi)\b|"
     r"\b(?:traduite?s?|r[ée]sum[ée]e?s|r[ée]dig[ée]e?s?|achev[ée]e?s?|pr[êe]te?s?)\b|"
     r"\bvoici\s+(?:la|le|ton|ta|votre)\s+(?:traduction|r[ée]sum[ée]|r[ée]sultat|texte|brouillon)\b|"
     # Dutch
     r"\b(?:vertaald|samengevat|geschreven|gemaakt|afgerond|aangepast|toegevoegd|ingepland|verwijderd|verplaatst|bijgewerkt|"
     r"gewijzigd|veranderd|ingevuld|klaargezet|hernoemd|gekopieerd|geplakt|gezet|af)\b|"
     r"\bhier\s+(?:is|zijn)\s+(?:de|het|je|uw)\s+(?:vertaling|samenvatting|resultaat|tekst|concept)\b", re.I)
-_AR_TO = r"(?:ه|ها|هم|هن|لك|لكم|لكي|و|و?لك|هالك|تلك)?"
+_DID_AR = (r"(?:ترجمت|خلصت|كملت|انهيت|انتهيت|عدلت|غيرت|بعت|بعتت|ارسلت|حفظت|عملت|كتبت|ضفت|اضفت|حطيت|جهزت|سويت|لخصت|نقلت|"
+           r"حذفت|مسحت|حجزت|رتبت|صلحت)(?:ه|ها|هم|هن|لك|لكم|لكي|و|و?لك|هالك|تلك)?")
 _FINISHED_AR = re.compile(
-    rf"(?:^|\s)[وف]?(?:(?:ترجمت|خلصت|كملت|انهيت|انتهيت|عدلت|غيرت|بعت|بعتت|ارسلت|حفظت|عملت|كتبت|ضفت|اضفت|حطيت|جهزت|سويت|لخصت|نقلت|"
-    rf"حذفت|مسحت|حجزت|رتبت|صلحت){_AR_TO}|تمت|تم|انتهت|خلصنا|اترجم|اترجمت|ترجمناه|مترجم|مترجمه|مترجمة|جاهزة|"
+    rf"(?:^|\s)[وف]?(?:{_DID_AR}|تمت|تم|انتهت|خلصنا|اترجم|اترجمت|ترجمناه|مترجم|مترجمه|مترجمة|جاهزة|"
     rf"(?:هاي|هي|هذه|هادي|تفضل|اليك)\s+(?:هي\s+)?(?:الترجمه|الترجمة|النتيجه|النتيجة|الملخص))(?=\s|$|[.,!؟،])")
 # Words that put it later, or say it goes on, is not so, or has only begun.
 _PENDING = re.compile(
@@ -149,6 +151,7 @@ _MINE = re.compile(
     r"\b(?:i|i'?ve|we|we'?ve|hemos|nous avons|we hebben|heb ik)\b|\bj'ai\b|\bik\s+heb\b|\bhe\s+(?:ya\s+)?\w+(?:ado|ido|ído|cho|to|so)\b|"
     r"\b(?:traduje|termin[eé]|acab[eé]|guard[eé]|cre[eé]|envi[eé]|hice|escrib[ií]|complet[eé]|a[ñn]ad[ií]|agregu[eé]|cambi[eé]|"
     r"program[eé]|prepar[eé]|resum[ií])\b", re.I)
+_MINE_AR = re.compile(rf"(?:^|\s)[وف]?{_DID_AR}(?=\s|$|[.,!؟،])")
 _SMALL = frozenset("the and with for you your that this from into que con para por los las una les des pour avec dans sur "
                    "het een van met voor dat please can could was were has have been now i've it's that's its her his their "
                    "our are is not all".split())
@@ -170,7 +173,7 @@ def content(text: str) -> set[str]:
 
 
 # "It's done", "All finished", "Listo": words that say it without saying what.
-_BARE = content("done finished complete completed ready successfully succeeded everything already just also well yes yeah sure okay "
+_BARE = content("done set finished complete completed ready successfully succeeded everything already just also well yes yeah sure okay "
                 "great good news right both now finally hey there alright perfect "
                 "listo lista hecho terminado terminada completado completada está todo todos bien vale claro perfecto genial "
                 "fait faite terminé terminée fini finie prêt prête tout c'est est bon voilà parfait oui "
@@ -180,19 +183,17 @@ _PAST = re.compile(r"\d|\b(?:was|were|yesterday|ago|last|fue|fueron|ayer|était|
 
 
 def _of_the_work(clause: str, claim: str, about: str) -> bool:
-    """The user has gone on to something else: does this clause still say that the work ``about`` is finished? "Her email
-    was sent at nine", "It was written in 1813" and "I've listed the options" answer them; "I've translated the email" and
-    "It's done" are about the work."""
+    """The user has gone on to something else: does Voxling still say here that it has finished the work ``about`` itself?
+    "I've translated the email" and a bare "It's done" do. What is told of the user's things ("The meeting is scheduled for
+    three", "It was written in 1813") and of other work ("I've listed the options") answers them."""
     work = content(about)
     verb = content(claim) - _BARE
     things = content(clause) - _BARE - verb
-    if verb & work and (not things or things & work):
-        return True
-    if things and things <= work and not _PAST.search(clause):
-        return True  # "The translation is finished"
-    if things:
-        return bool(_MINE.search(clause) or _FINISHED_AR.search(clause)) and len(things & work) * 2 >= len(things)
-    return not verb and not _PAST.search(clause)
+    if not things:
+        return not _PAST.search(clause) and (not verb or bool(verb & work))
+    if not (_MINE.search(clause) or _MINE_AR.search(clause)):
+        return False
+    return bool(verb & work and things & work) or len(things & work) * 2 >= len(things)
 
 
 def claims_finished(text: str, *, ended: bool = False, beside: bool = False, about: str = "") -> bool:

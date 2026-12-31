@@ -18,6 +18,7 @@ from .done_claim import _plain, content
 
 _LEAD = r"(?:^|[,\u060c]\s*)\W*(?:(?:ok(?:ay)?|so|now|great|then|and|but|again|vale|bien|y|entonces|alors|et|goed|en|dus)\b[, ]*)*"
 _EN = (_LEAD + r"(?:(?:please|just|now|first|simply)\b[, ]*)*|"
+       r"\bplease\s+(?:[\w']+\s+){1,4}and\s+|"
        r"\b(?:please|can you|could you|would you|will you|(?:need|want|like|waiting for|wait for|ask(?:ing)?) you to|"
        r"you(?:'ll| will)? (?:just |still |first )*(?:need to|have to|must|can|should))\s+(?:(?:please|just|now|first|also)\s+)*(?:go ahead and\s+)?")
 _ES = _LEAD + r"|\b(?:por favor|puedes|podr[ií]as|puede|tienes que|debes|necesito que|solo|basta con que)[, ]+"
@@ -27,7 +28,7 @@ _THING_EN = r"(?:yes|allow|approve|confirm|ok(?:ay)?|the card|the (?:yes|allow|c
 # Pressing Yes on the card: it can only be about the question that was up.
 _PRESS = re.compile(
     rf"(?:{_EN})(?:(?:press|click|tap|hit|choose|select)\s+(?:on\s+)?[\"']?{_THING_EN}|say\s+[\"']?yes\b|"
-    r"(?:confirm|approve|allow)\s+(?:it\s+|this\s+|that\s+)?on the (?:card|screen)\b|(?:check|look at|answer)\s+the card\b)|"
+    r"(?:confirm|approve|allow)\s+(?:it\s+|this\s+|that\s+)?on the (?:card|screen)\b|(?:confirm|approve|allow)\s+(?:[\w']+\s+){1,5}on the card\b|(?:check|look at|answer)\s+the card\b)|"
     rf"(?:{_ES})(?:(?:pulsa|pulse|presiona|presione|toca|haz clic en|elige)\s+(?:en\s+)?[\"']?(?:s[ií]\b|permitir|aceptar|confirmar|"
     r"el bot[oó]n|la tarjeta)|di(?:me)? que s[ií]\b|(?:conf[ií]rma\w*|aprueba|apru[eé]balo)\s+en la (?:tarjeta|pantalla))|"
     rf"(?:{_FR})(?:(?:appuie[sz]?|appuyez|appuyer|clique[sz]?|cliquer|touche[zr]?)\s+(?:sur\s+)?[\"']?(?:oui\b|autoriser|confirmer|"
@@ -41,6 +42,7 @@ _PRESS_AR = re.compile(r"(?:^|\s)[وف]?(?:اضغط|اضغطي|تضغط|تضغط
 _ASKS = re.compile(
     rf"(?:{_EN})(?:confirm|approve|allow)\b|"
     r"\b(?:i|we)\s+(?:(?:still|just|only|first|will|'ll)\s+)*need\s+your\s+(?:\w+\s+)?(?:permission|approval|confirmation|go-ahead|yes|ok(?:ay)?)\b|"
+    r"\byour\s+(?:permission|approval|confirmation|go-ahead|yes|ok(?:ay)?)\s+is\s+(?:still\s+)?(?:needed|required)\b|"
     r"\b(?:waiting|wait)\s+for\s+your\s+(?:permission|approval|confirmation|go-ahead|answer|yes|ok(?:ay)?)\b|"
     r"\b(?:once|when|if|as soon as|after)\s+you(?:'ve)?\s+(?:confirm|approve|allow|press yes|say yes|click yes|tap yes)(?:ed)?\b|"
     rf"(?:{_ES})(?:conf[ií]rma(?:lo|la|me|melo)?|confirme|confirmes|aprueba|apruebes|apru[eé]balo)\b|"
@@ -119,9 +121,13 @@ def asks_yes(text: str, what: str = "", *, ended: bool = False) -> bool:
         (_PRESS.search(last) or _PRESS_AR.search(last)) and not _HEARD.search(last) and not _HEARD_AR.search(last)))
 
 
-def may_ask(text: str) -> bool:
-    """The sentence still being said may turn out to ask for the yes: the voice waits for the rest of it."""
+def unfinished(text: str) -> int:
+    """Which sentence of ``text`` is still being said (1 for the first), 0 for none: nothing can judge it yet."""
     done, last = _split(text)
-    if not last:
-        return not done
-    return len(last.split()) < 3 or bool(_ASKS.search(last) or _ASKS_AR.search(last) or _OFFERS.search(last) or _OFFERS_AR.search(last))
+    return len(done) + 1 if last or not done else 0
+
+
+def may_ask(text: str) -> bool:
+    """The words of the sentence still being said are those of a request: the voice waits for the rest of it."""
+    last = _split(text)[1]
+    return bool(_ASKS.search(last) or _ASKS_AR.search(last) or _OFFERS.search(last) or _OFFERS_AR.search(last))
