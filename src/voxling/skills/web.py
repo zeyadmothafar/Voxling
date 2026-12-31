@@ -875,18 +875,38 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        seen="the results were read from the results page")
 
 
+def _said_now(ctx: SkillContext | None) -> str:
+    """The user's own words for what is asked now, "" when not known."""
+    lines = [x for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
+    return " ".join(str(lines[-1] if lines else getattr(ctx, "request", "") or "").split())
+
+
+def _says_first(request: str) -> bool:
+    """Did the user say "the first video": the first one, whatever kind it is?"""
+    from . import web_page
+
+    return any(web_page._ORDINALS.get(w.strip(".,:;!?")) == 1 for w in web_page.fold(request).split())
+
+
 def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: browsers.Choice | None,
                   data: dict[str, Any], *, latest: bool, nth: int) -> SkillResult | None:
     """Search YouTube and open the video asked for, in one go and one tab: the results are read from YouTube's own
     data (no advert, short, channel or playlist can be taken for a video, and each video's age is known) before
     anything is opened. None when YouTube does not hand its data out: the results page is then opened and read in
     the browser."""
-    from . import web_go, web_page, youtube
+    from . import web_go, web_page, youtube, youtube_kind
 
     started = time.perf_counter()
     if latest:  # the word "latest" is not something to search for
         query = " ".join(w for w in query.split() if web_page.fold(w).strip(".,:;!?") not in web_page._LATEST) or query
-    found = youtube.latest(query) if latest else youtube.results(query)
+    # The kind of video asked for ("interview") decides the pick: this week's news about a person is not one (31 Dec 2026).
+    request = _said_now(ctx)
+    ask = youtube_kind.ask_of(query, request if latest else "")
+    if ask.from_request and ask.kind is not None:
+        query = f"{query} {ask.kind.noun}"
+        ask = youtube_kind.ask_of(query)
+    judge = youtube_kind.Judge(ask, request, ctx if latest else None) if ask else None
+    found = youtube.latest(query, judge=judge) if latest else youtube.results(query)
     videos = youtube._usable(found.cards)
     if not videos:
         log.info("web.search: YouTube's data gave no videos (%s); reading the results in the browser", found.why or "none")
@@ -903,10 +923,23 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     if found.window:
         data["uploaded"] = found.window
     web_go.note_candidates(ctx, listed, "web.search")
+    by_kind = False
     if latest:
-        pick, why = youtube.newest(found.cards, query)
-        if found.window:
+        pick, why = youtube.newest(found.cards, query, judge)
+        by_kind = judge is not None
+        if by_kind and pick is not None:
+            found.window = youtube.window_of(pick)
+            data.pop("uploaded", None)
+            if found.window:
+                data["uploaded"] = found.window
+        elif found.window:
             why += f", among the videos uploaded {found.window}"
+    elif judge is not None and nth == 1 and not _says_first(request):
+        # "Open an interview with ...": the first of that kind in YouTube's order; "the first video" stays the first.
+        judge.add(videos[:youtube.LATEST_POOL])
+        ranked = judge.ranked(newest=False)
+        pick = ranked[0] if ranked else videos[0]
+        why, by_kind = judge.why(pick, newest=False), True
     else:
         index = nth - 1 if nth > 0 else len(videos) + nth
         if not 0 <= index < len(videos):
@@ -925,6 +958,10 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     web_go.note_video(ctx, pick.url, title, {**facts.as_data(), "trouble": facts.trouble()})
     data.update(opened={"title": title, "url": pick.url}, url=pick.url, why=why, checked=opened["ok"],
                 video={**pick.facts(), **facts.as_data()})
+    is_one = True
+    if by_kind and judge is not None and ask.kind is not None:
+        is_one = judge.final(pick) >= youtube_kind.LIKELY
+        data["asked_kind"], data["is_that_kind"] = ask.kind.noun, is_one
     log.info("web.search: YouTube: results %.2f s (%s), video facts %.2f s, opened and checked (%s) %.2f s",
              read_s, ", ".join(found.tried) or "all time", facts_s, opened["ok"], opened["took_s"])
     when = (f" It was published on {facts.published}" + (f' ("{pick.when}")' if pick.when else "") + "."
@@ -932,6 +969,8 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     by = f" by {facts.channel or pick.extra.get('channel')}" if (facts.channel or pick.extra.get("channel")) else ""
     head = (f'Searched YouTube for "{query}" and opened "{title[:100]}"{by} ({pick.url}) in a new tab'
             f"{opened_in(choice)}: {why}.{when}" + (f" Passed over: {skipped}." if skipped else ""))
+    if by_kind and is_one and latest and ask.kind is not None and found.window != "this week":
+        head += f' Say how old it is ("the newest {ask.kind.noun} I found is from ...").'
     if opened["ok"] is False:
         return SkillResult(False, head + " But the browser's tab in front shows another page, also after opening it a "
                            "second time. Say so; do not say it is open.", data,

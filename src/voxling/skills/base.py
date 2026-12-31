@@ -438,7 +438,7 @@ NOT_SKILL_MODULES: tuple[str, ...] = ("app_rules", "base", "browsers", "calendar
                                      "counted", "drawn", "end_state", "event_form", "event_words", "google_calendar", "guests",
                                      "mail_translate", "news_sites",
                                      "new_window", "one_each", "poster", "progress", "recipients", "runner", "spoken_address", "summarize", "teams_guests", "teams_move", "undo",
-                                     "web_page", "web_results", "web_safe", "web_tabs", "when", "xlsx_text", "youtube")  # the machinery, not skills
+                                     "web_page", "web_results", "web_safe", "web_tabs", "when", "xlsx_text", "youtube", "youtube_kind")  # the machinery, not skills
 
 _loaded = False
 _load_lock = threading.Lock()

@@ -8,7 +8,9 @@ is opened. When YouTube answers with something else (a cookie question, a new la
 page instead (``web_page.cards``).
 
 "Latest": YouTube no longer sorts a search by date. It still filters by upload date, so the newest is looked for in
-this week's videos, then this month's, then this year's, and chosen by each video's own age.
+this week's videos, then this month's, then this year's, and chosen by each video's own age. When a kind of video is
+asked for (an interview, a review, a trailer), only one of that kind ends the search (``youtube_kind``): this week's
+news about a person is not "the latest interview" with them.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from urllib.parse import quote_plus
 
 from voxling.core.text import N_, fmt
 
-from . import web_page, web_read
+from . import web_page, web_read, youtube_kind
 from .web_page import CHANNEL, PLAYLIST, SHORT, VIDEO, Card
 
 log = logging.getLogger(__name__)
@@ -249,6 +251,7 @@ class Results:
     window: str = ""  # the upload-date window they are from ("this week"); "" for all time
     tried: list[str] = field(default_factory=list)
     took_s: float = 0.0
+    judge: Any = None  # a kind of video was asked for: how each video fits (``youtube_kind.Judge``)
 
 
 def _fetch(url: str) -> str:
@@ -282,15 +285,27 @@ def _usable(found: list[Card]) -> list[Card]:
     return [c for c in found if c.kind == VIDEO and not c.ad and not c.out]
 
 
-def latest(query: str, *, today: date | None = None) -> Results:
+def latest(query: str, *, today: date | None = None, judge: Any = None) -> Results:
     """The newest videos about ``query``: the smallest upload-date window that holds one (this week, this month, this
-    year, then all time). ``cards``: that window's results in YouTube's own order."""
+    year, then all time). ``cards``: that window's results in YouTube's own order. With ``judge`` (a kind of video was
+    asked for) a window counts only when it holds a video that surely is of that kind."""
     tried: list[str] = []
     last = Results()
     for name, code, _days in WINDOWS + (("all time", VIDEOS_ONLY, 0.0),):
-        last = results(query, code, today=today)
+        found = results(query, code, today=today)
+        if judge is not None and judge.cards and not _usable(found.cards):
+            tried.append(name)
+            if found.why and "nothing for these words" not in found.why:
+                break  # what the smaller windows held is all there is
+            continue
+        last = found
         tried.append(name)
-        if _relevant(_usable(last.cards), query):
+        if judge is not None and judge.ask:
+            last.judge = judge
+            if judge.add(_usable(last.cards)):
+                last.tried = tried
+                return last
+        elif _relevant(_usable(last.cards), query):
             last.window, last.tried = ("" if name == "all time" else name), tried
             return last
         if last.why and not last.cards and "nothing for these words" not in last.why:
@@ -307,8 +322,19 @@ def _relevant(videos: list[Card], query: str) -> list[Card]:
     return about or pool[:5]
 
 
-def newest(found: list[Card], query: str) -> tuple[Card | None, str]:
-    """(the newest video about ``query`` among ``found``, why it): by the age each result gives."""
+def window_of(card: Card) -> str:
+    """The upload window a video's own age falls in ("this month"); "" when it is older or gives none."""
+    return next((name for name, _code, days in WINDOWS if card.age_days is not None and card.age_days <= days), "")
+
+
+def newest(found: list[Card], query: str, judge: Any = None) -> tuple[Card | None, str]:
+    """(the newest video about ``query`` among ``found``, why it): by the age each result gives. With ``judge``: the
+    newest of the kind asked for among everything it saw, else the closest video and that it is not one."""
+    if judge is not None and judge.ask:
+        ranked = judge.ranked()
+        pick = ranked[0] if ranked else newest(found, query)[0]
+        if pick is not None:
+            return pick, judge.why(pick)
     pool = _relevant(_usable(found), query)
     if not pool:
         return None, "the results hold no video"

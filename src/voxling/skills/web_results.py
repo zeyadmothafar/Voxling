@@ -197,6 +197,28 @@ def best(results: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
     return results[0] if results else None
 
 
+def _latest_of_kind(pool: list[dict[str, Any]], query: str) -> tuple[dict[str, Any], str] | None:
+    """"The latest interview with ...", from a results page read in the browser: the newest video that is one by its
+    title, else the closest one and that it is not. None when no kind of video was asked for."""
+    from . import web_page, youtube_kind
+
+    ask = youtube_kind.ask_of(query)
+    if not ask:
+        return None
+    judge = youtube_kind.Judge(ask)
+    by_url = {str(r.get("url")): r for r in pool}
+    cards = []
+    for r in pool:
+        age = r.get("age_days")
+        cards.append(web_page.Card(str(r.get("title") or ""), str(r.get("url")), web_page.VIDEO, order=len(cards),
+                                   age_days=float(age) if isinstance(age, (int, float)) else None,
+                                   when=str(r.get("when") or ""),
+                                   extra={k: r[k] for k in ("channel", "length", "live") if r.get(k)}))
+    judge.add(cards)
+    pick = next(iter(judge.ranked()), cards[0])
+    return by_url[pick.url], judge.why(pick)
+
+
 def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web", nth: int = 1,
                   latest: bool = False) -> tuple[dict[str, Any] | None, str]:
     """(the result to open, why it) for "open the first / the third / the latest": on YouTube only a video counts
@@ -205,6 +227,10 @@ def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web
     what = "video" if site == "youtube" else "result"
     if not pool:
         return None, f"the results hold no {what}"
+    if latest and site == "youtube":
+        by_kind = _latest_of_kind(pool, query)
+        if by_kind is not None:
+            return by_kind
     if latest:
         dated = [r for r in pool if isinstance(r.get("age_days"), (int, float))]
         if not dated:
