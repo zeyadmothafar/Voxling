@@ -1063,6 +1063,13 @@ def mailto_url(args: dict[str, Any]) -> str:
     return url
 
 
+def _mailto_fits(args: dict[str, Any]) -> bool:
+    try:
+        return bool(mailto_url(args))
+    except Refused:
+        return False
+
+
 NO_MAIL_APP = N_("Windows has no email app set for new emails, so Voxling opened nothing. Say which to use: Gmail or "
                  "Outlook on the web in your browser, or Outlook on this PC.")
 
@@ -1077,8 +1084,11 @@ def _has_mail_app() -> bool:
 
 def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     given = mail_subject.missing(args, ctx)
-    if given:
-        args = {**args, "subject": given}
+    subject = given or str(args.get("subject") or "")
+    if subject and (given or not mail_subject.from_user(subject, ctx)) and not any(c in subject for c in "\r\n"):
+        # A link holds little: a subject the user did not say never makes the email too long to open.
+        subject = mail_subject.fitting(subject, lambda s: _mailto_fits({**args, "subject": s}))
+        args, given = {**args, "subject": subject}, subject if given else ""
     url = mailto_url(args)
     if not _has_mail_app():
         # Windows would show "How do you want to open this?": choosing an app there is the user's decision.

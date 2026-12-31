@@ -73,6 +73,66 @@ def test_no_subject_is_added_when_the_user_wants_none(said, none):
     assert (mail_subject.missing({"body": BODY}, ctx) == "") is none
 
 
+# A review of 31 Dec 2026: the full stop of a title ended the sentence, and "Dear Mr. Smith," gave the subject "Smith".
+@pytest.mark.parametrize("greeting, text", [
+    ("Dear Mr. Smith,", "The order is ready."), ("Dear Prof. Lee and Ms. Kim,", "The lab opens on Monday."),
+    ("Dear Dr. J. Lee:", "The lab opens on Monday."), ("Hello Mr. and Mrs. Jones,", "Welcome to the club."),
+    ("Estimado Sr. García,", "La reunión pasa al martes."), ("Querida Dra. Ruiz:", "La reunión pasa al martes."),
+    ("Cher M. Dupont,", "La réunion est déplacée."), ("Bonjour Mme. Petit,", "La réunion est déplacée."),
+    ("Geachte heer J. de Vries,", "De afspraak is verzet."), ("Beste mevr. Bakker,", "De afspraak is verzet."),
+    ("عزيزي د. أحمد،", "تم نقل الاجتماع إلى يوم الثلاثاء."), ("السيد م. كريم،", "تم نقل الاجتماع إلى يوم الثلاثاء."),
+    ("Sara,", "The tickets are here."), ("سارة،", "التذاكر جاهزة."), ("Sara", "The tickets are here."),
+    ("Mr. Smith", "The order is ready."),
+])
+def test_a_greeting_line_is_never_the_subject(greeting, text):
+    assert mail_subject.for_body(f"{greeting}\n\n{text}") == text.rstrip(".")
+    assert mail_subject.for_body(greeting) == ""
+
+
+@pytest.mark.parametrize("body, subject", [
+    ("Dear Dr. Jones, the meeting is moved to Tuesday.", "The meeting is moved to Tuesday"),
+    ("The order for Mr. Smith is ready. Please pay.", "The order for Mr. Smith is ready"),
+    ("We meet at 3 p.m. on Friday. Bring food.", "We meet at 3 p.m. on Friday"),
+    ("Hi Sam,\n\nLet's meet with Dr. Lee on Monday.\n\nBest,\nRobin", "Let's meet with Dr. Lee on Monday"),
+    ("I am writing to ask for a refund.", "A refund"), ("Best wishes for the new year", "Best wishes for the new year"),
+])
+def test_an_abbreviation_does_not_end_the_sentence(body, subject):
+    assert mail_subject.for_body(body) == subject
+
+
+@pytest.mark.parametrize("end", [
+    "Kind regards,\nRobin", "Yours sincerely,\nDr. J. Lee\nThe Garden Club", "Thanks, Robin", "Thanks!\nRobin",
+    "Met vriendelijke groet,\nRobin", "Un cordial saludo,\nRobin", "Bien cordialement,\nRobin", "مع أطيب التحيات،\nسام",
+    "وتفضلوا بقبول فائق الاحترام\nسام"])
+def test_a_sign_off_and_the_name_under_it_are_never_the_subject(end):
+    assert mail_subject.for_body(f"Hi Sam,\n\n{end}") == ""
+
+
+@pytest.mark.parametrize("private", [
+    "Write to kim@example.com.", "The password is rose.", "Your PIN is 1234.", "The door code is 4711.",
+    "Call me at +1 555 010 0199.", "The account is 12345678.", "I live at 12 Green Street.",
+    "Mijn wachtwoord is roos.", "Het adres is Kerkstraat 12.", "La contraseña es rosa.", "Vivo en la calle Mayor 5.",
+    "Le mot de passe est rose.", "J'habite 12 rue des Roses.", "كلمة المرور هي وردة.", "أسكن في شارع الزهور 12."])
+def test_nothing_private_goes_into_the_subject(private):
+    assert mail_subject.for_body(f"Hi Sam,\n\n{private} The garden fair is on Saturday.") == "The garden fair is on Saturday"
+    assert mail_subject.for_body(f"Hi Sam,\n\n{private}") == ""
+    assert mail_subject.for_body(f"## {private}\n\nThe garden fair is on Saturday.") == "The garden fair is on Saturday"
+
+
+@pytest.mark.parametrize("text", ["The fair is on 12/31/2026", "Budget 2026-2027 is ready", "The bus leaves at 8"])
+def test_a_date_or_a_small_number_is_not_private(text):
+    assert mail_subject.for_body(text) == text
+
+
+@pytest.mark.parametrize("lines, none", [
+    (["there is no subject, please add one"], False), (["the email has no subject"], False),
+    (["it went without a subject, add one"], False), (["er is geen onderwerp, voeg er een toe"], False),
+    (["write an email without a subject", "make it longer"], True),
+    (["write an email without a subject", "add a subject after all"], False)])
+def test_that_there_is_no_subject_is_not_a_wish_for_none(lines, none):
+    assert mail_subject.wants_none(SimpleNamespace(request=" ".join(lines), lines=lines)) is none
+
+
 # =========================================================================== Gmail and Outlook on the web
 
 
@@ -147,6 +207,67 @@ def test_an_email_whose_subject_cannot_be_read_is_left_alone(monkeypatch, fast, 
         assert fake.subject == before and ("Subject", "set_value") not in fake.acted
 
 
+def _edit_as(fake, monkeypatch, tmp_path, *said, **args):
+    """An edit after the user said these lines."""
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    ctx = mail_ctx(tmp_path)
+    ctx.request, ctx.lines = " ".join(said), list(said)
+    return run("web.mail_draft", {"edit": True, **args}, ctx)
+
+
+class Reply(EditMail):
+    """An answer in its thread: it shows no subject field."""
+
+    def elements(self, hwnd):
+        return [e for e in super().elements(hwnd) if e.name != "Subject"]
+
+
+@pytest.mark.parametrize("said", [
+    ["make it shorter"], ["write a mail with subject lunch", "make it shorter"], ["change the text but keep the subject"], []])
+def test_a_subject_sent_along_with_an_edit_does_not_replace_the_one_there(monkeypatch, fast, launched, tmp_path, said):  # noqa: F811
+    fake = EditMail(subject="Re: Lunch")
+    result = _edit_as(fake, monkeypatch, tmp_path, *said, body=BODY, subject="Team lunch on Friday")
+    assert result.ok and fake.subject == "Re: Lunch" and ("Subject", "set_value") not in fake.acted
+    assert "Friday at noon" in fake.body and 'The subject "Re: Lunch" stays' in result.summary
+
+
+@pytest.mark.parametrize("said", [
+    ["make it shorter and change the subject"], ["change the subject", "team lunch on friday"], ["should the title change", "yes please"],
+    ["verander het onderwerp"], ["cambia el asunto"], ["change l'objet"], ["غير الموضوع"]])
+def test_a_subject_the_user_asked_to_change_is_changed(monkeypatch, fast, launched, tmp_path, said):  # noqa: F811
+    fake = EditMail(subject="Re: Lunch")
+    result = _edit_as(fake, monkeypatch, tmp_path, *said, body=BODY, subject="Team lunch on Friday")
+    assert result.ok and fake.subject == "Team lunch on Friday" and "did not ask" not in result.summary
+
+
+def test_an_edit_that_is_only_a_subject_is_done(monkeypatch, fast, launched, tmp_path):  # noqa: F811
+    fake = EditMail(subject="Lunch")
+    assert _edit_as(fake, monkeypatch, tmp_path, "something shorter", subject="Food").ok and fake.subject == "Food"
+
+
+def test_an_answer_without_a_subject_field_does_not_fail_over_it(monkeypatch, fast, launched, tmp_path):  # noqa: F811
+    fake = Reply(subject="Re: Lunch")
+    result = _edit_as(fake, monkeypatch, tmp_path, "make it shorter", body=BODY, subject="Team lunch")
+    assert result.ok and result.data["not_changed"] == [] and "Friday at noon" in fake.body
+    asked = _edit_as(Reply(), monkeypatch, tmp_path, "change the subject to team lunch", subject="Team lunch")
+    assert not asked.ok and asked.data["not_changed"] == ["subject"], "what was asked and not done is said"
+
+
+def test_undo_takes_the_added_subject_out_again(monkeypatch, fast, tmp_path):  # noqa: F811
+    from tests.test_mail_real_like import SIGNATURE, TRIP, RichMail, draft
+
+    page = RichMail(html=TRIP + SIGNATURE, page_subject="")
+    first = draft(page, monkeypatch, tmp_path, edit=True, body=BODY)
+    assert first.ok and page.page_subject == SUBJECT and first.undo
+    back = draft(page, monkeypatch, tmp_path, **first.undo[0]["args"])
+    assert back.ok and page.page_subject == "", back.summary
+    # A subject the user wrote meanwhile is theirs.
+    again = draft(page, monkeypatch, tmp_path, edit=True, body=BODY)
+    page.page_subject = "My own"
+    draft(page, monkeypatch, tmp_path, **again.undo[0]["args"])
+    assert page.page_subject == "My own"
+
+
 # =========================================================================== Outlook on this PC, the default mail app
 
 
@@ -177,6 +298,47 @@ def test_the_default_mail_app_gets_a_subject_too(monkeypatch):
     monkeypatch.setattr(web, "_has_mail_app", lambda: True)
     result = run("web.email", {"body": "Hi Sam, the printer is broken."}, SkillContext(settings=None, secrets={}))
     assert result.ok and parse_qs(urlsplit(opened[0]).query)["subject"] == ["The printer is broken"]
+
+
+def test_an_outlook_edit_keeps_the_subject_unless_the_user_asked(outlook, tmp_path):  # noqa: F811
+    _office("office.outlook_draft", tmp_path, subject="RE: Lunch", body=BODY)
+
+    def edit(said, subject):
+        ctx = SkillContext(settings=None, home=tmp_path, request=said, lines=[said])
+        return run("office.outlook_draft", {"edit": True, "body": BODY, "subject": subject}, ctx)
+    r = edit("make it shorter", "Team lunch")
+    assert r.ok and outlook.mails[0].Subject == "RE: Lunch" and 'The subject "RE: Lunch" stays' in r.summary
+    edit("translate it to dutch", "Teamlunch")
+    assert outlook.mails[0].Subject == "RE: Teamlunch", "translated, and still an answer"
+    edit("change the subject", "Food")
+    assert outlook.mails[0].Subject == "Food"
+
+
+def test_an_added_subject_never_makes_the_email_too_long_to_open(monkeypatch):
+    from voxling.skills import web
+
+    opened: list[str] = []
+    monkeypatch.setattr(web, "_launch", lambda url, *_: opened.append(url))
+    monkeypatch.setattr(web, "_has_mail_app", lambda: True)
+    text = "تم نقل اجتماع الفريق السنوي الكبير إلى يوم الثلاثاء القادم " + "ونرجو من الجميع الحضور " * 14
+    for letters in range(270, len(text)):  # up to the longest text that fits without a subject
+        body = text[:letters].strip()
+        try:
+            web.mailto_url({"body": body})
+        except web.Refused:
+            break
+        assert run("web.email", {"body": body}, SkillContext(settings=None, secrets={})).ok, letters
+    assert letters > 300 and "subject=" in opened[0] and "subject=" not in opened[-1]
+    assert any("subject=" in u and len(parse_qs(urlsplit(u).query)["subject"][0].split()) < 9 for u in opened)
+    with pytest.raises(web.Refused):  # one the user gave is never dropped
+        web.mailto_url({"body": body[:-3], "subject": "Lunch " * 20})
+
+
+def test_the_model_is_told_to_leave_the_subject_alone_on_an_edit():
+    load_all()
+    for name in ("web.mail_draft", "office.outlook_draft"):
+        said = REGISTRY[name].params["properties"]["subject"]["description"]
+        assert "For a new email" in said and "With edit true, leave it out unless the user asked" in said
 
 
 def test_the_model_is_asked_to_write_the_subject():

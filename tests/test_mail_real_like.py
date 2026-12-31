@@ -223,7 +223,7 @@ def test_undo_that_puts_the_earlier_text_back(monkeypatch, fast, tmp_path):
 
 def test_a_change_of_more_than_the_text_is_not_called_undoable(monkeypatch, fast, tmp_path):
     page = RichMail(html=TRIP + SIGNATURE, page_subject="Your trip")
-    result = draft(page, monkeypatch, tmp_path, edit=True, body="A new text.\n\n- one\n- two", subject="Another subject")
+    result = draft(page, monkeypatch, tmp_path, edit=True, body="A new text.\n\n- one\n- two", subject="Another subject", request="change the text and the subject")
     assert result.ok and result.undo is None, "the subject would not come back with the text"
     same = draft(page, monkeypatch, tmp_path, edit=True, body="A new text.\n\n- one\n- two")
     assert same.ok and same.undo is None, "nothing changed: nothing to undo"

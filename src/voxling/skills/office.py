@@ -8086,8 +8086,8 @@ async def _outlook_edit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if bcc:
                 target.BCC = "; ".join(bcc)
             # A text written into a draft without a subject gets one; a subject that is there ("RE: ..." too) stays.
-            given = (mail_subject.missing(args, ctx) if subject is None and not str(target.Subject or "").strip() else "")
-            new_subject = given or subject
+            there = " ".join(str(target.Subject or "").split())
+            new_subject, given = mail_subject.for_edit(args, ctx, there, translates=mail_subject.translating(ctx))
             if new_subject is not None:
                 target.Subject = str(new_subject)
             if body is not None:
@@ -8105,6 +8105,8 @@ async def _outlook_edit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary = "Changed the draft already open in Outlook; no new draft was opened. It has not been sent."
         if given:
             summary += " " + mail_subject.note(given).strip()
+        elif subject is not None and new_subject is None and str(subject).strip() != there:
+            summary += " " + mail_subject.kept_note(there).strip()
         if rtl:
             data["direction"] = "unchecked"
             summary += RTL_UNCHECKED
@@ -8144,7 +8146,7 @@ _add("office.outlook_draft",
                                "from the user's people list. Never an address you made up."},
          "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}},
-         "subject": {"type": "string", "description": mail_subject.FIELD},
+         "subject": {"type": "string", "description": mail_subject.FIELD_EDIT},
          "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
          "attachments": {"type": "array", "items": {"type": "string"},
                          "description": "Full paths of the files (a file Voxling just made: data.path of its result)."},
