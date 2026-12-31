@@ -197,26 +197,21 @@ def best(results: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
     return results[0] if results else None
 
 
-def _latest_of_kind(pool: list[dict[str, Any]], query: str, said: str = "") -> tuple[dict[str, Any], str] | None:
-    """"The latest interview with ...", from a results page read in the browser: the newest video that is one by its
-    title, else the closest one and that it is not. None when no kind of video was asked for."""
+def _latest_of_kind(pool: list[dict[str, Any]], main: dict[str, Any], main_why: str, query: str, said: str
+                    ) -> tuple[dict[str, Any], str]:
+    """"The latest interview with ...", from a results page read in the browser: ``main`` is the newest video there, and
+    stays unless its title shows no interview and another's does (``youtube_kind``)."""
     from . import web_page, youtube_kind
 
     ask = youtube_kind.ask_of(query, said=said)
     if not ask:
-        return None
-    judge = youtube_kind.Judge(ask)
-    by_url = {str(r.get("url")): r for r in pool}
-    cards = []
-    for r in pool:
-        age = r.get("age_days")
-        cards.append(web_page.Card(str(r.get("title") or ""), str(r.get("url")), web_page.VIDEO, order=len(cards),
-                                   age_days=float(age) if isinstance(age, (int, float)) else None,
-                                   when=str(r.get("when") or ""),
-                                   extra={k: r[k] for k in ("channel", "length", "live") if r.get(k)}))
-    judge.add(cards)
-    pick = next(iter(judge.ranked()), cards[0])
-    return by_url[pick.url], judge.why(pick)
+        return main, main_why
+    cards = [web_page.Card(str(r.get("title") or ""), str(i), web_page.VIDEO, order=i,
+                           age_days=float(r["age_days"]) if isinstance(r.get("age_days"), (int, float)) else None,
+                           when=str(r.get("when") or ""), extra={k: r[k] for k in ("channel", "length") if r.get(k)})
+             for i, r in enumerate(pool)]
+    card, shown = youtube_kind.choose(ask, cards[pool.index(main)], iter([cards]), lambda _cards: {})
+    return pool[card.order], youtube_kind.why(ask, card, shown, main_why)
 
 
 def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web", nth: int = 1,
@@ -227,16 +222,13 @@ def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web
     what = "video" if site == "youtube" else "result"
     if not pool:
         return None, f"the results hold no {what}"
-    if latest and site == "youtube":
-        by_kind = _latest_of_kind(pool, query, said)
-        if by_kind is not None:
-            return by_kind
     if latest:
         dated = [r for r in pool if isinstance(r.get("age_days"), (int, float))]
         if not dated:
             return pool[0], f"the page gives no dates, so this is its first {what}, not surely the newest"
         pick = min(dated, key=lambda r: (r["age_days"], pool.index(r)))
-        return pick, f'the newest of the {len(dated)} dated {what}s on the page ("{pick.get("when") or ""}")'
+        why = f'the newest of the {len(dated)} dated {what}s on the page ("{pick.get("when") or ""}")'
+        return _latest_of_kind(pool, pick, why, query, said) if site == "youtube" else (pick, why)
     if nth and nth != 1:
         index = nth - 1 if nth > 0 else len(pool) + nth
         if not 0 <= index < len(pool):

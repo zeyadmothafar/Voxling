@@ -876,24 +876,11 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        seen="the results were read from the results page")
 
 
-def _said_now(ctx: SkillContext | None) -> str:
-    """The user's own words for what is asked now, "" when not known."""
-    lines = [x for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
-    return " ".join(str(lines[-1] if lines else getattr(ctx, "request", "") or "").split())
-
-
 def _all_said(ctx: SkillContext | None) -> list[str]:
-    """What the user said for this request, line by line; [] when not known."""
+    """What the user said for this request, line by line, the newest last; [] when not known."""
     lines = [str(x) for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
     whole = str(getattr(ctx, "request", "") or "").strip()
     return lines or ([whole] if whole else [])
-
-
-def _says_first(request: str) -> bool:
-    """Did the user say "the first video": the first one, whatever kind it is?"""
-    from . import web_page
-
-    return any(web_page._ORDINALS.get(w.strip(".,:;!?")) == 1 for w in web_page.fold(request).split())
 
 
 def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: browsers.Choice | None,
@@ -907,17 +894,11 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     started = time.perf_counter()
     if latest:  # the word "latest" is not something to search for
         query = " ".join(w for w in query.split() if web_page.fold(w).strip(".,:;!?") not in web_page._LATEST) or query
-    # The kind of video asked for ("interview") decides the pick: this week's news about a person is not one (31 Dec 2026).
-    request = _said_now(ctx)
+    # "The latest interview with ...": the newest video, unless another shows that it is one and the newest does not.
     lines = _all_said(ctx)
-    ask = youtube_kind.ask_of(query, request if latest else "", " . ".join(lines))
-    if ask.from_request and ask.kind is not None:
-        query = f"{query} {ask.kind.noun}"
-        ask = youtube_kind.ask_of(query) or ask
-    if not latest and not youtube_kind.asked_plainly(lines, ask.kind):
-        ask = youtube_kind.Ask()  # "play Talk by ...", "play Trailer Park Boys": a name, so the first result, as asked
-    judge = youtube_kind.Judge(ask, request, ctx if latest else None) if ask else None
-    found = youtube.latest(query, judge=judge) if latest else youtube.results(query)
+    ask = youtube_kind.ask_of(query, lines[-1] if lines else "", " . ".join(lines)) if latest else youtube_kind.Ask()
+    kind = youtube_kind.find(query, ask, lines[-1] if lines else "", ctx) if ask else None
+    found = kind.results if kind else youtube.latest(query) if latest else youtube.results(query)
     videos = youtube._usable(found.cards)
     if not videos:
         log.info("web.search: YouTube's data gave no videos (%s); reading the results in the browser", found.why or "none")
@@ -934,27 +915,12 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     if found.window:
         data["uploaded"] = found.window
     web_go.note_candidates(ctx, listed, "web.search")
-    by_kind = False
-    if latest:
-        pick, why = youtube.newest(found.cards, query, judge)
-        by_kind = judge is not None
-        if by_kind and pick is not None:
-            found.window = youtube.window_of(pick)
-            data.pop("uploaded", None)
-            if found.window:
-                data["uploaded"] = found.window
-        elif found.window:
+    if kind is not None:
+        pick, why = kind.card, kind.why
+    elif latest:
+        pick, why = youtube.newest(found.cards, query)
+        if found.window:
             why += f", among the videos uploaded {found.window}"
-    elif judge is not None and nth == 1 and not _says_first(request):
-        # "Open an interview with ...": the first of that kind in YouTube's order; "the first video" stays the first.
-        judge.add(videos[:youtube.LATEST_POOL])
-        pick, by_kind = next((c for c in judge.ranked(newest=False)), videos[0]), True
-        if judge.final(pick) >= youtube_kind.LIKELY:
-            why = judge.why(pick, newest=False)
-        else:  # none that shows it is one: YouTube's own first result
-            pick = videos[0]
-            why = (f"the first video in YouTube's results; its title does not show that it is the {ask.kind.noun} asked for, "
-                   "so say only what it is")
     else:
         index = nth - 1 if nth > 0 else len(videos) + nth
         if not 0 <= index < len(videos):
@@ -973,11 +939,8 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     web_go.note_video(ctx, pick.url, title, {**facts.as_data(), "trouble": facts.trouble()})
     data.update(opened={"title": title, "url": pick.url}, url=pick.url, why=why, checked=opened["ok"],
                 video={**pick.facts(), **facts.as_data()})
-    is_one = True
-    if by_kind and judge is not None and ask.kind is not None:
-        is_one = judge.final(pick) >= youtube_kind.LIKELY
-        data["asked_kind"] = ask.kind.noun
-        data["is_that_kind"] = is_one or (None if judge.final(pick) == youtube_kind.MAYBE else False)  # None: cannot be told
+    if kind is not None and ask.kind is not None:
+        data["asked_kind"], data["is_that_kind"] = ask.kind.noun, kind.shown  # None: the name could not be checked
     log.info("web.search: YouTube: results %.2f s (%s), video facts %.2f s, opened and checked (%s) %.2f s",
              read_s, ", ".join(found.tried) or "all time", facts_s, opened["ok"], opened["took_s"])
     when = (f" It was published on {facts.published}" + (f' ("{pick.when}")' if pick.when else "") + "."
@@ -985,7 +948,7 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     by = f" by {facts.channel or pick.extra.get('channel')}" if (facts.channel or pick.extra.get("channel")) else ""
     head = (f'Searched YouTube for "{query}" and opened "{title[:100]}"{by} ({pick.url}) in a new tab'
             f"{opened_in(choice)}: {why}.{when}" + (f" Passed over: {skipped}." if skipped else ""))
-    if by_kind and is_one and latest and ask.kind is not None and found.window != "this week":
+    if kind is not None and ask.kind is not None and kind.shown is not False and found.window != "this week":
         head += f' Say how old it is ("the newest {ask.kind.noun} I found is from ...").'
     if opened["ok"] is False:
         return SkillResult(False, head + " But the browser's tab in front shows another page, also after opening it a "
