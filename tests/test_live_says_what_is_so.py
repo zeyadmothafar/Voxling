@@ -17,6 +17,7 @@ from voxling.brain.live import keep_language as keep
 from voxling.brain.live.base import LiveEvent
 from voxling.skills.base import FunctionSkill, Risk, SkillResult
 
+from tests.live_terse_sentences import SENTENCES
 from tests.test_job_followups import Gated, _brain
 from tests.test_live_job_worker import _skill, call
 from tests.test_live_session import call_tool, make, run, say_line, until
@@ -375,10 +376,12 @@ def test_words_that_do_not(sentence):
     assert not asks_yes.asks_yes(sentence, WHAT)
 
 
-async def asked(gate, **settings):
+async def asked(gate, ok=True, **settings):
     """A step that waits for the user's yes, and takes until ``gate`` after it."""
     async def do(args, ctx):
         await gate.wait()
+        if not ok:
+            return SkillResult(False, "Google did not answer.")
         return SkillResult(True, "Saved the event.", verified=True, seen="it is on Friday")
 
     skill = FunctionSkill("cal.save", "Save an event.", {"type": "object", "properties": {}}, do,
@@ -542,6 +545,291 @@ def test_the_next_question_may_be_asked():
         assert out["needs_confirmation"]
         says(h, *ASK, tag=RIGHT)
         await until(lambda: heard(h, RIGHT))
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- 4. a right answer is never withheld (the review)
+
+TERSE = {
+    "en": ("Partly cloudy, eighteen degrees, light winds, mostly dry.", "Muting Slack notifications overnight.",
+           "Highs near twenty degrees, partly sunny skies, gusty winds later.",
+           "Whales sing complex songs lasting twenty minutes during mating season.",
+           "Preheat oven, whisk eggs, fold flour, bake twenty minutes."),
+    "es": ("Cielo parcialmente nublado, viento suave, temperaturas máximas cercanas a veinte grados.",
+           "Precalentar horno, batir huevos, añadir harina, hornear veinte minutos.", "Nublado, quince grados."),
+    "fr": ("Ciel partiellement nuageux, vent faible, températures maximales proches de vingt degrés.",
+           "Préchauffer four, battre œufs, ajouter farine, cuire vingt minutes.", "Nuageux, quinze degrés."),
+    "nl": ("Gedeeltelijk bewolkt, zwakke wind, maximumtemperaturen rond twintig graden vanmiddag.",
+           "Oven voorverwarmen, eieren kloppen, bloem toevoegen, twintig minuten bakken.", "Bewolkt, vijftien graden."),
+}
+
+
+@pytest.mark.parametrize("code", TERSE)
+def test_terse_weather_recipes_and_facts_are_all_heard(code):
+    """No everyday word in a sentence is no sign of another language: it is played whole, before a step too."""
+    async def main():
+        h = make(language="", ui_language=code)
+        await h.session.start()
+        await say_line(h, HELLO[code])
+        for n, sentence in enumerate(TERSE[code]):
+            pieces, before = in_pieces(sentence), len(h.speaker.played)
+            says(h, *pieces, tag=RIGHT, end=False)
+            h.backend.push(LiveEvent("transcript_out", final=True) if n % 2 else
+                           LiveEvent("tool_call", call_id=f"c{n}", name="nothing", args={}))
+            await settle(h)
+            assert len(h.speaker.played) - before == len(pieces), sentence
+            h.backend.push(LiveEvent("turn_complete"))
+            await settle(h)
+        assert h.session._timing.lang_fixes == 0 and not h.speaker.flushes
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("code", SENTENCES)
+def test_no_list_of_numbers_names_or_things_is_taken_for_another_language(code):
+    for sentence in SENTENCES[code]:
+        words = sentence.split()
+        for n in range(2, len(words) + 1):
+            assert not keep.wrong_language(" ".join(words[:n]), code), (sentence, n)
+        assert not keep.wrong_language(sentence, code, ended=True), sentence
+        assert not keep.may_be_wrong(sentence, code, ended=True), sentence  # its last words are heard too
+
+
+@pytest.mark.parametrize("line, answer", [
+    ("Como está o tempo em Lisboa hoje, por favor?", "Hoje em Lisboa o tempo está bom, com sol e vinte graus."),
+    ("Che tempo fa oggi a Roma, per favore?", "Oggi a Roma il tempo è bello, con sole e venti gradi."),
+])
+def test_a_user_of_an_unnamed_language_taken_for_another_gets_the_answer(line, answer):
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, line)
+        pieces = in_pieces(answer)
+        says(h, *pieces, tag=RIGHT)
+        await settle(h)
+        assert len(h.speaker.played) == len(pieces) and h.session._timing.lang_fixes == 0
+        await h.session.stop()
+
+    run(main())
+
+
+RESULTS = lines("""Your event is saved, and a confirmation email went to Sara.|It's saved. You can click the link in the invitation to join.
+I couldn't save it: Google needs your permission to use the calendar.
+The budget review is on Friday. Do you want me to send Sara the agenda too?|Okay, let me just confirm that for you.
+Should I email Sara the budget review?|Please confirm your phone number for the booking.
+Pulsa el enlace de la invitación para unirte.|Tu peux cliquer sur le lien de l'invitation.|Klik op de link in de uitnodiging.
+وصل ايميل التأكيد لسارة.""")
+
+
+@pytest.mark.parametrize("sentence", RESULTS)
+def test_a_result_or_a_new_question_asks_for_no_yes(sentence):
+    words = sentence.split()
+    assert not any(asks_yes.asks_yes(" ".join(words[:n]), WHAT, ended=n == len(words)) for n in range(1, len(words) + 1))
+
+
+@pytest.mark.parametrize("ok", [True, False])
+@pytest.mark.parametrize("sentence", [*RESULTS[:4], "It's on Friday at three. Is that okay?"])
+def test_the_result_of_the_allowed_step_is_heard_whole(sentence, ok):
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate, ok=ok)
+        pc = h.session.tools.pending
+        h.ev.click(True)
+        gate.set()
+        await until(lambda: pc.outcome is not None)
+        await settle(h)
+        if not ok and "saved" in sentence:
+            return await h.session.stop()  # (that would be a false "done": below)
+        pieces, before = in_pieces(sentence), len(h.speaker.played)
+        says(h, *pieces, tag=RIGHT)
+        await settle(h)
+        assert len(h.speaker.played) - before == len(pieces)
+        assert sentence.split()[-1] in shown(h)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("first", ["Okay, let me just confirm that for you.", "Please press Yes on the card."])
+def test_what_follows_the_result_of_the_models_own_confirm_is_heard(first):
+    """No service ends the turn between a call and the answer to its result: a cut ends at the call."""
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        cid = h.session.tools.pending.id
+        await say_line(h, "yes")
+        await settle(h)
+        says(h, *in_pieces(first), tag=WRONG, end=False)
+        h.backend.push(LiveEvent("tool_call", call_id="k1", name="confirm", args={"id": cid, "approved": True}))
+        await settle(h)
+        assert not told(h)  # nothing is sent into an open call
+        says(h, "One moment.", tag=RIGHT, end=False)
+        await settle(h)
+        assert heard(h, RIGHT)
+        gate.set()
+        await until(lambda: h.backend.result("k1") is not None)
+        await settle(h)
+        says(h, "The event", " is saved.", tag=RIGHT)
+        await settle(h)
+        assert sum(p[:1] == RIGHT for p in h.speaker.played) == 3 and "The event is saved." in shown(h)
+        assert heard(h, WRONG) == first.startswith("Okay") and not told(h)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_cut_after_the_call_ends_when_its_result_goes_out():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        cid = h.session.tools.pending.id
+        await say_line(h, "yes")
+        await settle(h)
+        h.backend.push(LiveEvent("tool_call", call_id="k1", name="confirm", args={"id": cid, "approved": True}))
+        await settle(h)
+        says(h, "Please press Yes", " on the card.", tag=WRONG, end=False)
+        await settle(h)
+        assert not heard(h, WRONG)
+        gate.set()
+        await until(lambda: h.backend.result("k1") is not None)
+        says(h, "The event", " is saved.", tag=RIGHT)
+        await until(lambda: "The event is saved." in shown(h))
+        assert sum(p[:1] == RIGHT for p in h.speaker.played) == 2 and "card" not in shown(h)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("took", [0.5, 20.0])
+def test_a_step_that_fails_after_the_note_is_not_called_done(took):
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate, ok=False)
+        pc = h.session.tools.pending
+        h.ev.click(True)
+        await until(lambda: told(h))
+        h.clock.advance(took)
+        gate.set()
+        await until(lambda: pc.outcome is not None)
+        await settle(h)
+        says(h, "I've", " saved the event", " on Friday.", tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and h.session._timing.done_fixes == 1
+        await h.session.stop()
+
+    run(main())
+
+
+ANSWERS = lines("""It was written in 1813 by Jane Austen.|Yes, her email was sent at nine this morning.|He was made king in 1066.
+Il fait vingt degrés à Paris.|I've checked, and the meeting is at three.|I've listed the options for you.
+Yes, it was finished in 1889.|The meeting is scheduled for three.|La reunión está programada para las tres.|Dat is gemaakt van hout.""")
+
+
+@pytest.mark.parametrize("sentence", ANSWERS)
+def test_an_answer_to_something_else_is_heard_while_a_job_runs(monkeypatch, sentence):
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+        await say_line(h, "Something else: can you tell me about that other thing?")
+        h.session._asked_lang = ""
+        h.session._may_speak = frozenset({"en", "es", "fr", "nl"})  # (its language is not what is tried here)
+        pieces, timing = in_pieces(sentence), h.session._timing
+        says(h, *pieces, tag=RIGHT)
+        await settle(h)
+        assert sum(p[:1] == RIGHT for p in h.speaker.played) == len(pieces) and timing.done_fixes == 0
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+JOB = "Translate the body of this email to Dutch for me, please."
+
+
+@pytest.mark.parametrize("sentence", lines("""I've translated the email.|The email was translated as well.|It's done.|All done.
+I've finished the translation.|The translation is finished.|Done, it's translated."""))
+def test_the_job_itself_is_still_not_called_done_after_another_question(sentence):
+    assert done_claim.claims_finished(sentence, ended=True, beside=True, about=JOB)
+
+
+def test_the_end_of_a_job_may_be_told_before_its_task_is_over(monkeypatch):
+    """The note with a job's end goes out a moment before the job's own task has ended."""
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+        h.session.task_outcome("verified", "")
+        assert h.session.tools.job_running
+        says(h, "I've translated", " the email.", tag=RIGHT)
+        await settle(h)
+        assert sum(p[:1] == RIGHT for p in h.speaker.played) == 2 and h.timing.done_fixes == 0
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_cut_takes_the_words_on_the_orb_with_it():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        spoken = []
+        h.session._voice_caption = lambda *a: spoken.append(a)
+        says(h, *ASK[:2], tag=RIGHT, end=False)
+        await until(lambda: heard(h, RIGHT))
+        h.speaker.is_playing = True
+        h.ev.click(True)
+        await until(lambda: h.speaker.flushes)
+        assert spoken[-1] == (-1, "", 0, False)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_start_of_a_sentence_that_may_ask_again_waits():
+    """Its first words are held until it is known what it asks: a new question is then heard whole."""
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        says(h, "Please confirm", tag=RIGHT, end=False)
+        await settle(h)
+        assert not heard(h, RIGHT)
+        says(h, " your phone number", " for the booking.", tag=RIGHT)
+        await settle(h)
+        assert sum(p[:1] == RIGHT for p in h.speaker.played) == 3
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("cut", ["ask", "claim"])
+def test_the_answer_after_a_dropped_connection_is_heard_and_shown(cut):
+    """The turn that was cut off never ends then."""
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        says(h, *(ASK if cut == "ask" else ("I've saved", " the event.")), tag=WRONG, end=False)
+        await settle(h)
+        assert not heard(h, WRONG) and h.session._claim_muted
+        h.backend.push(LiveEvent("reconnecting"))
+        h.backend.push(LiveEvent("ready"))
+        await settle(h)
+        says(h, "Friday looks", " dry and sunny.", tag=RIGHT)
+        await settle(h)
+        assert sum(p[:1] == RIGHT for p in h.speaker.played) == 2 and "Friday looks dry and sunny." in shown(h)
+        gate.set()
         await h.session.stop()
 
     run(main())

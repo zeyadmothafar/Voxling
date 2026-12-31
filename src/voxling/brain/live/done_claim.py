@@ -99,7 +99,7 @@ _WORKED = (r"translated|converted|finished|completed|rewritten|written|wrote|dra
            r"replied|posted|printed|combined|merged|cleaned(?: up)?|wrapped up|taken care of|handled|done")
 # "I've <any work>": not a step that only begins it, hands it on or takes it in.
 _NO_WORK = (r"start|beg[au]n|ask|hand|pass|got|been|had|hear|heard|see|seen|notic|receiv|underst|told|delegat|queu|request|"
-            r"look|read|found|need|want|tri|kick|assign|forward|stop|paus|cancel|open")
+            r"look|read|found|need|want|tri|kick|assign|forward|stop|paus|cancel|open|check|list|search|gather|compar|review")
 _FINISHED = re.compile(
     rf"\b(?:i'?ve|i have|we'?ve|we have)\s+{_BY_NOW}(?!(?:{_NO_WORK})\w*)(?:\w+ed|{_WORKED})\b|"
     rf"\b(?:i|we)\s+{_BY_NOW}(?:{_WORKED})\b|"
@@ -144,23 +144,63 @@ _PENDING_AR = re.compile(
 _ENOUGH = 3  # words after a claim that has not ended yet: "it's ready" may still go on "in a moment"
 
 
-_MINE = re.compile(r"\b(?:i|i've|we|we've|he|hemos|j'ai|nous avons|ik|we hebben)\b", re.I)
+# Voxling says that it did something itself.
+_MINE = re.compile(
+    r"\b(?:i|i'?ve|we|we'?ve|hemos|nous avons|we hebben|heb ik)\b|\bj'ai\b|\bik\s+heb\b|\bhe\s+(?:ya\s+)?\w+(?:ado|ido|ído|cho|to|so)\b|"
+    r"\b(?:traduje|termin[eé]|acab[eé]|guard[eé]|cre[eé]|envi[eé]|hice|escrib[ií]|complet[eé]|a[ñn]ad[ií]|agregu[eé]|cambi[eé]|"
+    r"program[eé]|prepar[eé]|resum[ií])\b", re.I)
 _SMALL = frozenset("the and with for you your that this from into que con para por los las una les des pour avec dans sur "
-                   "het een van met voor dat please can could was were has have been now".split())
+                   "het een van met voor dat please can could was were has have been now i've it's that's its her his their "
+                   "our are is not all".split())
+
+
+def _stem(word: str) -> str:
+    word = word.removeprefix("ال")
+    for end in ("ing", "ed", "es", "e", "s", "d"):
+        if word.endswith(end) and len(word) - len(end) >= 3:
+            word = word[:-len(end)]
+            break
+    return word[:5]
 
 
 def content(text: str) -> set[str]:
     """The words of ``text`` that say what it is about, cut to their stems ("translate" and "translated" are one)."""
-    words = re.findall(r"[^\W\d_]{3,}", _plain(text).casefold().replace("ة", "ه"))
-    return {w.removeprefix("ال")[:5] for w in words if w not in _SMALL}
+    flat = _plain(text).casefold().replace("ة", "ه").replace("e-mail", "email")
+    return {_stem(w) for w in re.findall(r"[^\W\d_]{3,}", flat) if w not in _SMALL}
 
 
-def claims_finished(text: str, *, ended: bool = False, about: str = "") -> bool:
+# "It's done", "All finished", "Listo": words that say it without saying what.
+_BARE = content("done finished complete completed ready successfully succeeded everything already just also well yes yeah sure okay "
+                "great good news right both now finally hey there alright perfect "
+                "listo lista hecho terminado terminada completado completada está todo todos bien vale claro perfecto genial "
+                "fait faite terminé terminée fini finie prêt prête tout c'est est bon voilà parfait oui "
+                "klaar gedaan voltooid gelukt alles mooi prima goed "
+                "تم خلص خلصت خلصنا خلصته انتهى انتهيت اكتمل جاهز جاهزه تمام كل شي خلاص نعم")
+_PAST = re.compile(r"\d|\b(?:was|were|yesterday|ago|last|fue|fueron|ayer|était|étaient|hier|werd|werden|gisteren)\b", re.I)
+
+
+def _of_the_work(clause: str, claim: str, about: str) -> bool:
+    """The user has gone on to something else: does this clause still say that the work ``about`` is finished? "Her email
+    was sent at nine", "It was written in 1813" and "I've listed the options" answer them; "I've translated the email" and
+    "It's done" are about the work."""
+    work = content(about)
+    verb = content(claim) - _BARE
+    things = content(clause) - _BARE - verb
+    if verb & work and (not things or things & work):
+        return True
+    if things and things <= work and not _PAST.search(clause):
+        return True  # "The translation is finished"
+    if things:
+        return bool(_MINE.search(clause) or _FINISHED_AR.search(clause)) and len(things & work) * 2 >= len(things)
+    return not verb and not _PAST.search(clause)
+
+
+def claims_finished(text: str, *, ended: bool = False, beside: bool = False, about: str = "") -> bool:
     """Does ``text`` tell the user that work still running is finished ("I've translated the email", "ترجمت الإيميل")?
 
     A clause that is still being said counts once it has gone on for ``_ENOUGH`` words. ``ended``: no more words come.
-    ``about``: the work's request, given once the user has gone on to something else: then only what Voxling says it did
-    itself, a plain "done", or a clause about that work counts ("It was built in 1889" answers their question)."""
+    ``beside``: the user has gone on to something else since, so only a clause that is about the work (``about``: its
+    request) counts, and it is judged whole: in doubt it is heard."""
     parts = _SENTENCES.split(_plain(text))
     for i, sentence in enumerate(parts):
         sentence = sentence.strip()
@@ -172,11 +212,10 @@ def claims_finished(text: str, *, ended: bool = False, about: str = "") -> bool:
             if _PENDING.search(clause) or _PENDING_AR.search(clause):
                 continue
             found = [m for p in (_FINISHED, _SUCCESS, _FINISHED_AR, _SUCCESS_AR) if (m := p.search(clause))]
-            if found and about and not (_MINE.search(clause) or _SUCCESS.search(clause) or _SUCCESS_AR.search(clause)
-                                        or content(clause) & content(about)):
+            whole = over or n + 1 < len(clauses)
+            if not found or beside and not (whole and any(_of_the_work(clause, m.group(), about) for m in found)):
                 continue
-            if found and (over or n + 1 < len(clauses)
-                          or len(clause[min(m.end() for m in found):].split()) >= _ENOUGH):
+            if whole or len(clause[min(m.end() for m in found):].split()) >= _ENOUGH:
                 return True
     return False
 
