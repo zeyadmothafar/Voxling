@@ -1185,7 +1185,8 @@ def test_more_ways_to_ask_for_the_yes_again(sentence):
         await until(lambda: told(h))
         says(h, *in_pieces(sentence), tag=WRONG)
         await settle(h)
-        assert "Yes" not in shown(h) and "approve" not in shown(h)
+        first = len(in_pieces("You'll see a card on your screen.")) if sentence.startswith("You'll") else 0
+        assert played(h, WRONG) <= first and "Yes" not in shown(h) and "approve" not in shown(h)
         gate.set()
         await h.session.stop()
 
