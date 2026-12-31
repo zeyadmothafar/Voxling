@@ -33,15 +33,15 @@ import unicodedata
 from collections.abc import Iterable
 
 from . import foreign_words
-from .prompt import (_COMMON_WORDS, _arabic_words, dialect_votes, language_name, languages_in, refused_language,
-                     spoken_language)
+from .prompt import (_COMMON_WORDS, _ELSEWHERE, LANGUAGE_NAMES, _arabic_words, dialect_votes, language_name, languages_in,
+                     refused_language, spoken_language)
 
 DRIFT_LETTERS = 16  # fewer letters than this (after names, quotes and file names are taken out) say nothing yet
 READ_OUT_LETTERS = 45  # a title or a name in another script, read out inside a sentence, may be this long
 FIRST_LETTERS = 48  # by this many letters a turn in the wrong Latin-script language has been told by its words
 NOTES = 1  # corrections sent as a note before the session starts again with the language pinned
 NOTES_ONLY = 2  # ... and where the service can't start again (OpenAI Realtime, the cascade)
-ANY = "*"  # ``may_speak``: whatever language the text on the screen is in
+ANY = "*"  # ``may_speak``: whatever language the text on the screen is in, or the asked-for words turn out to be in
 OTHER = "other"  # ``wrong_language``: a language Voxling can't name (a Thai answer, 22 Dec; a Vietnamese one, 31 Dec)
 ENGLISH_REPLIES = 2  # Voxling answered the user's English lines in English this often: the user speaks English
 
@@ -336,16 +336,73 @@ _AS_WRITTEN = re.compile(
     r"in\s+(the|its)\s+original)\b|\blee\w*\b.{0,60}\ben\s+voz\s+alta\b|\blis\b.{0,60}\b[aà]\s+(haute\s+voix|voix\s+haute)\b|"
     r"\blees\b.{0,60}\b(hardop|voor)\b|(اقر[اأ]\w*).{0,40}(كما هو|زي ما هو|زي ما هي|حرفيا)", re.I)
 _AGAIN = re.compile(r"\b(again|once\s+more|one\s+more\s+time|repeat|slow(er|ly)|another\s+one|otra\s+vez|rep[ií]te\w*|"
-                    r"encore|r[eé]p[eè]te\w*|opnieuw|nog\s+(een\s+keer|eens))\b|مرة ثانية|مرة تانية|كمان مرة|عيد", re.I)
+                    r"m[aá]s\s+(?:despacio|lento)|encore|r[eé]p[eè]te\w*|plus\s+lentement|langzamer|opnieuw|nog\s+(een\s+keer|eens))\b|مرة ثانية|مرة تانية|كمان مرة|عيد|[اأ]بط[اأ]|على مهلك", re.I)
+
+
+# The user asks to hear how something is said in another language, and that may be one Voxling has no name for: the
+# languages people ask about, as English, Spanish, French, Dutch and Arabic speakers name them.
+_OTHERS = """afrikaans albanian amharic armenian azerbaijani basque bengali bosnian bulgarian burmese cantonese catalan croatian
+    czech danish esperanto estonian farsi filipino finnish gaelic galician georgian greek gujarati hausa hawaiian hebrew hungarian
+    icelandic irish javanese kazakh khmer kurdish lao latin latvian lithuanian macedonian malay maltese mandarin marathi
+    mongolian nepali norwegian pashto punjabi romanian serbian slovak slovenian somali sundanese swahili swedish tagalog tamil
+    telugu thai tibetan ukrainian uzbek vietnamese welsh xhosa yiddish yoruba zulu
+    búlgaro catalán checo chino coreano croata danés eslovaco esloveno esperanto euskera finés finlandés gallego griego hebreo
+    húngaro indonesio islandés japonés latín mandarín noruego persa polaco rumano ruso serbio suajili sueco tailandés ucraniano
+    vietnamita
+    bulgare chinois coréen croate danois finnois finlandais grec hébreu hongrois indonésien islandais japonais norvégien persan
+    polonais roumain russe serbe slovaque slovène suédois tchèque thaï ukrainien vietnamien
+    bulgaars catalaans chinees deens fins grieks hebreeuws hongaars ijslands indonesisch japans koreaans kroatisch latijn noors
+    oekraïens perzisch pools roemeens russisch servisch slowaaks sloveens thais tsjechisch vietnamees zweeds""".split()
+_LANGUAGE = "|".join(sorted({*_OTHERS, *(n.casefold() for n in LANGUAGE_NAMES.values()), *_ELSEWHERE}, key=len, reverse=True))
+_INTO = r"\b(?:in|into|to|en|al?|au|(?:in|naar) het)\s+"
+_ENDS = (r"(?=\W*(?:$|[?.!,;:]|\b(?:and|please|for me|again|then|y|por favor|et|s'il|en (?:dan|zeg)|alsjeblieft|alstublieft)\b))")
+_IN_LANGUAGE = re.compile(rf"{_INTO}(?:\w+\s+)?(?:{_LANGUAGE}){_ENDS}", re.I)  # "in Swedish", "in Brazilian Portuguese"
+_IN_ANY = re.compile(rf"\b(?:in|into|to|en|au|(?:in|naar) het)\s+(?!(?:it|that|this|me|him|her|them|us)\b)[^\W\d_]{{3,}}{_ENDS}", re.I)  # whatever it is called
+_TO_ANY = re.compile(rf"\b(?:al?|naar)\s+[^\W\d_]{{3,}}{_ENDS}", re.I)  # "traduce hasta mañana al checo"
+_HOW_SAID = re.compile(
+    r"\bhow\s+(?:(?:do|would|can|could|should)\s+(?:you|i|we|they|people)|to)\s+say\b|\btranslat(?:e|ion)\b|"
+    r"\bc[oó]mo\s+(?:se\s+dice|digo|dices|dir[ií]as?|se\s+dir[ií]a|decir|puedo\s+decir)\b|\btrad[uú](?:ce|cir|zca|c[ei]me|celo)\w*|"
+    r"\bcomment\s+(?:est-ce\s+qu\S+\s+\w+|dit-on|(?:on|tu|vous)\s+(?:dit|dis|dites)|dire|dis-tu|dites-vous|je\s+dis)\b|\btradui(?:s|re|sez|t)\b|"
+    r"\bhoe\s+(?:zeg|zeggen)\s+(?:je|jij|ik|we|wij|ze|u)\b|\bvertaal\b|\bvertalen\b", re.I)
+_WHAT_IS = re.compile(
+    r"\bhow\s+(?:(?:do|would|can|could)\s+(?:you|i|we)|to|is|are)\b|\bwhat(?:'s|\s+is|\s+are|\s+would|\s+does|\s+do)\b|^\W*(?:and|(?:how|what)\s+about|y|et|en)\b|\b(?:count|give\s+me)\b|\bsay\b|\bteach\s+me\b|\btell\s+me\b|"
+    r"\bc[oó]mo\s+(?:se\s+)?(?:escrib|pronunci)\w+|\b(?:qu[eé]|cu[aá]l)\s+(?:es|son)\b|\bd(?:i|ime|ilo)\b|\bens[eé][ñn]\w+|"
+    r"\bcomment\s+(?:[ée]cri|pronon)\w+|\bc'est\s+quoi\b|\bqu'est-ce\s+que\b|\bquel(?:le)?s?\s+(?:est|sont)\b|\bdis\b|\bdites\b|"
+    r"\b(?:apprends?|apprenez|enseigne[sz]?)\b|"
+    r"\bhoe\s+(?:schrijf|spreek|heet)\b|\bwat\s+(?:is|zijn|betekent)\b|\bzeg\b|\bleer\s+(?:me|mij)\b", re.I)
+_TEACH = re.compile(rf"\b(?:{_LANGUAGE})\s+(?:(?:word|phrase|expression)s?\s+)?for\b|\b(?:teach\s+me|ens[eé][ñn]\w+|apprends|apprenez|enseigne|leer\s+(?:me|mij))\b.*\b(?:{_LANGUAGE})\b", re.I)
+_OTHERS_AR = r"(?:فيتنامي|سويدي|تشيكي|دنماركي|نرويجي|فنلندي|مجري|هنغاري|روماني|اوكراني|يوناني|عبري|تايلندي|تايلاندي|اندونيسي|ماليزي|بولندي|"
+_OTHERS_AR += r"كردي|ارمني|بلغاري|صربي|كرواتي|هندي|بنغالي|سواحيلي|لاتيني|امازيغي|صومالي|فلبيني)ه?"
+_HOW_SAID_AR = re.compile(r"(?:^|\s)و?(?:(?:كيف|ازاي|شلون|كيفيه)\s+(?:\S+\s+)?(?:[اتنيب]{0,3}قول\w*|[اتنيب]{0,3}حكي\w*)|كيف\s+يقال|ترجم\w*|"
+                          r"ترجمه)(?=\s).*\s(?:بال|لل|ال[يى]\s+ال)\S+")
+_WHAT_IS_AR = re.compile(rf"(?:^|\s)و?(?:شو|ايش|وش|ايه|ما|كيف|ازاي|شلون|قل(?:ي|لي)?|قول\w*|احكي\w*|علم\w*)(?=\s).*\s(?:بال|لل|ال|ب)?{_OTHERS_AR}(?=\s|$)|"
+                         rf"(?:^|\s)(?:شو|ايش|وش|ايه|ما|قل(?:ي|لي)?|قول\w*|علم\w*)(?=\s).*\sبال(?:\w*ي|\w*يه)\s*$")
+
+
+def _asks_to_hear_another(text: str) -> bool:
+    """The user asks how something is said in, or translated into, another language, or to be taught words of one. A text
+    to be written ("Translate this email to Vietnamese") is work, and is told in the user's own language."""
+    text = unicodedata.normalize("NFC", text).replace("\u2019", "'")
+    how = _HOW_SAID.search(text)
+    if how and (_IN_ANY.search(text, how.end()) or re.match("trad|vert", how.group(), re.I) and _TO_ANY.search(text, how.end())):
+        return not (_WRITTEN.search(text) and re.match("trad|transl|vert", how.group(), re.I))
+    if (what := _WHAT_IS.search(text)) and _IN_LANGUAGE.search(text, what.end()) or _TEACH.search(text):
+        return True
+    if (hear := _HEAR.search(text)) and _IN_LANGUAGE.search(text, hear.end()) and not _WRITTEN.search(text):
+        return True  # "sing a song in Finnish"
+    arabic = " ".join(_arabic_words(text))
+    if _HOW_SAID_AR.search(arabic):
+        return not ("ترجم" in arabic and _WRITTEN.search(text))
+    return bool(_WHAT_IS_AR.search(arabic))
 
 
 def may_speak(line: str, before: frozenset[str] = frozenset()) -> frozenset[str]:
     """The languages, besides the conversation's own, that the answer to this line may be spoken in: the one it asks
-    to hear ("tell me a joke in Arabic", "how do you say thanks in French?", "translate that to Dutch"), or ``ANY``
-    for text to be read out as it is written. Text to write in a language ("an email in Arabic") is no such request.
+    to hear ("tell me a joke in Arabic"), or ``ANY`` for text to be read out as it is written and for a question how
+    something is said in another language, which Voxling may have no name for ("how do you say thanks in Swedish?"). Text to write in a language ("an email in Arabic") is no such request.
     ``before``: what the last line allowed; "say it again, slower" still does."""
     text = str(line or "")
-    if _AS_WRITTEN.search(text):
+    if _AS_WRITTEN.search(text) or _asks_to_hear_another(text) and not refused_language(text):
         return frozenset((ANY,))
     question = language_question(text)
     named = languages_in(text)

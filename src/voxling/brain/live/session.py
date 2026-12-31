@@ -558,6 +558,7 @@ class LiveSession:
         self._step_about = ""
         self._job_line_n = 0  # _line_n when the job that runs was handed over, and what it was asked to do
         self._job_about = ""
+        self._job_other: frozenset[str] = frozenset()  # what the same request asked for besides that job
         self._step_beside = False  # another request's step went well while it runs: that one may be called done
         self._job_told: Any = None  # the job (its task) whose end is known: its report may say that it is done
         # A question the user has answered: words that ask for that answer are not heard (``question_answered``).
@@ -2346,6 +2347,7 @@ class LiveSession:
                 self._claim_what = JOB_WORKING
                 self._job_line_n, self._step_beside = self._line_n, False
                 self._job_about = f"{self._asked_for} {self._job_request}"
+                self._job_other = done_claim.other_half(self._asked_for, self.tools.job_text) if name == "task" else frozenset()
                 self._handoff_turn, self._handoff_spoke, self._handoff_said = True, False, ""
                 self._screen_steps = self._job_steps if name == "screen_job" else None
             return
@@ -2467,9 +2469,9 @@ class LiveSession:
     def _says_finished(self, text: str, *, ended: bool) -> bool:
         """These words say that the job or the step still running is finished. Once the user has gone on to something else,
         only Voxling saying that it did that work itself does ("It was finished in 1889" answers them)."""
-        about, line_n = ((self._job_about, self._job_line_n) if self._claim_what == JOB_WORKING else
-                         (self._step_about, self._step_line_n))
-        return done_claim.claims_finished(text, ended=ended, about=about, beside=self._line_n != line_n)
+        about, line_n, other = ((self._job_about, self._job_line_n, self._job_other) if self._claim_what == JOB_WORKING else
+                                (self._step_about, self._step_line_n, frozenset()))
+        return done_claim.claims_finished(text, ended=ended, about=about, beside=self._line_n != line_n, other=other)
 
     def _handoff_waits(self) -> bool:
         """The sentence that hands a job over is heard at once ("I'm on it."), but not one that may say it is done."""

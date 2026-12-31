@@ -17,8 +17,8 @@ import re
 from .done_claim import _plain, content
 
 _LEAD = r"(?:^|[,\u060c]\s*)\W*(?:(?:ok(?:ay)?|so|now|great|then|and|but|again|vale|bien|y|entonces|alors|et|goed|en|dus)\b[, ]*)*"
-_EN = (_LEAD + r"(?:(?:please|just|now|first|simply)\b[, ]*)*|"
-       r"\bplease\s+(?:[\w']+\s+){1,4}and\s+|"
+_EN = (_LEAD + r"(?:(?:please|just|now|first|simply)\b[, ]*)*(?:(?:go ahead|take a look)\s+and\s+)?|"
+       r"\bplease\s+(?:[\w']+\s+){1,7}and\s+|"
        r"\b(?:please|can you|could you|would you|will you|(?:need|want|like|waiting for|wait for|ask(?:ing)?) you to|"
        r"you(?:'ll| will)? (?:just |still |first )*(?:need to|have to|must|can|should))\s+(?:(?:please|just|now|first|also)\s+)*(?:go ahead and\s+)?")
 _ES = _LEAD + r"|\b(?:por favor|puedes|podr[ií]as|puede|tienes que|debes|necesito que|solo|basta con que)[, ]+"

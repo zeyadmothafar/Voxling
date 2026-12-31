@@ -182,6 +182,9 @@ _BARE = content("done set finished complete completed ready successfully succeed
 _PAST = re.compile(r"\d|\b(?:was|were|yesterday|ago|last|fue|fueron|ayer|était|étaient|hier|werd|werden|gisteren)\b", re.I)
 
 
+_HALVES = re.compile(r"[.,;:!?\u061f\u060c]|\b(?:and|then|also|y|et|puis|en|dan)\b|\s(?=و\w)", re.I)
+
+
 def _of_the_work(clause: str, claim: str, about: str) -> bool:
     """The user has gone on to something else: does Voxling still say here that it has finished the work ``about`` itself?
     "I've translated the email" and a bare "It's done" do. What is told of the user's things ("The meeting is scheduled for
@@ -196,12 +199,32 @@ def _of_the_work(clause: str, claim: str, about: str) -> bool:
     return bool(verb & work and things & work) or len(things & work) * 2 >= len(things)
 
 
-def claims_finished(text: str, *, ended: bool = False, beside: bool = False, about: str = "") -> bool:
+def other_half(asked: str, job: str) -> frozenset[str]:
+    """What the user asked for besides the ``job`` that was handed over: "Translate this email to Arabic, and tell me when
+    the Eiffel Tower was finished". Empty when no part of the request is plainly the job's, or none is plainly not."""
+    work = content(job)
+    parts = [words for part in _HALVES.split(_plain(asked)) if (words := content(part))]
+    rest = [words for words in parts if not words & work]
+    if len(rest) == len(parts):
+        return frozenset()
+    return frozenset().union(*rest) - {w for words in parts if words & work for w in words}
+
+
+def _answers_other(clause: str, claim: str, other: frozenset[str]) -> bool:
+    """Something told of the past, about what the user asked besides the job, and not what Voxling did."""
+    verb = content(claim) - _BARE
+    things = content(clause) - _BARE - verb
+    return bool(things & other and verb <= other and _PAST.search(clause)
+                and not (_MINE.search(clause) or _MINE_AR.search(clause)))
+
+
+def claims_finished(text: str, *, ended: bool = False, beside: bool = False, about: str = "",
+                    other: frozenset[str] = frozenset()) -> bool:
     """Does ``text`` tell the user that work still running is finished ("I've translated the email", "ترجمت الإيميل")?
 
     A clause that is still being said counts once it has gone on for ``_ENOUGH`` words. ``ended``: no more words come.
     ``beside``: the user has gone on to something else since, so only a clause that is about the work (``about``: its
-    request) counts, and it is judged whole: in doubt it is heard."""
+    request) counts, and it is judged whole: in doubt it is heard. ``other``: what else was asked for (``other_half``)."""
     parts = _SENTENCES.split(_plain(text))
     for i, sentence in enumerate(parts):
         sentence = sentence.strip()
@@ -215,6 +238,8 @@ def claims_finished(text: str, *, ended: bool = False, beside: bool = False, abo
             found = [m for p in (_FINISHED, _SUCCESS, _FINISHED_AR, _SUCCESS_AR) if (m := p.search(clause))]
             whole = over or n + 1 < len(clauses)
             if not found or beside and not (whole and any(_of_the_work(clause, m.group(), about) for m in found)):
+                continue
+            if other and all(_answers_other(clause, m.group(), other) for m in found):
                 continue
             if whole or len(clause[min(m.end() for m in found):].split()) >= _ENOUGH:
                 return True

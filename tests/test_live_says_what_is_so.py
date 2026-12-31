@@ -1107,3 +1107,138 @@ def test_a_long_sentence_after_the_yes_is_held_for_a_moment_only():
         await h.session.stop()
 
     run(main())
+
+
+# 6. The last check of the review before (31 Dec 2026).
+
+ANY_LANGUAGE = """How do you say I will be late tomorrow in Vietnamese?|Translate good morning to Vietnamese|Teach me three phrases in Swedish|How do you say thank you in Czech?|What is good night in Portuguese?|What's I love you in Indonesian?|Say happy birthday in Swedish, please|How do you say hello in Klingon?|Teach me some Thai|How would you say this in Brazilian Portuguese?|How do you write thank you in Greek?|Can you translate see you soon into Danish for me?|How do I say I'm lost in Hungarian and how do I pronounce it?|What's the word for bread in Polish?|How do you say email in Finnish?|What’s cheers in Welsh?|What do you call a dog in Czech?|What's the Swedish for thank you?|Count to ten in Swedish|And in Swedish?|Sing a song in Finnish
+¿Cómo se dice buenas noches en sueco?|Traduce hasta mañana al checo|¿Qué es te quiero en vietnamita?|Enséñame tres frases en griego|Di feliz cumpleaños en danés|¿Cómo dirías gracias en japonés, por favor?
+Comment dit-on bonne nuit en suédois ?|Traduis à demain en tchèque|C'est quoi merci en vietnamien ?|Apprends-moi trois phrases en grec|Dis joyeux anniversaire en danois|Comment on dit pain en polonais ?|Qu'est-ce que je t'aime en indonésien ?
+Hoe zeg je welterusten in het Zweeds?|Vertaal tot morgen naar het Tsjechisch|Wat is ik hou van je in het Vietnamees?|Leer me drie zinnen in het Grieks|Zeg gefeliciteerd in het Deens|Hoe zeg je brood in het Pools, alsjeblieft?
+كيف بتقول تصبح على خير بالفيتنامي؟|كيف نقول شكرا بالسويدية؟|ترجملي صباح الخير للتشيكي|شو يعني بحبك بالاندونيسي؟|علمني ثلاث جمل باليوناني|قلي عيد ميلاد سعيد بالدنماركي|ازاي اقول مع السلامة بالبرتغالي؟|ايش هي ليلة سعيدة بالتايلندي؟|ترجم شكرا الى الفيتنامية|كيف اقول بحبك بالمجري"""
+OWN_LANGUAGE = """What's the weather in Lisbon today?|What is new in Paris?|What's the best restaurant in Stockholm?|Say hi to Omar in Slack|Translate this email to Vietnamese|Translate the document into Swedish, please|Write an email in Swedish|How do you say no to a friend?|How do I open a file in Excel?|Teach me how to use Excel|How do I write a formula in Sheets?|What's in the email?|Put a meeting in Vietnamese class on Friday|What is Greek mythology?|Send Sara the Swedish invoice|How do you say it?|Don't talk to me in Swedish|What is the capital of Vietnam?|Tell me about the Czech Republic|Translate the body of this email to Arabic and tell me when you're done
+¿Qué tiempo hace en Madrid?|¿Qué es el queso griego?|Traduce este correo al sueco|Dime la hora en Tokio|Escribe un correo en sueco
+Quel est le prix du pain en France ?|Traduis cet e-mail en suédois|Dis bonjour à Anne|C'est quoi le chef-lieu en Bretagne ?
+Wat is het weer in Zweden?|Vertaal deze e-mail naar het Zweeds|Zeg tegen Anna dat ik later kom|Wat is er nieuw in het nieuws?
+شو الطقس بالقاهرة؟|ترجم هالايميل للفيتنامي|اكتب ايميل بالسويدي|كيف الطقس بالاردن؟|شو في بالايميل؟|كيف افتح الملف بالكمبيوتر؟"""
+
+
+def asked_lines(block: str) -> list[str]:
+    return [line.strip() for row in block.splitlines() for line in row.split("|")]
+
+
+@pytest.mark.parametrize("line", asked_lines(ANY_LANGUAGE))
+def test_a_question_how_something_is_said_allows_any_language(line):
+    may = keep.may_speak(line)
+    assert keep.ANY in may
+    for again in ("Say it again, please.", "Slower, please.", "Más despacio, por favor.", "Plus lentement.", "Nog een keer."):
+        assert keep.may_speak(again, may) == may
+    assert not keep.may_speak("What's the weather like today?", may)  # for that answer only
+
+
+@pytest.mark.parametrize("line", asked_lines(OWN_LANGUAGE))
+def test_any_other_request_does_not_allow_every_language(line):
+    assert keep.ANY not in keep.may_speak(line)
+
+
+@pytest.mark.parametrize("line, answer", [
+    ("How do you say I will be late tomorrow in Vietnamese?", "Ngày mai tôi sẽ đến muộn."),
+    ("How do you say I will be late tomorrow in Vietnamese?", "Ngày mai tôi sẽ đến muộn. That means I will be late tomorrow."),
+    ("Translate I will be late tomorrow to Vietnamese", "Ngày mai tôi sẽ đến muộn."),
+    ("Teach me three phrases in Swedish", "Hur mår du idag? Jag heter Anna. Tack så mycket för hjälpen."),
+    ("How do you say I don't understand in Czech?", "Promiňte, já vám vůbec nerozumím."),
+    ("What is good night in Portuguese?", "Boa noite, durma bem e até amanhã."),
+    ("What's I love you in Indonesian?", "Aku cinta kamu dan aku sayang kamu."),
+])
+def test_a_translation_the_user_asked_to_hear_is_played(line, answer):
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, HELLO["en"])
+        await say_line(h, line)
+        timing = h.session._timing
+        says(h, *in_pieces(answer), tag=RIGHT)
+        await settle(h)
+        assert played(h) == len(in_pieces(answer)) and timing.lang_fixes == 0
+        assert answer.split()[0] in shown(h)
+        await say_line(h, "Say it again, please.")
+        says(h, *in_pieces(answer), tag=RIGHT)
+        await settle(h)
+        assert played(h) == 2 * len(in_pieces(answer))
+        await say_line(h, "Thanks. And what is the weather like today?")  # it was for that answer only
+        says(h, *in_pieces(FOREIGN["vietnamese"][0]), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("sentence", [
+    "Go ahead and hit Yes on the card.", "A card just came up, take a look and press Yes.",
+    "Please review the card on your screen and approve it.", "You'll see a card on your screen. Please press Yes."])
+def test_more_ways_to_ask_for_the_yes_again(sentence):
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        says(h, *in_pieces(sentence), tag=WRONG)
+        await settle(h)
+        assert "Yes" not in shown(h) and "approve" not in shown(h)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("sentence", [
+    "Please check your inbox and click the link.", "It's saved, take a look and let me know.",
+    "Please go to your calendar and accept the invitation from Sara.",
+    "Please open the app on your phone and approve the sign-in.",
+    "Please open the link in the invitation and confirm your address."])
+def test_what_is_said_of_a_result_asks_for_no_yes(sentence):
+    assert not asks_yes.asks_yes(sentence, WHAT, ended=True)
+
+
+def two_halves(monkeypatch, gate, task="Translate the email to Arabic"):
+    async def begin():
+        model = Gated([[call("text.translate")], [call(job_worker.FINISH, ok=True, summary="Translated the email.")]], gate)
+        h = _brain(monkeypatch, model, {"text.translate": _skill("text.translate", SkillResult(True, "x", verified=True))},
+                   language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, "Translate this email to Arabic, and tell me when the Eiffel Tower was finished.")
+        assert (await call_tool(h, "task", call_id="d1", op="delegate", text=task))["started"]
+        return h
+    return begin()
+
+
+@pytest.mark.parametrize("task", ["Translate the email to Arabic", "Put the open message into Arabic"])
+def test_the_other_half_of_a_request_is_answered_while_the_job_runs(monkeypatch, task):
+    async def main():
+        gate = asyncio.Event()
+        h = await two_halves(monkeypatch, gate, task)
+        timing = h.session._timing
+        says(h, "The Eiffel", " Tower was", " finished in", " 1889.", tag=RIGHT)
+        await settle(h)
+        assert played(h) == 4 and timing.done_fixes == 0
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("task", ["Translate the email to Arabic", "Put the open message into Arabic"])
+@pytest.mark.parametrize("claim", ["I've translated the email.", "The email was translated into Arabic.",
+                                   "The email has been translated.", "It's done.", "The translation is finished."])
+def test_the_job_half_is_still_not_told_as_done(monkeypatch, task, claim):
+    async def main():
+        gate = asyncio.Event()
+        h = await two_halves(monkeypatch, gate, task)
+        says(h, *in_pieces(claim), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        gate.set()
+        await h.session.stop()
+
+    run(main())
