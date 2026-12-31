@@ -447,7 +447,7 @@ def test_screen_job_runs_the_worker_and_reports_back_with_a_note():
             assert out["started"] is True
             assert tools.screen_running
             busy = await call_tool(h, "act", call_id="t2", lines=['click @"OK"'])
-            assert busy["ok"] is False and "still working" in busy["error"]
+            assert busy["status"] == "in_progress" and "screen worker is doing" in busy["note"] and "error" not in busy
             status = await call_tool(h, "screen_job", call_id="t3", op="status")
             assert status["running"] is True
             gate.set()

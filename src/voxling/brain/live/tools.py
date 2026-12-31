@@ -1770,27 +1770,17 @@ class LiveTools:
     def screen_running(self) -> bool:
         return self.screen is not None and not self.screen.done()
 
-    def _busy_error(self) -> str:
-        """Why the live model's own step was refused while a job runs. For the job worker's job it never suggests
-        stopping it (21 Dec 2026 bench: told "or stop it first", the model stopped the worker after it had made the
-        deck, then made the deck again itself)."""
-        if self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None):
-            return ("Not done: Voxling's job worker is doing this request now. Do none of its steps yourself and do "
-                    "not stop it unless the user asks you to; its result comes as task's answer.")
-        if self.screen_running:
-            return ("Not done: Voxling's screen worker is still working in the window. Do none of its steps yourself and do "
-                    "not stop it unless the user asks you to; its result comes in a [Voxling] note.")
-        return "A longer job is still working on the screen. Wait for it, or stop it first."
-
     def _being_done(self, name: str, args: Any) -> dict:
         """The answer to the live model's own step while a job runs. For a worker's job it is no failure and has no error in it:
         on 31 Dec 2026 the voice called the pictures itself while the job made them, got a refusal, and told the user
-        "the image system did not respond". ``late``: the call is no step of the request (nothing ran)."""
+        "the image system did not respond". It never suggests stopping the job (21 Dec 2026 bench: told "or stop it first", the
+        model stopped the worker after it had made the deck, then made the deck again itself). ``late``: the call is no
+        step of the request (nothing ran)."""
         _kind("job_running")  # the voice's own try at a step of the job that runs: not run, and nothing went wrong
         skill = {"skill": str(args.get("name") or "")[:SKILL_NAME_MAX]} if name == SKILL_TOOL and isinstance(args, dict) else {}
         mine = self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None)
         if not mine and not self.screen_running:
-            return {"ok": False, **skill, "error": self._busy_error()}
+            return {"ok": False, **skill, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
         who, end = (("job worker", "as task's answer") if mine else ("screen worker", "in a [Voxling] note"))
         return {"late": True, "status": "in_progress", **skill, "note": (
             f"Nothing went wrong and nothing is missing: Voxling's {who} is doing this request now, this step included, so this "

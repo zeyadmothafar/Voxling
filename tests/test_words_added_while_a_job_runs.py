@@ -24,6 +24,7 @@ from tests.test_live_job_worker import ScriptModel, call
 from tests.test_work_goes_on import finish
 from voxling.brain.live import asked, job_worker
 from voxling.brain.live.base import LiveEvent
+from voxling.core import save_place
 from voxling.skills.base import FunctionSkill, SkillResult
 
 DECK = "Make a PowerPoint presentation about robots with three slides and a picture on each slide"
@@ -36,6 +37,8 @@ DO_PICTURES = [call("images.generate", prompt="a robot")]
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
+    # Pictures for a deck get Voxling's own folder without a question: here, never the user's Documents.
+    monkeypatch.setattr(save_place, "default_folder", lambda *_a, **_k: tmp_path)
 
 
 class Studio:
@@ -145,7 +148,7 @@ def test_words_added_while_the_pictures_are_made_change_the_deck_before_it_is_bu
 
     studio, model, judge, note = live.run(main())
     assert studio.names() == ["images.generate", "office.ppt_new"], "one deck, never one as first planned and a second"
-    assert studio.ran[1][1]["image_layout"] == "poster"
+    assert studio.ran[1][1]["image_layout"] == "poster" and "Documents" not in str(studio.ran)
     told = json.dumps(model.seen[1])
     assert INSIDE in told and FILL in told
     assert ("Not run yet" in told) is ahead
