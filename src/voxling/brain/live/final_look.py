@@ -28,6 +28,7 @@ DRAFT_RULE = ("An email is finished here once its draft is filled in and open: V
 ASK_S = 2.5  # the decision model's answer, at most
 YES_AT, NO_AT = 0.85, 0.15  # what is there covers the request, or clearly does not
 KEEP = 60  # steps of one request
+REQUEST_CHARS = 1200  # of a request, for the decision model: its start and its end, where what was added stands
 
 
 def _shown(there: list[str], limit: int) -> str:
@@ -84,7 +85,10 @@ class FinalLook:
         """The end state of a job, after everything that can settle it: a reading, one picture of the window, and the
         whole request compared in words where the worker and the readings do not agree."""
         begun = begun if isinstance(begun, dict) else {}
-        mine = begun.get("job") == self.s._job_request  # not after another question of the user's while it ran
+        # Not after another question of the user's while it ran. A line that joined the job is no other question, although
+        # the session's request is that line now.
+        now = str(self.s._job_request or "")
+        mine = begun.get("job") == now or bool(now) and any(str(x).startswith(now) for x in begun.get("joined") or [])
         every = [*(begun.get("steps") or []), *steps]
         if mine:  # what the live model did itself for this request while the job ran
             known = {id(x.out) for x in every}
@@ -142,9 +146,11 @@ class FinalLook:
             yes_means=("each thing it asks to make, change, open, save, write or draft is among what is there (other "
                        "names, more than was asked, or steps that failed on the way do not matter)"),
             no_means="something it asks for is not among what is there now")
-        context = (f"The request: {request[:900]}\nWhat is there now, read back by Voxling:\n"
+        context = (f"The request: {job_worker._ends(request, REQUEST_CHARS)}\nWhat is there now, read back by Voxling:\n"
                    + _shown(end.there, 14)
-                   + ("\nMissing: " + "; ".join(end.missing) if end.missing else ""))
+                   + ("\nMissing: " + "; ".join(end.missing) if end.missing else "")
+                   + ("\n(What the user is only told in words, such as a number or an answer, is not listed and is not missing.)"
+                      if end.in_words else ""))
         began = time.perf_counter()
         try:
             answer = (await within(ask_or_none(backend, None, context, [q]), ASK_S) or {}).get("covers")
@@ -152,6 +158,7 @@ class FinalLook:
             answer = None
         p = None if answer is None or answer.refused else answer.yes
         said = "" if p is None else "yes" if p >= YES_AT else "no" if p <= NO_AT else ""
+        end.cover = said
         log.info("live: does what is there cover the request: %s (%s) in %.0f ms", said or "not clear",
                  "no answer" if p is None else f"{p:.2f}", (time.perf_counter() - began) * 1000)
         return said
@@ -193,6 +200,11 @@ class FinalLook:
         """The check said a request is unfinished whose job ended with everything there: one more look, compared part
         by part, and its answer stands. False: it is finished, and nothing reminds the model again."""
         end = await self._last_end()
+        if end is not None and end.doubted:
+            # The job tried once more by itself and the user is told what may not match: their answer decides what comes
+            # next. It is still open, and no reminder starts it again.
+            self.s._job_stuck = True
+            return True
         if end is None or not end.complete or not end.there:
             return True
         if self.open is None:

@@ -134,6 +134,9 @@ class EndState:
     matched: bool = False  # the request counts or describes things, and they are all there
     charts: list[dict[str, Any]] = field(default_factory=list)
     changed: bool = False  # something was made or changed
+    cover: str = ""  # the last comparison in words: "yes", "no" (clearly not all of it) or "" (not clear, not asked)
+    in_words: bool = False  # the job's end also tells the user something: an answer asked for is not missing here
+    doubted: bool = False  # the job ended as not sure: what is there clearly did not cover the request, after one more try
     covered: bool = False  # what is there was compared with the whole request in words, and covers it (``LiveSession``)
     todo: list[tuple[str, dict[str, Any]]] = field(default_factory=list)  # the skill calls that make what is missing
     together: list[str] = field(default_factory=list)  # documents that hold several items, where each was to get its own

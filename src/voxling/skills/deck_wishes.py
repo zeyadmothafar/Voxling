@@ -12,7 +12,8 @@ the skill. They are read here (English, Arabic, Spanish, French, Dutch) and put 
 
 "Fills the slide" together with "text in the picture" is a poster. Two layouts that cannot both hold ("inside the
 picture" and "beside the text" in one line), or a layout the user rules out ("not inside the picture"), leave the
-choice to the model. The newest line that speaks of a layout counts. Words only: no model, no PowerPoint.
+choice to the model. The newest line that speaks of a layout counts; "each picture should fill its slide" after "the
+information should be inside the pictures" takes nothing back, so that is a poster still. Words only: no model, no PowerPoint.
 """
 from __future__ import annotations
 
@@ -39,6 +40,10 @@ _PIC = (r"(?:pictures?|images?|photos?|imgs?|pics?|imagen(?:es)?|fotos?|fotograf
 _TEXT = (r"(?:texts?|words?|wording|writing|titles?|captions?|lettering|textos?|palabras?|titulos?|letras?|textes?|"
          r"mots?|titres?|ecritures?|tekst(?:en)?|woorden|titels?|"
          r"(?:ال|وال)?(?:نص|نصوص|كلام|كتابه|كتابات|تكست|عنوان|عناوين|كلمات|محتوي))")
+# What a slide tells, by another name. "The information in this picture" is also what a picture shows, so these need a
+# clearer word than "in" (31 Dec 2026: "the information should be inside the pictures themselves" was not understood).
+_INFO = (r"(?:informations?|infos?|details?|facts?|contents?|bullets?|points?|informacion(?:es)?|datos|detalles|contenidos?|contenus?|donnees|"
+         r"informatie|gegevens|inhoud|(?:ال|وال)?(?:معلومات|معلومه|تفاصيل|بيانات))")
 _SLIDE = (r"(?:slides?|screens?|pages?|diapositivas?|pantallas?|laminas?|diapositives?|diapos?|ecrans?|dias?|dia s|"
           r"scherm(?:en)?|(?:ال|بال|لل)?(?:سلايد|سلايدات|شريحه|شرائح|شاشه|صفحه))")
 _GAP = r"(?:\s+\w+){0,4}?\s+"  # a few words in between ("should always be", "يكون")
@@ -54,6 +59,13 @@ _POSTER = re.compile(
     rf"binnen|onderdeel van|deel van|verwerkt in|ingebakken in|geschreven in|"
     rf"(?:من\s+)?ضمن|داخل|بداخل|جوا|جوه|بقلب|في قلب|في|جزء من|كجزء من|مدمج\w*\s+(?:في|مع|ب|داخل|ضمن)|"
     rf"مكتوب\w*\s+(?:في|داخل|جوا|ضمن)|مرسوم\w*\s+(?:في|داخل|ضمن))\s+{_ART}{_PIC}(?!\w)"
+    # the information ... inside / should be in / part of ... the picture
+    rf"|(?<!\w){_INFO}{_GAP}(?:(?:should|must|has to|have to|needs? to|ought to|to)\s+(?:be|go|appear|stand)\s+(?:in|into|on)|"
+    rf"(?:as\s+)?(?:a\s+)?part of|inside(?: of)?|within|(?:baked|embedded|built|written|drawn|rendered|burned) (?:in|into|inside)|"
+    rf"dentro de|parte de|(?:incrustad|integrad|incluid|escrit)\w+ en|(?:este|esten|estar|ir|vaya|vayan) en|"
+    rf"a l interieur de|partie de|(?:soit|soient|etre|aller|integre\w*|incruste\w*|inclus\w*|ecrit\w*) dans|"
+    rf"binnen|onderdeel van|deel van|(?:moet|moeten|verwerkt|ingebakken|geschreven) in|"
+    rf"(?:من\s+)?ضمن|داخل|بداخل|جوا|جوه|بقلب|في قلب|جزء من|كجزء من|مكتوب\w*\s+في)\s+{_ART}{_PIC}(?!\w)"
     # the picture ... holds / with ... the text (inside)
     rf"|(?<!\w){_PIC}{_GAP}(?:(?:that\s+)?(?:carr(?:y|ies)|contains?|holds?|includes?|has|have|with)\s+{_ART}{_TEXT}\s+"
     rf"(?:inside|in (?:it|them)|within|baked in|embedded|built in)|"
@@ -101,6 +113,10 @@ _NOT = re.compile(r"(?<!\w)(?:not|don t|dont|do not|never|rather than|instead of
                   r"no(?!\s+(?:i|we|please|just|put|make|the|it|that|quiero|je|ik)\b))(?:\s+\w+){0,4}\s*$"
                   r"|(?<!\w)(?:without|sin|sans|geen|zonder|بدون|بلا)(?:\s+\w+){0,1}\s*$")
 
+# Before "the information inside the picture": what the picture shows is to be read, nothing is said about a layout.
+_READS = re.compile(r"(?<!\w)(?:use|using|read|reading|extract|from|take|summari[sz]e|based on|explain|check|translate|usa|lee|extrae|resume|segun|lis|"
+                    r"utilise|extrais|d apres|gebruik|lees|haal|استخدم|اقرا|لخص|من|استخرج)(?:\s+\w+){0,2}\s*$")
+
 _DECK = re.compile(r"(?<!\w)(?:presentations?|power\s?points?|pptx?|decks?|slides?|slideshows?|presentacion(?:es)?|"
                    r"diapositivas?|diaporamas?|diapositives?|diapos?|presentaties?|dia s|dias|"
                    r"(?:ال|لل|بال)?(?:عرض|عرضا|عروض|بوربوينت|باوربوينت|برزنتيشن|بريزنتيشن|برزنتيشين|سلايد|سلايدات|شرائح|شريحه))(?!\w)")
@@ -117,7 +133,9 @@ def _in_line(line: str) -> str | None:
     text = fold(line)
     if not text:
         return None
-    poster, full, beside = _said(_POSTER, text), _said(_FULL, text), _said(_BESIDE, text)
+    poster = any(not _NOT.search(text[:m.start()]) and not (re.match(_INFO, m.group()) and _READS.search(text[:m.start()]))
+                 for m in _POSTER.finditer(text))
+    full, beside = _said(_FULL, text), _said(_BESIDE, text)
     if poster and beside:
         return ""
     if poster:
@@ -137,10 +155,18 @@ def layout(lines: Iterable[str] | str) -> str:
     if isinstance(lines, str):
         lines = [lines]
     lines = [str(line) for line in lines if str(line or "").strip()]
+    fills = False  # the newest wish is only that the pictures fill their slides, which a poster does too
     for line in reversed(lines):
         said = _in_line(line)
-        if said is not None:
+        if said is None:
+            continue
+        if fills:
+            return POSTER if said == POSTER else FULL
+        if said != FULL or re.search(rf"(?<!\w)(?:{_TEXT}|{_INFO})(?!\w)", fold(line)):  # "... with the text on top of it"
             return said
+        fills = True
+    if fills:
+        return FULL
     if len(lines) > 1:  # no single line settles it: all that was said, as one
         return _in_line(" , ".join(lines)) or ""
     return ""

@@ -686,3 +686,31 @@ def test_the_skill_list_grew_by_the_new_option_only():
     old["images.generate"].params = plain
     before = catalogue(old, budget=CATALOGUE_BUDGET - len(", for_deck?"))
     assert before.splitlines() == [l.replace(", for_deck?", "") for l in text.splitlines()]
+
+
+@pytest.mark.parametrize("line", [
+    "The information should be inside the pictures themselves", "I want the info to be in the pictures", "with the details inside each picture",
+    "the information must be part of the image", "la información debe ir dentro de las imágenes", "les informations doivent être dans les images",
+    "de informatie moet in de afbeeldingen staan", "بدي المعلومات تكون داخل الصور نفسها"])
+def test_the_information_inside_the_pictures_is_the_text_inside_them(line):
+    """31 Dec 2026: said so, it was understood as no layout at all."""
+    assert deck_wishes.layout(line) == "poster"
+
+
+@pytest.mark.parametrize("line", [
+    "Make a deck from the information in this picture", "Use the information inside the picture to make a presentation",
+    "summarize the details inside the image", "not the information inside the pictures", "find more information about the picture",
+    "add information and pictures to the slides"])
+def test_what_a_picture_shows_is_no_layout(line):
+    assert deck_wishes.layout(line) == ""
+
+
+@pytest.mark.parametrize("lines, want", [
+    (["the text should be inside the pictures", "and each picture should fill its slide"], "poster"),
+    (["each picture should fill its slide", "the text should be inside the pictures"], "poster"),
+    (["the text should be inside the pictures", "make it blue", "I want the pictures to fill the slides"], "poster"),
+    (["the text should be inside the pictures", "no, the pictures as the background with the text on top"], "full"),
+    (["the pictures beside the text", "each picture should fill its slide"], "full"),
+    (["the text should be inside the pictures", "put the pictures beside the text"], "beside")])
+def test_pictures_that_fill_their_slides_take_no_text_out_of_them(lines, want):
+    assert deck_wishes.layout(lines) == want

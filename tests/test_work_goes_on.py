@@ -463,10 +463,11 @@ def test_a_folder_said_while_the_job_runs_is_where_it_saves(monkeypatch):
     ("بدي تعمل موعد على تقويم جيميل", "بدي تعمل موعد على تقويم جيميل يوم الجمعة الساعة 7 المسا اسمه تجربة")])
 def test_a_line_heard_before_the_job_ends_is_done_by_that_job(monkeypatch, first, whole):
     """The live model has not handed the newer line over yet when the job gives up: the job takes it itself."""
-    cal, gate = Calendar(), asyncio.Event()
+    cal, gate, asked = Calendar(), asyncio.Event(), asyncio.Event()
 
     class Model(ScriptModel):
         async def next(self, system, tools, contents):
+            asked.set()
             if not self.seen:
                 await gate.wait()
             return await super().next(system, tools, contents)
@@ -479,6 +480,7 @@ def test_a_line_heard_before_the_job_ends_is_done_by_that_job(monkeypatch, first
         await h.session.start()
         await _say(h, first)
         assert (await _hand(h, first, "d1"))["started"] is True
+        await asked.wait()  # said while the worker's model writes its first reply: that one cannot know it
         await _say(h, whole)
         gate.set()
         await _ended(h)

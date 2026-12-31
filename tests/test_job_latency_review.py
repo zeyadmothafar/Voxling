@@ -284,7 +284,8 @@ def test_words_that_join_while_a_declared_end_is_asked_about_are_done_too():
         worker = None
 
         async def covers(begun, job, end):
-            assert worker.add("and email it to Sam")  # it joins while the decision model is asked
+            # It joins while the decision model is asked. (With words added, the job's end is compared once more.)
+            assert "mail.draft" in ran or worker.add("and email it to Sam")
             return True
 
         worker = worker_with(model, _steps_into(ran), covers=covers)
