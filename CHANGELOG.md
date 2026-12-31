@@ -11,6 +11,17 @@ draft releases only.
 
 ## [Unreleased]
 
+### Fixed
+
+- "The latest interview with ..." on YouTube opens an interview, not the newest video that mentions the name. The same holds
+  for a podcast, talk, review, trailer or tutorial.
+- A video summary says that it is watching the video, instead of a long silence.
+- Paint drawings no longer get stray lines between shapes.
+- A new email gets a subject when you gave none.
+- Voxling no longer answers in a language nobody spoke, and far fewer correct sentences are cut in Spanish, French and Dutch.
+- Voxling no longer says a job is done while it is still running.
+- After you press Yes on a card, Voxling stops asking for that yes.
+
 ## [0.6.10] - 2026-12-31
 
 Pressing, typing and choosing on web pages by the on-screen worker: faster, checked against

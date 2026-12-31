@@ -13,6 +13,76 @@ updated.
 
 ---
 
+## 2026-12-31: Faults a recorded demo showed: wrong video, a foreign reply, "done" said early, words added mid-job
+Status: skills and voice parts Pushed, in the merges `f4d69ae1` (skills) and `881e2708` (voice); the jobs part is Open (session "Jobs: words added
+mid-job, and honest endings", branch `claude/zen-moore-8fbd12`). Not tried in the real apps or with the real voice service yet.
+
+An eleven-minute demo on 0.6.10 was recorded and then traced through the log and the run records. Each fault got a cause; the
+fixes were split by kind into three sessions, and each was reviewed independently, two or three times, before merging.
+
+**1. YouTube opened a news clip when the latest interview with a person was asked for (skills).**
+- Cause: for "latest", the newest of the week's first ten results won when its title held half of the search words. The kind
+  of video asked for (interview, podcast, talk, review, trailer, tutorial) was not looked at.
+- Change (`skills/youtube_kind.py`, new): the pick starts from the video 0.6.10 would open. Another is taken only when its title
+  says the kind asked for and holds the whole name, or the decision model says yes, and the first one does not. With no kind
+  asked for, and for plain "open" or "play", the pick is 0.6.10's. A name that cannot be compared (another script, a nickname)
+  is no penalty, and Voxling says it could not check it. A property test over made-up result lists proves the pick is never a
+  worse one than 0.6.10's.
+- The first two designs (a ladder of confidence levels, matching names by sound, a length rule) were dropped after two reviews
+  found each fix opening new misses.
+
+**2. A video summary ran for 50 seconds with nothing said (skills).**
+- Change (`skills/video.py`): a line says the video is being watched, at once and then every 20 seconds; fewer pictures are
+  sent (at most 300); "full screen first" is now an instruction to the model, given only for a plain wish (any "no", "exit",
+  "stop" or "off" in the line means no hint).
+
+**3. Stray lines across a Paint drawing (skills).**
+- Cause: pauses with the mouse button held let a stray mouse move draw a line between two shapes.
+- Change (`win/paint.py`): each stroke is sent in one go, and waits happen with the button up.
+
+**4. A new email had no subject when none was given (skills).**
+- Change (`skills/mail_subject.py`, new): the model writes the subject for a new email. When it gives none, a short fallback
+  takes the first real line of the body, skips a greeting, and stays empty rather than guess from private text (an address, a
+  link, a long number, a password). An edit changes an existing subject only when the user asks for that.
+
+**5. The voice answered once in a language nobody spoke (voice).**
+- Cause: the language guard counted any Latin-script text as the same script as English, and knew no words of the language
+  that came out; the user had just spoken over the end of Voxling's sentence.
+- Change (`brain/live/foreign_words.py`, new; `keep_language.py`): a sentence is withheld as foreign only when it holds
+  everyday words of another language and none of the conversation's own. Words two close languages share prove neither. An
+  unrecognised short line no longer changes the conversation's language. A question how something is said in another language
+  allows any language for that answer.
+- Side effect, measured on the app's own texts: correct sentences that the old guard cut fell from 13, 244, 208 and 114
+  (English, Spanish, French, Dutch) to 0, 0, 1 and 0.
+- Limit: when the first line of a conversation is too short to recognise, the language is unknown until a clearer line.
+
+**6. "Translated" was said four seconds into the job, seven seconds before it was true (voice).**
+- Cause: the word list of the "done" gate lacked the word, and a refused duplicate call just before had put the gate into a
+  state with an older list.
+- Change (`brain/live/done_claim.py`, `session.py`): one word list for every state; a refusal because the job is running leaves
+  the gate up; the cut ends at the tool call or its result, so the corrected sentence is heard; after a reconnect nothing of the
+  cut turn is left. True answers to another question are played while a job or an allowed step runs.
+
+**7. The voice went on asking for a yes that had just been given by a click (voice).**
+- Change (`brain/live/asks_yes.py`, new): once the card is answered, a sentence asking for that answer is not played; a sentence
+  is held for at most 1.5 seconds of voice until it can be judged, so a result is never clipped.
+
+**8. Words added while a job ran never reached it; a job ended "done" when its own check said no (jobs, Open).**
+- Seen: a deck job started at the first pause; "put the text inside the pictures" came while it ran and was not used. The voice
+  model also tried the step itself, was refused because the job was running, and reported that as a failure. A YouTube job
+  ended "done (verified)" after its end check had said no.
+- Two review rounds found that the first fixes brought new faults (a calendar change with no yes, a second item refused, a job
+  ending without a word). The session is rebuilding on two rules: never worse than `main`, and the worker, not a filter,
+  decides whether a line said mid-job belongs to the job.
+
+**Not faults of Voxling:** the consent card "blinking" in the recording (Voxling hides its own windows from capture while it
+takes its own screenshot, so a screen recorder loses them for a moment), and a video page that stayed black for 15 seconds
+while it loaded.
+
+**Tests.** Skills: 21,640 tests on the branch, none failed. Voice: 21,495 passed and 2 timing failures on the branch (one test
+fixed, one a 3-second wait that is as slow on `main`); the live test files pass on the final code.
+On `main` with both merged, the full suite passed: 21,981 tests, none failed, 59 skipped (the screen was locked).
+
 ## 2026-12-30: The on-screen worker on web pages: it is given the page's own structure
 Status: Fixed and released in 0.6.10 (31 Dec 2026), after four independent reviews. The two shortcuts that end a job without a
 model (the one-press ending, the site search as one flow) are built and switched off (`core/features.py`).
