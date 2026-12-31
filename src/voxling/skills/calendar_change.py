@@ -1796,6 +1796,15 @@ def serve(opened: Any, lines: Any) -> None:
         opened[SERVED] = " ".join(str(lines[-1]).split())
 
 
+def _made_for(args: dict[str, Any], request: str, opened: Any) -> bool:
+    """Is this the event that was made for this very request? Voxling looked at it, and it is not quite what they asked for:
+    it is put right, and no second one is made (review of 31 Dec 2026)."""
+    made = opened.get(cc.MADE_KEY) if isinstance(opened, dict) else None
+    title = str(args.get("title") or "")
+    return (isinstance(made, dict) and bool(request) and made.get("request") == request and bool(title)
+            and cc.title_in(str(made.get("title") or ""), title))
+
+
 def settle_action(args: dict[str, Any], request: str, opened: Any = None, lines: Any = ()) -> tuple[dict[str, Any], str]:
     """What the call is to do, held against the user's own words: the call with its action, or what to tell the model
     instead of running it. ``lines``: what they said for this request, line by line, the newest last.
@@ -1807,6 +1816,8 @@ def settle_action(args: dict[str, Any], request: str, opened: Any = None, lines:
     clear = bool(new.line) and not (new.other or new.done)
     if clear and not (args.get("action") or args.get("new_when") or args.get("new_title")):
         return args, UNSAID if new.waits else ""  # never a deletion: it may be the event that was asked for just now
+    if args.get("action") == "change" and _made_for(args, request, opened):
+        return args, ""
     args, unsaid = _which_action(args, request, opened, sure=not (new.line or _elsewhere(args, opened, lines)))
     if args.get("action") in ("delete", "change"):
         newest = " ".join(str(lines[-1]).split()) if lines else ""

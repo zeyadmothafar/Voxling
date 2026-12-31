@@ -714,3 +714,47 @@ def test_what_a_picture_shows_is_no_layout(line):
     (["the text should be inside the pictures", "put the pictures beside the text"], "beside")])
 def test_pictures_that_fill_their_slides_take_no_text_out_of_them(lines, want):
     assert deck_wishes.layout(lines) == want
+
+
+INSIDE_THEM = "the text should be inside the pictures"
+
+
+@pytest.mark.parametrize("line", [
+    "The information should not be inside the pictures", "La información no debe ir dentro de las imágenes",
+    "les informations ne doivent pas être dans les images", "de informatie mag niet binnen de afbeeldingen staan", "المعلومات لا تكون داخل الصور",
+    "The text should not be in the pictures", "the text shouldn't be inside the pictures", "el texto no debe estar en las imágenes",
+    "le texte ne doit pas être dans les images", "De tekst mag niet in de afbeeldingen staan", "النص ما يكون داخل الصور",
+    "the pictures should not fill the whole slide"])
+def test_a_not_in_the_middle_of_the_words_rules_the_layout_out(line):
+    assert deck_wishes.layout(line) == ""
+    assert deck_wishes.layout([INSIDE_THEM, line]) == ("poster" if "fill" in line else "")
+
+
+@pytest.mark.parametrize("line", [
+    "make a presentation with the information inside the picture on my desktop", "I want a deck with the details inside the pictures I sent you",
+    "اعمل عرض عن المعلومات داخل الصورة", "a slide with details of the part of the picture that is damaged",
+    "Add bullet points about what is inside the images", "The facts should be in pictures and charts",
+    "make a deck with the text in the picture on my desktop", "haz una presentación con la información dentro de la imagen de mi escritorio",
+    "fais une présentation sur les informations à l'intérieur de l'image"])
+def test_a_picture_that_is_to_be_read_is_no_layout(line):
+    assert deck_wishes.layout(line) == ""
+
+
+@pytest.mark.parametrize("line", ["no, just make the pictures full screen", "actually make the pictures full screen", "no, mejor las imágenes a pantalla completa",
+                                  "non, plutôt des images en plein écran", "nee, liever schermvullende afbeeldingen", "لا، خلي الصور ملء الشاشة"])
+def test_a_change_of_mind_wins_over_what_was_said_before(line):
+    assert deck_wishes.layout([INSIDE_THEM, line]) == "full"
+
+
+def test_words_that_are_not_clear_leave_the_models_own_choice():
+    unclear, clear = "a deck about tea with the details inside each picture", "the details should be inside the pictures"
+    deck = {"slides": [{"title": "Tea", "image": "a.png"}]}
+    assert deck_wishes.settle("office.ppt_new", {**deck, "image_layout": "beside"}, [unclear])[0]["image_layout"] == "beside"
+    assert deck_wishes.settle("office.ppt_new", deck, [unclear])[0]["image_layout"] == "poster"
+    assert deck_wishes.settle("office.ppt_new", {**deck, "image_layout": "beside"}, [clear])[0]["image_layout"] == "poster"
+    assert deck_wishes.settle("images.generate", {"prompt": "tea", "for_deck": "full"}, [unclear])[0]["for_deck"] == "full"
+    for said, missing in ((unclear, []), (clear, [1])):  # and the look at the end asks for no other one
+        end = end_state.EndState()
+        step = end_state.Step("office.ppt_new", {}, {"ok": True, "data": {"presentation": "Tea.pptx", "layouts": {"1": "beside"}}}, "")
+        end_state._deck_pictures(end, [step], said, "")
+        assert len(end.missing) == len(missing)

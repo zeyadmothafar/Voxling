@@ -12,8 +12,10 @@ the skill. They are read here (English, Arabic, Spanish, French, Dutch) and put 
 
 "Fills the slide" together with "text in the picture" is a poster. Two layouts that cannot both hold ("inside the
 picture" and "beside the text" in one line), or a layout the user rules out ("not inside the picture"), leave the
-choice to the model. The newest line that speaks of a layout counts; "each picture should fill its slide" after "the
-information should be inside the pictures" takes nothing back, so that is a poster still. Words only: no model, no PowerPoint.
+choice to the model. The newest line that speaks of a layout counts, also one that only rules a layout out; "each picture
+should fill its slide" after "the information should be inside the pictures" takes nothing back, so that is a poster still,
+and "no, just make the pictures full screen" does. A picture that is there already and is to be read ("the information inside
+the picture on my desktop") says nothing about a layout. Words only: no model, no PowerPoint.
 """
 from __future__ import annotations
 
@@ -123,18 +125,72 @@ _DECK = re.compile(r"(?<!\w)(?:presentations?|power\s?points?|pptx?|decks?|slide
 _PICTURE = re.compile(rf"(?<!\w){_PIC}(?!\w)")
 
 
+# Between the words and the picture: "the text should not be in the pictures", "el texto no debe ir en las imagenes". Not
+# "not beside but inside the picture".
+_NOT_IN = re.compile(r"(?<!\w)(?:not|never|cannot|(?:don|won|shouldn|mustn|can|isn|aren|needn|doesn|didn) t|no|nunca|jamas|tampoco|pas|jamais|"
+                     r"niet|nooit|geen|ما|مش|مو|مب|لا|ليس|ليست|بدون|مابدي)(?!\w)(?!.*(?<!\w)(?:but|sino|mais|maar|بل|انما)(?!\w))")
+# The words are to go there: a wish about the layout, whatever the picture is.
+_WISH = re.compile(r"(?<!\w)(?:should|must|has to|have to|needs? to|ought to|to be|to go|to appear|put|place|goes|go|written|baked|embedded|built|drawn|"
+                   r"rendered|burned|debe\w*|tiene\w* que|vaya\w*|esten?|estar|ir|pon\w*|incrustad\w+|integrad\w+|incluid\w+|escrit\w+|"
+                   r"doi(?:t|vent)|soi(?:t|ent)|etre|aller|mets|mettre|integre\w*|incruste\w*|inclus\w*|ecrit\w*|"
+                   r"moet(?:en)?|zet|komen|verwerkt|ingebakken|geschreven|لازم|يكون\w*|تكون\w*|يصير\w*|تصير\w*|حط\w*|مكتوب\w*|مدمج\w*|مرسوم\w*)(?!\w)")
+# What a picture shows, and a part of a picture: "bullet points about what is inside the images", "the part of the picture that".
+_SHOWN = re.compile(r"(?<!\w)(?:what|whatever|which|the part of|lo que|la parte de|ce qui|ce que|la partie de|wat|het deel van|اللي|الذي|الجزء)(?!\w)")
+_ABOUT = re.compile(r"(?<!\w)(?:about|from|on|sobre|acerca de|desde|sur|a propos de|over|uit|عن|حول|من)(?:\s+(?:all|the|las?|los|el|les?|la|toute?s?|de|het|alle|كل))*\s*$")
+_ABOUT_IN = re.compile(r"(?<!\w)(?:about|from|sobre|acerca|desde|sur|over|uit|عن|حول)(?!\w)")
+# A picture that is there already: "... on my desktop", "... I sent you".
+_THERE = re.compile(r"^\s+(?:(?:that|which|que|qui|die|dat|اللي|التي|اللى)(?!\w)|(?:i|we|he|she|they|you) (?:\w+ )?(?:sent|gave|have|has|took|made|shared|uploaded|attached|"
+                    r"showed|see|opened|saved)(?!\w)|(?:on|in|from|at) (?:my|the|our|this) (?!slides?|screens?|decks?|presentations?|pages?)\w+|attached|here(?!\w)|"
+                    r"(?:en|de|del) (?:mi|el|la)? ?(?:escritorio|carpeta|telefono)|(?:sur|de|dans) (?:mon|le|ma) (?:bureau|dossier|telephone)|"
+                    r"(?:op|in|uit|van) (?:mijn|het|de) (?:bureaublad|map|telefoon)|je t ai|"
+                    r"(?:يلي|الموجود\w*|علي (?:سطح|ال?شاشه|الكمبيوتر|الجهاز)|بعت\w*|ارسلت\w*)(?!\w))")
+_POINTED = re.compile(rf"(?<!\w)(?:this|that|these|those|est[ae]s?|cette|cet|ce|ces|deze|dit|die|هاي|هاد|هذه|هذي|هال)\s+{_PIC}$")
+_ONE_PIC = re.compile(r"(?:picture|image|photo|img|pic|imagen|foto|fotografia|photographie|afbeelding|plaatje|(?:ال|لل|بال|وال)?صور(?:ه|ته))$")
+_EACH = re.compile(r"(?<!\w)(?:each|every|its|cada|su|sus|chaque|sa|ses|elke|iedere|zijn|hun|كل)\s+\w+$")
+_BARE = re.compile(rf"(?<!\w)(?:in|into|on|en|dans)\s+{_PIC}$")  # "the facts should be in pictures": shown as pictures
+_ALSO_SHOWN = re.compile(r"^\s+(?:and|or|y|o|et|ou|en|of|و)\s*(?:the |las |los |les |de |ال)?(?:charts?|graphs?|tables?|diagrams?|graficos?|tablas?|graphiques?|tableaux|"
+                         r"grafieken|tabellen|رسوم\w*|جداول)(?!\w)")
+# The user takes back what they said before: "no, just make the pictures full screen". Not "and each picture should fill its slide".
+_TAKES_BACK = re.compile(r"^(?:, )*(?:oh |ok |okay |wait |hmm )*(?:no|nope|nah|actually|instead|rather|forget|never mind|scratch|just|only|on second thought|i changed my mind|"
+                         r"mejor|en realidad|olvida\w*|solo|non|plutot|en fait|finalement|oublie\w*|juste|seulement|nee|eigenlijk|toch|liever|vergeet|alleen|"
+                         r"لا|لاا?|بلاش|خلص|بس|فقط|الاصح|غيرت رايي)(?!\w)|(?<!\w)(?:instead|en su lugar|a la place|in plaats daarvan|بدل(?:ا)?)(?!\w)")
+
+
+def _ruled_out(m: re.Match[str], text: str) -> bool:
+    """The user says it is not to be so: just before the words, or in the middle of them."""
+    return bool(_NOT.search(text[:m.start()]) or _NOT_IN.search(m.group()))
+
+
 def _said(pattern: re.Pattern[str], text: str) -> bool:
-    """The layout is asked for in ``text``: named, and not ruled out just before."""
-    return any(not _NOT.search(text[:m.start()]) for m in pattern.finditer(text))
+    """The layout is asked for in ``text``: named, and not ruled out."""
+    return any(not _ruled_out(m, text) for m in pattern.finditer(text))
 
 
-def _in_line(line: str) -> str | None:
+def _wants_words_in(m: re.Match[str], text: str, strict: bool) -> bool:
+    """Words inside a picture are asked for, and not only spoken of: "make a presentation with the information inside the picture
+    on my desktop" has a picture that is to be read. ``strict``: only words that say it clearly."""
+    said, before, after = m.group(), text[:m.start()], text[m.end():]
+    info = re.match(rf"{_INFO}(?!\w)", said) is not None
+    wish = _WISH.search(said) is not None
+    if _SHOWN.search(said) or not wish and (_THERE.match(after) or _ABOUT.search(before)):
+        return False
+    if not info:
+        return True
+    if _BARE.search(said) or _ALSO_SHOWN.match(after):
+        return False
+    if wish:
+        return True
+    if strict or _READS.search(before) or _ABOUT_IN.search(said) or _POINTED.search(said):
+        return False
+    return bool(_EACH.search(said)) or not _ONE_PIC.search(said)
+
+
+def _in_line(line: str, strict: bool = False) -> str | None:
     """The layout one line asks for; "" when it names layouts that cannot both hold; None when it names none."""
     text = fold(line)
     if not text:
         return None
-    poster = any(not _NOT.search(text[:m.start()]) and not (re.match(_INFO, m.group()) and _READS.search(text[:m.start()]))
-                 for m in _POSTER.finditer(text))
+    poster = any(not _ruled_out(m, text) and _wants_words_in(m, text, strict) for m in _POSTER.finditer(text))
     full, beside = _said(_FULL, text), _said(_BESIDE, text)
     if poster and beside:
         return ""
@@ -149,26 +205,41 @@ def _in_line(line: str) -> str | None:
     return None
 
 
-def layout(lines: Iterable[str] | str) -> str:
+def _no_more(line: str) -> set[str]:
+    """The layouts a line rules out: "the text should not be inside the pictures"."""
+    text = fold(line)
+    return {name for name, pattern in ((POSTER, _POSTER), (FULL, _FULL), (BESIDE, _BESIDE))
+            if any(_ruled_out(m, text) for m in pattern.finditer(text))}
+
+
+def layout(lines: Iterable[str] | str, *, strict: bool = False) -> str:
     """poster, full or beside as the user's words ask for a deck's pictures, the newest line that speaks of it
-    first; "" when they leave it open."""
+    first; "" when they leave it open. ``strict``: only what they say clearly, which is what may replace the
+    model's own choice (``settle``)."""
     if isinstance(lines, str):
         lines = [lines]
     lines = [str(line) for line in lines if str(line or "").strip()]
     fills = False  # the newest wish is only that the pictures fill their slides, which a poster does too
+    no_more: set[str] = set()  # what a newer line has ruled out
     for line in reversed(lines):
-        said = _in_line(line)
+        said = _in_line(line, strict)
         if said is None:
+            no_more |= _no_more(line)
             continue
+        if said in no_more:
+            return FULL if fills else ""
         if fills:
             return POSTER if said == POSTER else FULL
         if said != FULL or re.search(rf"(?<!\w)(?:{_TEXT}|{_INFO})(?!\w)", fold(line)):  # "... with the text on top of it"
             return said
+        if _TAKES_BACK.search(fold(line)):
+            return FULL
         fills = True
+        no_more |= _no_more(line)
     if fills:
         return FULL
-    if len(lines) > 1:  # no single line settles it: all that was said, as one
-        return _in_line(" , ".join(lines)) or ""
+    if len(lines) > 1 and not no_more:  # no single line settles it: all that was said, as one
+        return _in_line(" , ".join(lines), strict) or ""
     return ""
 
 
@@ -185,23 +256,24 @@ def about_deck_pictures(lines: Iterable[str] | str) -> bool:
 
 def settle(name: str, args: dict[str, Any], lines: Iterable[str] | str) -> tuple[dict[str, Any], str]:
     """A deck skill's or the picture skill's arguments with the layout the user's words ask for. Returns
-    ``(arguments, what was put in)``; the second is "" when nothing changed."""
+    ``(arguments, what was put in)``; the second is "" when nothing changed. Words that are not clear never replace a
+    layout the model has chosen itself."""
     if not isinstance(args, dict):
         return args, ""
     lines = [lines] if isinstance(lines, str) else [str(line) for line in lines or ()]
-    said = layout(lines)
+    slides = args.get("slides") if isinstance(args.get("slides"), list) else []
+    own = [s for s in slides if isinstance(s, dict) and s.get("image_layout")]
+    given = str(args.get("for_deck" if name == "images.generate" else "image_layout") or "")
+    said = layout(lines, strict=bool(given or own))
     if name == "images.generate":
         if not about_deck_pictures(lines):
             return args, ""
-        want = said or str(args.get("for_deck") or "") or BESIDE
+        want = said or given or BESIDE
         if args.get("for_deck") == want:
             return args, ""
         return {**args, "for_deck": want}, f"for_deck {want}"
     if name not in ("office.ppt_new", "office.ppt_update") or not said:
         return args, ""
-    slides = args.get("slides") if isinstance(args.get("slides"), list) else []
-    given = str(args.get("image_layout") or "")
-    own = [s for s in slides if isinstance(s, dict) and s.get("image_layout")]
     pictured = any(isinstance(s, dict) and s.get("image") for s in slides)
     if name == "office.ppt_update" and not (pictured or given or own):
         return args, ""  # a change to the text or the colours: the pictures stay as they are

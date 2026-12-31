@@ -851,7 +851,8 @@ def _deck_pictures(out: EndState, steps: list[Step], request: str, also: str) ->
     missing, with the one call that lays it out as asked."""
     from . import deck_wishes
 
-    wish = deck_wishes.layout(request) or deck_wishes.layout(also)
+    # Only what they say clearly: words that leave it open leave it to the model, which has chosen (``deck_wishes.settle``).
+    wish = deck_wishes.layout(request, strict=True) or deck_wishes.layout(also, strict=True)
     if not wish:
         return
     layouts: dict[str, str] = {}

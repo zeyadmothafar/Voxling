@@ -49,7 +49,7 @@ class FinalLook:
 
     def note(self, name: str, args: Any, result: Any) -> None:
         """A finished step of the request, the live model's own or the worker's."""
-        if not isinstance(result, dict):
+        if not isinstance(result, dict) or result.get("held") is True:  # not run: the user said more before its turn
             return
         try:
             self.steps.append(self._step(str(name or ""), args, result))
