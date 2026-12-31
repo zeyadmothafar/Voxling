@@ -1196,7 +1196,7 @@ def test_full_screen_comes_before_the_summary_when_both_are_asked(request_):
 
 @pytest.mark.parametrize("said", [
     "شغل الفيديو شاشة كاملة ولخصه", "حط الفيديو على الشاشة الكاملة", "افتحه بالشاشة الكاملة", "ملء الشاشة", "لخصه وحطه فل سكرين",
-    "no, full screen please", "don't stop, put it full screen", "it is still not in full screen", "exit the menu and go full screen",
+    "full screen please, and summarise it", "i want it full screen", "note the main points and put it in full screen",
     "zet hem op volledig scherm en vat hem samen", "ponlo en pantalla completa", "mets-le en plein écran"])
 def test_full_screen_in_the_usual_words(said):
     assert web_go.wants_full_screen(SkillContext(settings=None, secrets={}, request=said, lines=[said]))
@@ -1206,7 +1206,12 @@ def test_full_screen_in_the_usual_words(said):
     "exit full screen and summarise", "don't put it full screen, just summarise", "summarise it without full screen", "leave full screen",
     "full screen off and summarise it", "niet op volledig scherm, vat het samen", "sal de pantalla completa y resume", "no lo pongas en pantalla completa",
     "ne le mets pas en plein écran", "quitte le plein écran et résume", "بدون شاشة كاملة، بس لخصه", "اطلع من الشاشة الكاملة ولخصه",
-    "لا تحطه شاشة كاملة"])
+    "لا تحطه شاشة كاملة", "متحطوش فل سكرين", "ما بدي شاشة كاملة", "مش شاشة كاملة", "بلاش ملء الشاشة", "سكّر الشاشة الكاملة", "رجعه من الشاشة الكاملة", "ماتحطه شاشة كاملة",
+    "undo the full screen", "disable full screen", "take full screen off", "go back from full screen", "get out of full screen and summarise",
+    "zet volledig scherm uit", "terug uit volledig scherm", "desactiva la pantalla completa", "désactive le plein écran", "n'utilise pas le plein écran",
+    # Left to the model: what the "no" belongs to is not guessed.
+    "no, full screen please", "don't stop, put it full screen", "it is still not in full screen", "exit the menu and go full screen",
+    "full screen, but the last time you did not, so now do"])
 def test_full_screen_that_is_not_wanted(said):
     c = SkillContext(settings=None, secrets={}, request=said, lines=[said])
     assert "full screen" not in web_go.summary_next(c) and web_go.full_screen_left(c) == ""

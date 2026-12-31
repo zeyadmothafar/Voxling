@@ -75,26 +75,25 @@ def noted_video(ctx: SkillContext | None) -> dict[str, Any]:
 
 _FULL_SCREEN = re.compile(r"full[\s-]?screen|(?:volledige?|heel|hele|vol)\s?scherm|schermvullend|pantalla\s+completa|"
                           r"plein\s+[ée]cran|(?:ملء|ملئ|بملء|كامل)\s+(?:ال)?شاش[ةه]|شاش[ةه]\s+(?:ال)?كامل[ةه]|ف[ـو]?ل\s?سكرين", re.I)
-# "Exit full screen", "don't put it full screen", "zonder volledig scherm": before it, or right after it.
-_NOT_FULL = re.compile(
-    r"(?<!\w)(?:not?|never|without|don['’]?t|do\s+not|doesn['’]?t|needn['’]?t|exit\w*|leav(?:e|ing)|quit|close|stop|escape|out\s+of|"
-    r"turn\s+off|cancel|niet|geen|zonder|verlaat|sluit|stop|uit|sin|sal|salir|salga|quita|cierra|deja|pas|sans|ne|quittez?|quitter|sors|"
-    r"sortez|sortir|enl[èe]ve|لا|بدون|بلا|دون|مش|مو|ما|غير|اخرج|أخرج|اطلع|إطلع|سكر|سكّر|اغلق|أغلق|الغ|ألغ|الغي|وقف|اوقف|أوقف)(?!\w)", re.I)
-_NOT_AFTER = re.compile(r"^\s*(?:mode\s+)?(?:off|niet|no|uit|isn['’]?t\s+needed|not\s+needed)(?!\w)", re.I)
-_IS_NOT_YET = re.compile(r"(?:\b(?:is|it['’]s|its)\s+(?:still\s+)?not|\bisn['’]?t)(?=\s+(?:\w+\s+){0,2}full)", re.I)  # so they want it
-_CLAUSE = re.compile(r"[,.;:!?؟،؛]+|\s+(?:and|but|then|just|en(?!\s+(?:plein|pantalla))|maar|dan|y|pero|et|mais|puis|بس|لكن|ثم)\s+", re.I)
+# Any word that says no, or undoes something, in any of the five languages. Which part of the line it belongs to is not
+# worked out: the hint is then left away and the model reads the user's own words.
+_NO_OR_UNDO = re.compile(
+    r"(?<!\w)(?:not?|\w+n['’]t|dont|doesnt|cannot|never|without|exit\w*|leav(?:e|ing)|quit|close|stop|escape|out\s+of|off|back|undo|"
+    r"disable|cancel|remove|minimi[sz]e|smaller|"
+    r"niet|geen|nee|nooit|zonder|verlaat|sluit|uit|terug|annuleer|"
+    r"sin|nunca|sal|salir|salga|quita\w*|cierra|deja|desactiva\w*|cancela|vuelve|atr[áa]s|"
+    r"pas|non|jamais|sans|ne|n['’]\w+|quitte[rz]?|sors|sortez|sortir|enl[èe]ve[rz]?|arr[êe]te[rz]?|annule[rz]?|d[ée]sactive[rz]?|retour|"
+    r"[وف]?(?:لا|ليس|لن|لم|بدون|بلا|دون|غير|مش|مو|ما|مب|مابي|مابدي|مابغى|بلاش|ما?ت\w+ش|(?:ما|لا)ت\w+|"
+    r"(?:[اأإيت]?(?:خرج|طلع|غلق|قفل|لغ|وقف|رجع)|سكر(?!ين)|بطل|شيل|صغر)\w*))(?!\w)", re.I)
 
 
 def wants_full_screen(ctx: SkillContext | None) -> bool:
-    """Does the user, in the last thing they said, want the video in full screen too? "Exit full screen" and "not full
-    screen" do not; nor does a wish of an earlier line, which was for the video of then."""
+    """Do the last words the user said plainly ask for full screen too? Any "no", "without", "exit" or "stop" in them, and
+    the answer is no: a hint that is missing costs nothing, a wrong one turns the wish around. Nor does a wish of an
+    earlier line count, which was for the video of then."""
     lines = [str(x) for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
-    said = _IS_NOT_YET.sub(" ", lines[-1] if lines else str(getattr(ctx, "request", "") or ""))
-    for clause in _CLAUSE.split(said):
-        for m in _FULL_SCREEN.finditer(clause):
-            if not _NOT_FULL.search(" ".join(clause[:m.start()].split()[-5:])) and not _NOT_AFTER.match(clause[m.end():]):
-                return True
-    return False
+    said = re.sub(r"[\u064b-\u0652]", "", lines[-1] if lines else str(getattr(ctx, "request", "") or ""))
+    return bool(_FULL_SCREEN.search(said)) and not _NO_OR_UNDO.search(said)
 
 
 def summary_next(ctx: SkillContext | None) -> str:
