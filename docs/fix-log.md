@@ -14,8 +14,15 @@ updated.
 ---
 
 ## 2026-12-30: The on-screen worker on web pages: it is given the page's own structure
-Status: Fixed, on the branch `claude/web-navigation-0df22f`. Tested with made-up pages and the worker's stand-ins only. **Not
-measured on a real page yet**: `scripts/real_checks/web_screen_jobs.py` is the measure, and it has not been run.
+Status: Fixed and released in 0.6.10 (31 Dec 2026), after four independent reviews. The two shortcuts that end a job without a
+model (the one-press ending, the site search as one flow) are built and switched off (`core/features.py`).
+
+**Measured on real pages before the release** (`scripts/real_checks/web_screen_jobs.py`, a real Chrome window, "In the
+background", the released code): eight of eight jobs done, no question asked. Seconds, 0.6.9 then 0.6.10: next page 5.9, 3.2;
+tab 12.2, 4.3; show more 13.6, 5.2; a link at the foot of a page 33.9, 9.1; video 20.2, 12.5; filter box not measurable, 3.4;
+menu 15.5, 16.3 (10.7 to 13.0 in earlier runs: the quick model's answer came too late twice); site search 26.1, 24.4, and the
+words are typed once (0.6.9 typed them twice). With the real mouse ("drive"), one commit earlier: menu 3.8, tab 4.1, link 11.1.
+The full suite passed on the released code (21,262 tests).
 
 **Decided (30 Dec 2026).** Pressing and typing on web pages is the on-screen worker's job (the screen model, with a real click).
 Nothing extra is installed: no extension, no second browser. The work is to make that worker fast and sure on a web page with
