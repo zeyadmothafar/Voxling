@@ -64,7 +64,7 @@ from ...win.capture import CaptureError
 from ..stall import look, run_blocking, within
 from .base import OUTPUT_RATE, LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import app_voice
-from . import done_claim
+from . import asks_yes, done_claim
 from . import final_look
 from . import hand_over
 from . import job_worker
@@ -74,7 +74,7 @@ from . import keep_language as keep
 from .overheard import Overheard, may_become_a_sound, stops_the_voice, withdrawn_note
 from .spoken import SpokenWords
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, language_note,
-                     language_rule, named_languages, refused_language, spoken_language, system_instruction)
+                     language_rule, named_languages, refused_language, system_instruction)
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .timing import RequestTiming
 from .tools import (_TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, TOOL_CALL, LiveTools, close_camera,
@@ -372,6 +372,21 @@ DRIFT_GRACE_S = 0.3
 DRIFT_ANSWER_S = 6.0  # a correction got no answer at all this long: the next step (a searched answer starts in 1-3 s)
 RENEW_LIMIT_S = 12.0  # ... and a session started again that never came (it takes about 1 s)
 WORDS_WAIT_S = 1.0  # audio whose words have not come at all is let go after this long
+# What the done gate says of a job, and of a step the user has just allowed, while it runs (``_know_work``).
+JOB_WORKING = "Voxling's worker is still doing the job; its result comes when it ends."
+STEP_WORKING = "The step the user just allowed is still running; how it ended comes when it is over."
+# After the user has answered a question (``question_answered``): the model is told unless the step's end is told within
+# this long, and words that ask for that answer once more are not played for so long.
+ANSWER_NOTE_S = 0.2
+ASKED_AGAIN_S = 15.0
+ASK_HOLD_S = 1.5  # a sentence that may ask for it is held until it can be judged, but no more than this much of its voice
+ASK_TURN_S = 1.5  # ... and how long the note waits for the end of the turn that was cut: a call may still come in it
+ANSWERED_NOTE = {
+    True: ("[Voxling] The user has said yes{how} to: {what}. The step is running now. Say only, in two or three words, that "
+           "you're on it. Never ask for that yes again and send nobody to a card: how it ends comes in a note."),
+    False: ("[Voxling] The user has said no{how} to: {what}. It is not done. Never ask for that again: say in a few words "
+            "that you leave it."),
+}
 _SENTENCE_STOP = re.compile(r"[.!?\u061f;:]\s*$|[.!?\u061f]\s")
 
 
@@ -492,6 +507,7 @@ class LiveSession:
         self._heard_arabic = False  # a line of this conversation was heard in Arabic script
         self._line_lang = ""  # the language the user's last line is in, as written down ("" when it can't be told)
         self._line_latin = False  # ... and it is in Latin letters
+        self._line_odd = False  # the user's lines may be in a Latin-script language Voxling can't name (keep.odd_line)
         self._answered_in = ""  # the language of Voxling's last answer the user heard, when it was theirs
         self._spoken_before = ""  # the language the conversation was in before the user's lines changed language
         self._turning = ""  # ... and the one they changed to: a second line in it settles it, or Voxling's answer
@@ -522,6 +538,7 @@ class LiveSession:
         self._sent_instruction = ""  # the instruction the live model got
         self._may_speak: frozenset[str] = frozenset()  # languages the user's last line asks to hear (keep.may_speak)
         self._words_late = False  # this turn's audio came without words: it was let go after WORDS_WAIT_S
+        self._words_over = False  # the turn has ended: no more words of it come
         self._turn_cut = False  # the turn that ends now was cut off by a correction: nothing to judge
         self._asked_words = ""  # the user's last words, a sentence heard in two pieces joined
         self._turn_line_n = 0  # _line_n when the model's last turn ended: the same number means no new line since
@@ -536,6 +553,23 @@ class LiveSession:
         self._hold_at: float | None = None  # when the oldest held piece came
         self._hold_text = ""  # the words that came since the held audio was last let go
         self._claim_muted = False  # a claim was caught in this turn: its audio and captions are dropped
+        self._claim_step: Any = None  # the step the user allowed that runs now (STEP_WORKING)
+        self._step_line_n = 0  # _line_n when the step that runs was asked for or allowed, and what it does
+        self._step_about = ""
+        self._job_line_n = 0  # _line_n when the job that runs was handed over, and what it was asked to do
+        self._job_about = ""
+        self._job_other: frozenset[str] = frozenset()  # what the same request asked for besides that job
+        self._step_beside = False  # another request's step went well while it runs: that one may be called done
+        self._job_told: Any = None  # the job (its task) whose end is known: its report may say that it is done
+        # A question the user has answered: words that ask for that answer are not heard (``question_answered``).
+        self._answered: Any = None
+        self._answered_until = 0.0
+        self._answered_told = False  # ... and the model was told so by a note
+        self._ask_let_go = 0  # the sentence whose start was let go before it could be judged (``asks_yes.unfinished``)
+        self._ask_cut = False  # this turn was cut off for that (``_claim_muted`` is on)
+        self._say_from = 0.0  # when the model's current or last turn began, and its words
+        self._say_words = ""
+        self.answer_note_s = ANSWER_NOTE_S
         # A claim after clicks and keys nobody has looked at (``done_claim.UNSEEN``): its words wait for this look.
         self._claim_look: asyncio.Future | None = None
         self._late_turn: LiveEvent | None = None  # the end of that turn, handled once the look has answered
@@ -1520,7 +1554,8 @@ class LiveSession:
         if self._hush and self._hushed(ev, now):
             return
         if k in ("audio", "transcript_out") and self._app_asks():
-            self._model_turn_open, self._awaiting, self._last_activity = True, False, now
+            self._turn_opens(now)
+            self._awaiting, self._last_activity = False, now
             return  # Voxling asks for the user's yes itself: the model is not heard meanwhile
         empty = k == "turn_complete" and not self._model_turn_open and not self._interrupted
         if self._claim_look is not None:
@@ -1530,7 +1565,7 @@ class LiveSession:
             if k in ("interrupted", "tool_call"):
                 self._stop_claim_look()
         if k in ("audio", "transcript_out", "tool_call"):
-            self._model_turn_open = True
+            self._turn_opens(now)
         if k in ("audio", "transcript_out", "tool_call", "turn_complete", "interrupted",
                  "transcript_in", "tool_cancel", "reconnecting"):
             self._progress += 1
@@ -1590,18 +1625,23 @@ class LiveSession:
             if not self._drift_muted:  # the rest of a turn that was cut off is not something the user was told
                 self._turn_said += piece
                 self._job_said += piece
-            if self._claim_state and not self._drift_muted:
+            self._say_words += piece
+            if (self._claim_state or self._job_at_work()) and not self._drift_muted:
                 self._claim_said += piece
-                self._watch_claim()  # first: its correction names the language too
+                # first: its correction names the language too
+                self._watch_claim(ended=bool(ev.final) and self._claim_state == done_claim.RUNNING)
             if self._handoff_turn:
                 self._handoff_said += piece
                 if _SENTENCE_STOP.search(self._handoff_said):
                     self._handoff_turn = self._handoff_spoke = False  # "I'm on it." was said: what follows is held
             self._drift_said += piece
+            self._words_over = bool(ev.final)
+            self._watch_asked_again()
             self._watch_drift(ended=ev.final)
             if self._hold and self._claim_look is None and not self._claim_muted and not self._language_unsure():
                 self._hold_text += piece
-                if not self._claim_guarded() or _SENTENCE_STOP.search(self._hold_text):
+                if _SENTENCE_STOP.search(self._hold_text) or not (self._claim_guarded() or self._handoff_waits()
+                                                                  or self._ask_waits()):
                     self._release_hold(now)  # a whole new sentence and no claim in it: let it be heard
             self._awaiting = False
             self._last_activity = now
@@ -1644,7 +1684,10 @@ class LiveSession:
             if not self.overheard.service_cut():  # else the voice waits: it may have been a cough
                 d.speaker.flush()
                 self._finish_out()
-            self._claim_muted = False
+            self._claim_muted = self._ask_cut = False
+            self._say_from, self._say_words, self._ask_let_go = now, "", 0
+            if self._claim_state == done_claim.RUNNING:
+                self._claim_said, self._claim_fixed = "", False
             self._drift_turn_over()
             self._turn_cut = False  # the end of the interrupted turn is skipped anyway (_turn_ended)
             if self._handoff_spoke:
@@ -1652,7 +1695,13 @@ class LiveSession:
         elif k == "tool_call":
             self._turn_tools += 1
             self._finish_in()
+            self._words_over = True
+            self._watch_asked_again()
+            self._end_cut()  # what is said after the step is not what was cut
             self._watch_drift(ended=True)  # no more words before the step: "سأبحث" is judged too
+            if self._hold and not (self._claim_muted or self._drift_muted or self._claim_guarded() or self._language_unsure()
+                                   or self._handoff_waits() or self._ask_waits()):
+                self._release_hold(now)  # "Muting notifications.": all of it is heard before the step
             if not self._drift_muted:
                 self._drift_due = None
             self._finish_sentences()  # each step line is its own caption; a half-said sentence carries on
@@ -1669,7 +1718,10 @@ class LiveSession:
                     self._service_cancelled.add(call_id)
                     task.cancel()
         elif k == "turn_complete":
+            self._words_over = True
             self._watch_drift(ended=True)
+            if self._claim_state == done_claim.RUNNING and not self._drift_muted:
+                self._watch_claim(ended=True)  # "It's ready": no more words put it later
             if self._hold and self._drift_said.strip() and self._language_unsure():
                 self._hold, self._hold_at, self._hold_text = [], None, ""  # a last word or two in another language
             dropped = self._claim_muted or self._drift_muted or self._turn_cut
@@ -1681,7 +1733,9 @@ class LiveSession:
                 self._release_hold(now)  # the whole turn was read: no claim in it
             self._hold, self._hold_at, self._hold_text = [], None, ""
             self._finish_out()
-            self._claim_muted = False
+            if not dropped and self._say_words.strip() and self._say_from > self._answered_until - ASKED_AGAIN_S:
+                self._answered = None  # an answer that fits was heard
+            self._claim_muted = self._ask_cut = False
             self._drift_turn_over()
             self._turn_line_n = self._line_n
             if self._handoff_spoke:  # the hand-off was said: from the next turn on, hold
@@ -1719,7 +1773,7 @@ class LiveSession:
                 log.info("live: the connection dropped; reconnecting (%d in this conversation, request open: %s)",
                          self._reconnects, bool(self._job_request))
             self._model_turn_open = False
-            self._drop_audio = False
+            self._turn_lost()
             self._activity = False
             self._reconnecting = True
         elif k == "ready":
@@ -1918,12 +1972,13 @@ class LiveSession:
         One answer that speaks against the line itself is not played, and the model is asked, once, to speak what it
         heard (``_line_hold``): one in the old language, though the line has everyday words of the new one; or an Arabic
         one, though the line has none, only Arabic letters ("واتس ذا برايس" is English written down that way)."""
-        found = spoken_language(line)
+        found = keep.line_language(line)  # "" for "Por favor, abre o Spotify": it is Portuguese as well as Spanish
         self._line_hold = ""
         self._line_latin = keep.in_latin(line)
         if not found and not self._line_latin and keep.letters(line) > 2:
             found = keep.OTHER  # a script Voxling can't name
         self._line_lang = found
+        self._line_odd = not found and (self._line_odd or keep.odd_line(line, self._spoken))
         if found and found == self._spoken:
             self._spoken_before = self._turning = ""
         elif found and found == self._turning:
@@ -2039,7 +2094,7 @@ class LiveSession:
         if not line or self._lang_noted == self._line_n or asked_language(line):
             return
         pinned = self._reply_code()
-        own = pinned or spoken_language(line)
+        own = pinned or keep.line_language(line)
         turned_down = refused_language(line)  # "don't tell me in Arabic" asks for no Arabic text
         named = [c for c in named_languages(line) if c not in (own, turned_down) and language_name(c)]
         if not named:
@@ -2074,7 +2129,8 @@ class LiveSession:
             if self._line_latin and keep.not_latin(code):
                 may.add("en")  # "open Google Chrome" after Arabic: an answer in Latin letters is the user's
         if code or not self._line_latin:
-            return code, frozenset(may), False
+            # (They may speak a language Voxling can't name now, say Portuguese: then only the script is known.)
+            return code, frozenset(may), bool(code and not chosen and self._line_odd and not keep.not_latin(code))
         # A line in Latin letters in a language that can't be named, or English that may be Arabic written down in
         # English: no other script may be heard (but Arabic, where the user may well speak it).
         if self._heard_arabic or language_code(self._fallback) == "ar":
@@ -2252,7 +2308,7 @@ class LiveSession:
             return False
         if not self._drift_said.strip():
             return not self._words_late
-        return keep.may_be_wrong(self._drift_said, code, allowed=may, script_only=script_only)
+        return keep.may_be_wrong(self._drift_said, code, allowed=may, script_only=script_only, ended=self._words_over)
 
     def _worker_running(self) -> bool:
         """A job runs on the job worker now."""
@@ -2265,6 +2321,7 @@ class LiveSession:
                  "stopped": done_claim.FAILED}.get(outcome, "")
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = " ".join(str(note or "").removeprefix("[Voxling] ").split())[:300] if state else ""
+        self._job_told = self.tools.job
         gone = re.search(r"Missing: .+?(?=\. (?:The worker says|Record|Tell the user)|$)", str(note or ""))
         if state == done_claim.PARTIAL and gone:
             self._claim_what = gone.group(0)[:300]
@@ -2285,9 +2342,12 @@ class LiveSession:
             return
         if name in ("task", "screen_job"):
             if isinstance(result, dict) and result.get("started") is True and (
-                    self._worker_running() if name == "task" else self.tools.screen_running):
+                    self.tools.job_running if name == "task" else self.tools.screen_running):
                 self._claim_state, self._claim_said, self._claim_fixed = done_claim.RUNNING, "", False
-                self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
+                self._claim_what = JOB_WORKING
+                self._job_line_n, self._step_beside = self._line_n, False
+                self._job_about = f"{self._asked_for} {self._job_request}"
+                self._job_other = done_claim.other_half(self._asked_for, self.tools.job_text) if name == "task" else frozenset()
                 self._handoff_turn, self._handoff_spoke, self._handoff_said = True, False, ""
                 self._screen_steps = self._job_steps if name == "screen_job" else None
             return
@@ -2306,7 +2366,11 @@ class LiveSession:
         if "needs_confirmation" in result or result.get("waiting") or result.get("status") == "asking":
             return  # a question, not an outcome
         ok = result.get("ok", "error" not in result) is not False
+        if not ok and self._job_at_work() and result.get("error") == self.tools._busy_error():
+            return  # refused because the job does it: nothing was tried, and the job still runs
         skill = str(result.get("skill") or "")
+        if result.get("running"):
+            self._step_line_n, self._step_about = self._line_n, f"{self._asked_for} {self._job_request}"
         if result.get("running"):
             state = done_claim.RUNNING
         elif not ok:
@@ -2327,6 +2391,9 @@ class LiveSession:
         if name == "confirm":
             self._confirmed_unproven = False
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
+        if state != done_claim.RUNNING and not self._job_at_work():
+            self._handoff_turn = self._handoff_spoke = False  # the step is over: what is said now is how it ended
+        self._step_beside = not state and self._line_n != self._job_line_n
         self._claim_what = str(result.get("count_check") if state == done_claim.SHORT else
                                result.get("error") or result.get("summary") or result.get("note") or "")[:300]
         if state == done_claim.UNSEEN and self.tools.act_left() == hand_over.PLAIN:
@@ -2377,7 +2444,42 @@ class LiveSession:
     def _gate_on(self) -> bool:
         return bool(getattr(self.d.settings, "live_done_gate", True))
 
+    def _turn_opens(self, now: float) -> None:
+        if not self._model_turn_open:
+            self._say_from, self._say_words, self._ask_let_go = now, "", 0
+        self._model_turn_open = True
+
+    def _job_at_work(self) -> bool:
+        """A job or a screen job runs, and how it ended is not known yet."""
+        t = self.tools
+        return bool(t.job_running and t.job is not self._job_told or t.screen_running and t.screen is not self._job_told)
+
+    def _know_work(self) -> None:
+        """Hold the done gate to what runs now: a step or a check that went well meanwhile does not make the job done (31 Dec
+        2026: "I've translated it", 7 s before the job ended), and nothing is "still running" once it is over."""
+        if self._step_beside and not self._claim_state:
+            return  # "I've added milk to the list", asked for and done while the job runs
+        if self._claim_state in ("", done_claim.UNSEEN) and self._claim_look is None and self._job_at_work():
+            self._claim_state, self._claim_what, self._claim_fixed = done_claim.RUNNING, JOB_WORKING, False
+        elif self._claim_state == done_claim.RUNNING and (
+                self._claim_what == JOB_WORKING and not self._job_at_work()
+                or self._claim_what == STEP_WORKING and self._claim_step.done()):
+            self._claim_state, self._claim_what, self._claim_said = "", "", ""
+
+    def _says_finished(self, text: str, *, ended: bool) -> bool:
+        """These words say that the job or the step still running is finished. Once the user has gone on to something else,
+        only Voxling saying that it did that work itself does ("It was finished in 1889" answers them)."""
+        about, line_n, other = ((self._job_about, self._job_line_n, self._job_other) if self._claim_what == JOB_WORKING else
+                                (self._step_about, self._step_line_n, frozenset()))
+        return done_claim.claims_finished(text, ended=ended, about=about, beside=self._line_n != line_n, other=other)
+
+    def _handoff_waits(self) -> bool:
+        """The sentence that hands a job over is heard at once ("I'm on it."), but not one that may say it is done."""
+        return (self._handoff_turn and self._claim_state == done_claim.RUNNING and not self._claim_fixed and self._gate_on()
+                and (done_claim.may_finish(self._claim_said) if self._claim_said.strip() else not self._words_late))
+
     def _claim_guarded(self) -> bool:
+        self._know_work()
         return (bool(self._claim_state) and self._claim_state != done_claim.OFFER and not self._claim_fixed
                 and not self._handoff_turn and self._gate_on())
 
@@ -2388,7 +2490,7 @@ class LiveSession:
             self._hold.append(pcm)
             self._hold_at = now if self._hold_at is None else self._hold_at
             return True
-        if not self._claim_guarded() and not self._language_unsure():
+        if not (self._claim_guarded() or self._language_unsure() or self._handoff_waits() or self._ask_waits()):
             if self._hold:
                 self._release_hold(now)
             return False
@@ -2401,7 +2503,14 @@ class LiveSession:
                 self._words_late = True  # audio with no words at all: nothing to judge it by
                 self._release_hold(now)
             # Words that look wrong are never let go by the clock: more of them, or the end of the turn, decide.
+        elif waited >= WORDS_WAIT_S and self._handoff_waits() and not self._claim_said.strip():
+            self._words_late = True
+            self._release_hold(now)
         elif waited >= HOLD_MAX_S:
+            if self._claim_state == done_claim.RUNNING:
+                self._watch_claim(ended=True)  # "It's ready" with nothing after it for so long is a claim
+                if self._claim_muted:
+                    return True
             self.holds_blind += 1
             self._release_hold(now)
         return True
@@ -2421,6 +2530,7 @@ class LiveSession:
     def _watch_claim(self, *, ended: bool = False) -> None:
         """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
         correct it once, at once (like the language-drift catch)."""
+        self._know_work()
         if self._claim_state == done_claim.OFFER:
             self._watch_offer()
             return
@@ -2431,7 +2541,9 @@ class LiveSession:
             return
         if self._claim_fixed or not self._claim_state or not (
                 done_claim.claims_all(self._claim_said, self._claim_what, ended=ended)
-                if self._claim_state == done_claim.PARTIAL else done_claim.claims_done(self._claim_said)):
+                if self._claim_state == done_claim.PARTIAL else
+                self._says_finished(self._claim_said, ended=ended)
+                if self._claim_state == done_claim.RUNNING else done_claim.claims_done(self._claim_said)):
             return
         self._claim_fixed = self._drift_fixed = True  # one correction a turn: this one ends with the language to keep
         if self._timing is not None:
@@ -2543,6 +2655,7 @@ class LiveSession:
         note = " ".join(str(note or "").split())
         self._claim_state, self._claim_said, self._claim_fixed = "" if done else done_claim.FAILED, "", False
         self._claim_what = "" if done else note[:300]
+        self._job_told = self.tools.screen
         self._handoff_turn = self._handoff_spoke = False  # the report is a turn of its own
         steps = self._screen_steps if self._screen_steps is not None else self._job_steps
         self._screen_steps = None
@@ -2567,6 +2680,7 @@ class LiveSession:
         if keep.letters(self._drift_said) >= keep.DRIFT_LETTERS and not self._drift_fixed:
             self._drift_notes, self._drift_renewed, self._drift_told = 0, False, False  # it was right, and was heard
         self._drift_said, self._drift_fixed, self._drift_muted, self._words_late = "", False, False, False
+        self._words_over = False
 
     def _note_said(self, line: str) -> None:
         """A line Voxling said, and the user heard: the model hears the voice itself, so its answer settles which
@@ -2808,7 +2922,7 @@ class LiveSession:
 
     def _finish_sentences(self) -> None:
         """Caption the finished sentences of the model's line as final; keep the unfinished rest."""
-        if self._drift_muted:
+        if self._drift_muted or self._claim_muted:
             return
         self._allow_spoken()
         self.spoken.end_sentences()
@@ -2840,6 +2954,10 @@ class LiveSession:
             log.info("live: a turn in the wrong language was cut off (%d chars)", len(line))
             self._history.record("say", "(cut off: it was in the wrong language)")
             return
+        if line and self._ask_cut:
+            log.info("live: a turn that asked for an answer already given was cut off (%d chars)", len(line))
+            self._history.record("say", "(cut off: it asked for an answer the user had given)")
+            return
         if line and self._claim_muted:
             log.info("live: a turn that claimed done before anything verified it was not played (%d chars)", len(line))
             self._history.record("say", "(not played: it claimed done before Voxling verified it)")
@@ -2856,7 +2974,7 @@ class LiveSession:
         sentences that claim nothing are shown."""
         if self.spoken.held_back and not (self._claim_look is not None or self._claim_muted or self._drift_muted
                                           or self._language_unsure()):
-            self.spoken.allow(whole_sentences=self._claim_guarded())
+            self.spoken.allow(whole_sentences=self._claim_guarded() or self._handoff_waits() or self._ask_waits())
 
     def _show_spoken(self, line: int, text: str, spoken: int, final: bool) -> None:
         if self._voice_caption is not None:
@@ -3002,6 +3120,7 @@ class LiveSession:
                     more = {"quiet": bool(self._job_said.strip()), "will_continue": True}
                 to = self.overheard.answers(ev.call_id, last=not more.get("will_continue"))
                 tagged = self._tag_language(result)
+                self._end_cut()  # what is said to this result is heard
                 if to is None:
                     self.overheard.tell(withdrawn_note(ev.name, tagged), ev, tagged)
                 else:
@@ -3171,13 +3290,15 @@ class LiveSession:
             self._asked_for = heard[-1].text if heard and self._job_request in heard[-1].text else self._job_request
             self.tools.new_request()
         self._owed = self._drift_note = ""
+        self._answered = None
         self._drift_notes, self._drift_renewed, self._drift_told, self._drift_due = 0, False, False, None
         self._claim_state, self._claim_said, self._claim_fixed = "", "", False
+        self._step_beside = False
         self.final.new_request()
         self._offer_fixes = 0
         if self._worker_running() or self.tools.screen_running:  # they asked something else while a job runs: not done yet
             self._claim_state = done_claim.RUNNING
-            self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
+            self._claim_what = JOB_WORKING
         elif self._choosing():
             self._expect_offer()  # from their words on: a pick can be announced before any tool call
         self._job_gave_up_checked = False
@@ -3419,7 +3540,9 @@ class LiveSession:
                     pass
         if woke != self._woke or not self._running or self._stopping or self.halted:
             return  # it woke up and says it itself, or the user went on
-        if text and self._claim_guarded() and done_claim.claims_done(text):
+        if text and self._claim_guarded() and (
+                self._says_finished(text, ended=True) if self._claim_state == done_claim.RUNNING
+                else done_claim.claims_done(text)):
             text = ""  # what nothing verified is not called done in writing either
         self._awaiting = False
         self._last_activity = self.clock()
@@ -3496,6 +3619,124 @@ class LiveSession:
         if self._history.outcome == "waiting":
             self.record_outcome("done" if approved else "interrupted")
         self._timing_mark(touch=True)
+
+    # ------------------------------------------------------------------ no second request for an answer that was given
+
+    def question_answered(self, pc: Any, approved: bool) -> None:
+        """The user answered ``pc``: what still asks them for it stops now (the speaker, the rest of that turn and its
+        caption), nothing that asks for it starts any more, and the model is told. On 31 Dec 2026 the voice asked the user
+        for some six seconds to confirm on a card whose Yes they had pressed, while the event was being saved."""
+        how = str(getattr(pc, "how", "") or "")
+        if not self._running or self._stopping or how not in ("click", "voice", "model", "changed"):
+            return
+        now = self.clock()
+        self._answered, self._answered_until, self._answered_told = pc, now + ASKED_AGAIN_S, False
+        said = self._say_words
+        asks = asks_yes.asks_yes(said, str(pc.what), ended=True)
+        gone_on = how == "click" and self._line_at is not None and self._line_at > pc.raised_at
+        self._step_line_n, self._step_about = -1 if gone_on else self._line_n, str(pc.what)
+        if how == "click" and not asks:
+            # A turn that began since the question went up asks it, though its words have not said so yet; but not once
+            # the user has said something meanwhile, which it may be answering.
+            asks = (self._say_from > pc.raised_at and not gone_on
+                    or bool(getattr(pc, "mute", False)) and self._model_turn_open)
+        if asks and (self._model_turn_open or self._hold or self._speaker_has_audio()):
+            self._cut_ask()
+        if how == "click":
+            self._spawn(self._tell_answered(pc, approved))
+
+    def _cut_ask(self) -> None:
+        """The words that ask for an answer the user has given are not heard any further, nor shown."""
+        log.info("live: the question was answered; the words that still ask for it were cut off")
+        self._hold, self._hold_at, self._hold_text = [], None, ""
+        self.d.speaker.flush()
+        if self._model_turn_open:
+            self._drop_audio = self._claim_muted = self._ask_cut = self._turn_cut = True
+        self.spoken.finish(cut=True)
+        self._clear_caption()
+        self._update_state()
+
+    def _end_cut(self) -> None:
+        """The words that were cut off, a request for a yes already given or a "done" that is not so, are over: a step begins
+        or its result goes out. What the model says next is heard and shown, and judged anew."""
+        if not self._claim_muted:
+            return
+        self._finish_out()
+        self._claim_muted = self._ask_cut = self._claim_fixed = False
+        self._say_words = self._claim_said = ""
+        self._ask_let_go = 0
+        if not self._drift_muted:  # else it was in the wrong language as well, which has an end of its own
+            self._drop_audio = self._turn_cut = self._drift_fixed = False
+            self._drift_said = ""
+
+    def _turn_lost(self) -> None:
+        """The connection dropped in the middle of a turn: it never ends, and what comes next is a new one."""
+        self._hold, self._hold_at, self._hold_text = [], None, ""
+        self._finish_out()
+        self._out_line = self._say_words = self._claim_said = self._drift_said = ""
+        self._claim_muted = self._drift_muted = self._ask_cut = self._turn_cut = self._drop_audio = False
+        self._claim_fixed = self._drift_fixed = self._words_late = self._words_over = False
+        self._ask_let_go = 0
+        if self._handoff_spoke:
+            self._handoff_turn = self._handoff_spoke = False
+
+    def _clear_caption(self) -> None:
+        self._out_shown = ""
+        self.d.events.caption("voxling", "", True)
+        if self._voice_caption is not None:
+            self._voice_caption(-1, "", 0, False)
+
+    def _ask_open(self) -> bool:
+        """Words that ask for the answer just given may still come: its step runs, and no other question waits."""
+        return (self._answered is not None and self._answered.outcome is None and self._asked() is None
+                and self.clock() < self._answered_until and not self._claim_muted)
+
+    def _ask_waits(self) -> bool:
+        """The voice waits for the rest of its sentence, for ``ASK_HOLD_S`` of it at most: it may ask for what was answered."""
+        if not self._ask_open() or self._words_over:
+            return False
+        if not self._say_words.strip():
+            return not self._words_late
+        sentence = asks_yes.unfinished(self._say_words)
+        if not sentence or asks_yes.may_ask(self._say_words):
+            return bool(sentence)
+        if sentence != self._ask_let_go and sum(map(len, self._hold)) / 2 / OUTPUT_RATE >= ASK_HOLD_S:
+            self._ask_let_go = sentence
+        return sentence != self._ask_let_go
+
+    def _watch_asked_again(self) -> None:
+        """The model asks for the answer it was given: made before it knew, or all the same."""
+        if not self._ask_open() or self._drift_muted or not asks_yes.asks_yes(
+                self._say_words, str(self._answered.what), ended=self._words_over):
+            return
+        pc = self._answered
+        self._cut_ask()
+        if not self._answered_told:
+            self._spawn(self._tell_answered(pc, bool(pc.decision.result()), at_once=True))
+
+    async def _tell_answered(self, pc: Any, approved: bool, *, at_once: bool = False) -> None:
+        """Tell the model that the user has answered, unless the step's end says so by itself in a moment, or a call of
+        the model's own waits for it. (After a spoken answer it is told only when it asks again: it heard the user, and a
+        note then would cut off its reply and withdraw the call it makes, as on 21 Dec 2026.)"""
+        if not at_once:
+            await asyncio.sleep(self.answer_note_s)
+        until = time.monotonic() + ASK_TURN_S
+        while self._running and (self._tool_tasks_running() or at_once and self._ask_cut and time.monotonic() < until):
+            await asyncio.sleep(0.02)  # a note while a call is open, or just before one, can make the service withdraw it
+        if (not self._running or self._stopping or self.halted or self._answered_told or self._answered is not pc
+                or pc.outcome is not None or pc.model_waiting):
+            return
+        self._answered_told = True
+        step = pc.continuation
+        if approved and step is not None and not step.done() and not self._job_at_work():
+            self._claim_state, self._claim_said, self._claim_fixed = done_claim.RUNNING, "", False
+            self._claim_what, self._claim_step = STEP_WORKING, step
+            self._handoff_turn, self._handoff_spoke, self._handoff_said = True, False, ""
+        if approved and self.tools.starts_with_a_note(pc):
+            return  # an install: its own note goes out at once ("Installing it now, this can take a minute")
+        how = {"click": " on the screen", "voice": " aloud"}.get(pc.how, "")
+        what = " ".join(str(pc.what).split()).rstrip(".?!")
+        self.note(ANSWERED_NOTE[approved].format(how=how, what=what))
 
     def step_over(self, end: silent.StepEnd, *, noted: bool) -> None:
         """A step ended that the user allowed or refused: they are owed how. The voice tells it, from a note that goes out
@@ -3663,7 +3904,7 @@ class LiveSession:
             self._hush_turn = True
             log.info("live: the model speaks although %s: not heard", self._hush)
             self.overheard.forget_reply()
-        self._model_turn_open = True
+        self._turn_opens(now)
         self._progress += 1
         self._last_out_at = now
         self._reply_since, self._awaiting = None, False
@@ -4405,6 +4646,7 @@ class LiveSession:
         except asyncio.CancelledError:  # answered on the card, or the conversation ends: the rest is not said
             if self._speaker_has_audio():
                 self._stop_voice("the question was answered")
+            self._clear_caption()
             raise
         if not whole:
             return "part"
