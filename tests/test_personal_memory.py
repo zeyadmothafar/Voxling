@@ -246,7 +246,7 @@ def test_a_past_request_comes_with_its_own_answer_only(profile):
     coin = memory.past("bitcoin")[0]
     assert coin.asked == COIN and "Nobody can know" in coin.answered
     for line in memory.recall("bitcoin price") + memory.recall("planet news"):
-        assert not ("Planet" in line and "2027" in line), line
+        assert not ("Planet" in line and "2027" in line.split(": ", 1)[-1]), line  # past the line's own date
     assert "the user asked" in memory.recall("bitcoin")[0] and "Voxling answered" in memory.recall("bitcoin")[0]
 
 

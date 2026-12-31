@@ -539,8 +539,9 @@ def test_the_card_shows_dollars_for_an_own_key_and_opens_the_window(ui, sample, 
     assert shown[1] is shown[0], "one spending window"
 
 
-def test_the_card_shows_the_plan_for_a_subscriber(ui, sample):
+def test_the_card_shows_the_plan_for_a_subscriber(ui, sample, monkeypatch):
     spending.use_ledger(spending.Ledger(sample.folder, clock=lambda: NOW))
+    monkeypatch.setattr(R.time, "time", lambda: NOW)  # the page asks for "this month" by the clock: the sample's month
     ctx, sub = ui.make(subscriber=True, st=status())
     sub.refresh(ctx.secrets, wait=True)
     win, page = _settings(ui, ctx)
