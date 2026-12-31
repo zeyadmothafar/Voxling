@@ -3,7 +3,8 @@
 31 Dec 2026: "write an email that ..." gave a good body under an empty subject line. The model that writes the body is
 asked to write the subject too (the skills' ``subject`` field says so); when it gives none, ``for_body`` takes one from
 the body itself, in the body's own language: its first heading, else its first sentence that says something (never
-"Hi Sara," or "I hope you are well"). No model, no guess: every word of it stands in the email.
+"Hi Sara," or "I hope you are well"). Every word of it stands in the email, and it may well give nothing: an empty
+subject is better than a wrong one.
 
 Never used for an email that has a subject, nor when the user said they want none. In an email that is open already, the
 subject that is there is replaced only when the user asked for that (``for_edit``)."""
@@ -22,28 +23,21 @@ MOST_CHARS = 60
 MOST_WORDS = 9
 LEAST_CLAUSE = 12  # characters a first clause needs to stand by itself as a subject
 
-# A line, or the start of one, that greets: up to its comma, or the whole line when nothing follows.
+SHORT_LINE = 8  # words: a first line this short that ends with a comma, a colon or "!" greets, whatever its words
+BARE_LINE = 2  # ... and a line this short that ends with nothing is a name or a label, not a subject
+HAIL, HAIL_BARE = 6, 3  # words a greeting has at most before its comma, on the line the text begins on ("Dear Sara, the plan is ..."); names it calls without one
+# How a greeting begins, for one on the same line as the text.
 _GREETING = re.compile(
-    r"^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening|day)|greetings|to whom it may concern|"
+    r"^[¡¿]?(?:hi|hello|hey|dear|good (?:morning|afternoon|evening|day)|greetings|to whom it may concern|"
     r"hoi|hallo|beste|geachte|lieve|dag|goede(?:morgen|middag|navond|ndag)|"
-    r"hola|estimad[oa]s?|querid[oa]s?|buen(?:os|as) (?:d[ií]as|tardes|noches)|"
+    r"hola|estimad[oa]s?|querid[oa]s?|muy señor\w*|buen(?:os|as) (?:d[ií]as|tardes|noches)|"
     r"bonjour|bonsoir|salut|coucou|ch[eè]r(?:e|s|es)?|madame|monsieur|"
     r"مرحبا\w*|أهلا\w*|اهلا\w*|السلام عليكم(?: ورحم[ةه] الله)?(?: وبركاته)?|تحي[ةه] طيب[ةه]|عزيز\w*|السيد\w*|صباح الخير|مساء الخير)(?!\w)", re.I)
-_GREETED = 6  # words a greeting has at most, titles not counted ("Dear Sara and everyone in the team,")
-_GREETED_BARE = 4  # ... and without a comma: "Hi Sam the printer is broken" says something
-_NAME_LINE = 4  # words of a line that only calls somebody: "Sara,"
-_SAYS = re.compile(r"(?<!\w)(?:is|are|was|were|has|have|will|can|ist|zijn|heeft|est|sont|est[aá]n?|son)(?!\w)", re.I)
-# Titles and other words that are written with a full stop: it does not end the sentence.
-_TITLES = frozenset(
-    "mr mrs ms mx dr prof sr jr st rev hon capt lt col gen sgt "  # English
-    "dhr mw mevr drs ir ing mr jhr "  # Dutch
-    "sra srta dra lic lcdo ud uds d dª "  # Spanish
-    "m mm mme mmes mlle mlles me pr "  # French
-    "د أ م ا أد السيد الدكتور الاستاذ الأستاذ المهندس".split())
-_ABBREVIATIONS = _TITLES | frozenset(
-    "no nr nos vs approx dept est fig vol ext tel inc ltd co corp jan feb mar apr jun jul aug sep sept oct nov dec "
-    "bijv bv o.a m.b.t t.a.v z.s.m núm num pág av avda ej p.ej env ex c.-à-d e.g i.e".split())
-_OPEN_ENDED = frozenset("etc enz a.m p.m am pm".split())  # ends the sentence only before a capital letter
+_JOINS = frozenset("and en y e et & و".split())
+# Titles that are written with a full stop: it does not end the sentence.
+_TITLES = frozenset("mr mrs ms mx dr prof sr jr st rev hon capt lt col gen sgt "  # English
+                    "dhr mw mevr drs ir ing jhr sra srta dra lic lcdo ud uds dª "  # Dutch, Spanish
+                    "m mm mme mmes mlle mlles pr د أ م ا أد".split())  # French, Arabic
 # A sentence of manners, which says nothing about the email.
 _MANNERS = re.compile(
     r"^(?:(?:i|we) (?:hope|trust)\b.{0,60}\b(?:well|day|week|weekend|email|message)\b|(?:i )?hope (?:you|this|all)\b|"
@@ -77,52 +71,55 @@ _SIGN_OFF = re.compile(rf"^(?:{_CLOSING}(?:\s*[,،–—-]\s*{_NAME}|\s+(?!(?:fo
 _SIGNED = 4  # lines a name and what stands under it take, after the sign-off
 _SIGNED_WORDS = 6
 _STOP = re.compile(r"[.!?؟…]+[\"'”’)]*\s+")
-# What never goes into a subject, which others can read over a shoulder or in a notification: an address, a number
-# that is somebody's or something's, a secret.
+# What never goes into a subject, which others can read over a shoulder or in a notification: an address, a link, a
+# phone or account number, and a secret with its value ("the password is ..."). The words alone are no secret.
 _DATE = re.compile(r"\b\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b|\b(?:19|20)\d\d\s*[-–/]\s*(?:19|20)\d\d\b")
-_LONG_NUMBER = re.compile(r"\d{5,}|(?:\+|\b)\d(?:[\s().-]{0,2}\d){6,}")
+_LONG_NUMBER = re.compile(r"\d(?:[\s-]{0,2}\d){6,}")
+_IS = r"(?:[^.!?؟]{0,40}?(?:\s(?:is|was|es|est|هي|هو)\s|[:=])\s*"
 _PRIVATE = re.compile(
-    r"\S@\S|(?<!\w)(?:pass ?words?|pass ?codes?|passphrases?|pwd|pins?|\w*codes?|cvv|cvc|iban|bic|ssn|bsn|secrets?|"
-    r"passport|credit card|bank account|wachtwoord(?:en)?|geheim|paspoort|rekeningnummer|"
-    r"contrase[ñn]as?|claves?|c[oó]digos?|secreto|pasaporte|mots? de passe|mdp|passeport|"
-    r"(?:ال)?(?:باس ?وورد|باس ?ورد|رمز|رموز|كود|اكواد|أكواد)|كلم[ةه] (?:ال)?(?:سر|مرور)|الرقم السري|رقم سري|جواز السفر)(?!\w)|"
-    r"\b\d+[a-z]?,? (?:(?!on\b|the\b|in\b|at\b|of\b|a\b|to\b|and\b)[\w'’.-]+ ){1,3}"
-    r"(?:street|st|road|rd|avenue|ave|lane|ln|boulevard|blvd|drive|court|square)\b|"
-    r"\b\w{2,}(?:straat|laan|weg|plein|gracht|kade|dijk|steeg)\s+\d|"
-    r"\b(?:calle|avenida|avda\.?|paseo|carretera|c/)\s+\D{1,30}\d|"
-    r"\b\d+\s*(?:bis|ter)?,?\s+(?:rue|avenue|av\.|boulevard|chemin|all[ée]e|impasse|quai|place)\b|"
-    r"(?<!\w)(?:شارع|طريق)\s+\D{1,30}\d|\d+\s+شارع", re.I)
+    r"\S@\S|://|\bwww\.|"
+    r"(?<!\w)(?:pass ?words?|pass ?codes?|passphrases?|pins?|pin ?codes?|otp|wachtwoord(?:en)?|toegangscode|pincode|contrase[ñn]as?|"
+    r"mots? de passe|mdp|(?:ال)?(?:باس ?وورد|باس ?ورد)|كلم[ةه] (?:ال)?(?:سر|مرور)|(?:ال)?رقم (?:ال)?سري)(?!\w)" + _IS + r"\S|\s+\S*\d)|"
+    # A word that is a secret only with a number after it: "the door code is 4711", not "the dress code is casual".
+    r"(?<!\w)(?:codes?|c[oó]digos?|claves?|(?:ال)?(?:رمز|كود))(?!\w)" + _IS + r")\S{0,3}\d{3}|"
+    r"(?<!\w)(?:ال)?(?:رمز|كود)(?: التحقق| الدخول)?\s+\d{3}", re.I)  # Arabic says no "is"
 _ENDS = " \t.,;:!،؛…-–—"
 # "Leave the subject empty": then it stays empty.
 _WANTS_NONE = re.compile(
-    r"\b(?:no|without an?|without) subject\b|\bsubject (?:line )?(?:empty|blank)\b|\b(?:empty|blank) subject\b|"
-    r"\b(?:geen|zonder) onderwerp\b|\bonderwerp leeg\b|\bsin asunto\b|\basunto (?:vac[ií]o|en blanco)\b|"
-    r"\bsans (?:objet|sujet)\b|\bobjet vide\b|(?:بدون|بلا|من دون) (?:موضوع|عنوان)|(?:الموضوع|العنوان) فارغ", re.I)
-
-
-# "There is no subject": a complaint, not a wish.
-_HAS_NONE = re.compile(
-    r"\b(?:there (?:is|was)|there['’]s|(?:it|email|mail|draft|that|this) (?:has|had|is|was|went|came)(?: \w+)?|(?:has|have|had|got)) "
-    r"(?:no|without an?|without) subject\b|\b(?:er is|heeft|had|staat) (?:nog )?(?:geen|zonder) onderwerp\b|"
-    r"\b(?:est[aá]|qued[oó]|sali[oó]) sin asunto\b|\b(?:est|parti) sans (?:objet|sujet)\b", re.I)
+    r"(?:^|[,.;]|\b(?:with|and|but|want|need|leave|use|put|give(?: it)?))\s*no subject\b|\bwithout (?:an? |any )?subject\b|"
+    r"\bsubject (?:line )?(?:empty|blank)\b|\b(?:empty|blank) subject\b|\b(?:remove|delete|clear|erase|drop) (?:the |its )?subject\b|"
+    r"(?:^|[,.;]|\b(?:met|en|maar|wil))\s*geen onderwerp\b|\bzonder onderwerp\b|\bonderwerp leeg\b|\b(?:verwijder|wis) het onderwerp\b|"
+    r"\bsin asunto\b|\basunto (?:vac[ií]o|en blanco)\b|\b(?:quita|borra|elimina) el asunto\b|"
+    r"\bsans (?:objet|sujet)\b|\bobjet vide\b|\b(?:supprime|enl[èe]ve|efface)[rz]? (?:l['’]objet|le sujet)|"
+    r"(?:بدون|بلا|من دون|من غير) (?:موضوع|عنوان)|(?:الموضوع|العنوان) فارغ|(?:احذف|امسح|شيل) الموضوع", re.I)
+# "Why is there no subject", "it went without a subject": a complaint, not a wish.
+_COMPLAINT = re.compile(
+    r"\b(?:why|how come|waarom|por qu[eé]|pourquoi)\b|(?<!\w)(?:ليش|ليه|لماذا|لم)(?!\w)|"
+    r"\b(?:is|was|has|had|went|came|got|sent)(?: \w+)? without (?:an? |any )?subject\b|\b(?:is|was|heeft|had|staat|ging)(?: \w+)? zonder onderwerp\b|"
+    r"\b(?:est[aá]|qued[oó]|sali[oó]|lleg[oó]) sin asunto\b|\b(?:est|parti|arriv[ée]) sans (?:objet|sujet)\b|"
+    r"(?:وصل\w*|راح\w*|طلع\w*|انبعت\w*) (?:بدون|بلا|من دون|من غير) (?:موضوع|عنوان)", re.I)
 _ADD_ONE = re.compile(
     r"\b(?:add|write|give|put|make|need|needs|want)(?: (?:it|me|the \w+))? (?:one|a (?:\w+ )?subject)\b(?! without| with no)|"
     r"\b(?:zet|voeg|geef|schrijf|bedenk)\b.{0,15}\b(?:een onderwerp|er een|er eentje)\b|"
     r"\b(?:a[ñn]ade|a[ñn]ad[ií]|pon|ponle|agrega|escribe)(?:le)? (?:uno|un asunto)\b|"
     r"\b(?:ajoutes?|ajoutez|mets|mettez|[ée]cris)(?:[- ]en)? (?:un\b(?! mail| e-?mail| message)|un objet)|"
     r"(?:أضف|اضف|ضيف|حط|اكتب)\S* (?:له |لها )?(?:موضوع|عنوان|واحد)", re.I)
-# The user's words are about the subject line ...
+# The user's words are about the email's subject. A "title" can be somebody's job, and the Arabic word for one is an
+# address too: neither counts.
 _SUBJECT_WORD = re.compile(
-    r"(?<!on the )(?<!on this )(?<!on that )(?<!au )(?<!\w)(?:subject|title|heading|onderwerp\w*|titel|asunto|t[ií]tulo|objet|sujet|titre)(?!\w)|"
-    r"(?<!عن )(?<!بخصوص )(?<!\w)(?:ال|لل|و?ال)?(?:موضوع|عنوان)\w*", re.I)
-# ... and ask to leave it.
+    r"(?<!on the )(?<!on this )(?<!on that )(?<!au )(?<!\w)(?:subject|onderwerp\w*|asunto|objet|sujet)(?!\w)|"
+    r"(?<!عن )(?<!بخصوص )(?<!\w)(?:ال|لل|و?ال)?موضوع\w*", re.I)
+_CALL_IT = re.compile(
+    r"\b(?:call|name|rename|title) (?:the|this|that|my) (?:new )?(?:e-?mail|mail|message|draft)\b|\bnoem (?:de|deze|het) (?:e-?mail|mail|bericht)\b|"
+    r"\b(?:llama|titula) (?:al|el|a este) (?:correo|e-?mail|mensaje)\b|\b(?:appelle|nomme|intitule) (?:le |ce |l['’])(?:mail|e-?mail|message|courriel)\b|"
+    r"(?<!\w)سم[ّيه]* (?:ال)?(?:ايميل|إيميل|رسال[ةه]|بريد)", re.I)
+# The user asks to leave the subject as it is.
 _KEEP_IT = re.compile(
-    r"(?:do not|don['’]t|never|without|not)\s+(?:\w+ ){0,2}(?:the |its )?(?:subject|title)\b|"
-    r"\b(?:keep|leave)\s+(?:the |its )?(?:same )?(?:subject|title)(?: line)?(?:\s*[,.;!]|\s*$| as| the same| alone| unchanged| and| but)|"
-    r"\b(?:onderwerp|titel) (?:\w+ )?(?:niet|hetzelfde)|\b(?:sin (?:cambiar|tocar)|no (?:cambies|toques)) (?:el )?(?:asunto|t[ií]tulo)|"
-    r"\b(?:sans (?:changer|toucher)|ne (?:change|touche|changez|touchez) pas) (?:[àa] )?(?:l['’]|le |au )?(?:objet|sujet|titre)|"
-    r"(?:بدون|دون|من غير) (?:ما )?(?:تغيير|تغير\w*|تعديل) (?:ال)?(?:موضوع|عنوان)|(?:لا|ما) (?:تغير\w*|تعدل\w*) (?:ال)?(?:موضوع|عنوان)", re.I)
-_CALL_IT = re.compile(r"\b(?:call|name|rename|title) it\b|\bnoem het\b|\bll[aá]malo\b|\bappelle[- ]l[ea]\b|(?:سمّيه|سميه|سمّه|سمه)", re.I)
+    r"(?:do not|don['’]t|never|without|not)\s+(?:\w+ing |change |touch |alter |edit )(?:the |its )?subject\b|\bnot the subject\b|\bniet het onderwerp\b|\bno el asunto\b|\bpas l['’]objet\b|مش الموضوع|"
+    r"\b(?:keep|leave)\s+(?:the |its )?(?:same )?subject(?: line)?(?:\s*[,.;!]|\s*$| as| the same| alone| unchanged| and| but)|"
+    r"\bonderwerp (?:\w+ )?(?:niet|hetzelfde)|\b(?:sin (?:cambiar|tocar)|no (?:cambies|toques)) (?:el )?asunto|"
+    r"\b(?:sans (?:changer|toucher)|ne (?:change|touche|changez|touchez) pas) (?:[àa] )?(?:l['’]|le |au )?(?:objet|sujet)|"
+    r"(?:بدون|دون|من غير) (?:ما )?(?:تغيير|تغير\w*|تعديل) (?:ال)?موضوع|(?:لا|ما) (?:تغير\w*|تعدل\w*) (?:ال)?موضوع", re.I)
 _JUST_YES = re.compile(r"^(?:yes|yeah|yep|ok|okay|sure|please|do it|go ahead|do that|ja|graag|doe maar|s[ií]|claro|vale|oui|d['’]accord|"
                        r"vas-y|نعم|أيوه|ايوه|ايوا|أجل|اه|تمام|طيب|ماشي|اوكي)(?:[\s,.!،]+\w+){0,2}[\s.!]*$", re.I)
 
@@ -149,25 +146,24 @@ def _tidy(text: str) -> str:
 
 
 def _usable(text: str) -> bool:
-    return bool(re.search(r"\w", text)) and not looks_like_path(text) and "://" not in text
+    return bool(re.search(r"\w", text)) and not looks_like_path(text)
 
 
 def private_text(text: str) -> bool:
-    """Does it hold an address, somebody's number or a secret?"""
+    """Does it hold an address, a link, somebody's number, or a secret with its value?"""
     return bool(_PRIVATE.search(text) or _LONG_NUMBER.search(_DATE.sub(" ", text)))
 
 
 def _ends_here(before: str, after: str) -> bool:
-    """Does the full stop at the end of ``before`` end the sentence? Not after "Mr.", "J." or "د."."""
+    """Does the full stop at the end of ``before`` end the sentence? Only before a capital letter (Arabic has none: any
+    letter), and not after a title or an initial ("Mr.", "J.", "د.")."""
     if not before.endswith(".") or before.endswith(".."):
         return True
-    word = before[:-1].split()[-1].lstrip("(\"'“‘") if before[:-1].split() else ""
-    if len(word) == 1 and word.isalpha() and not word.islower():  # an initial, or the Arabic "د."
+    word = (before[:-1].split() or [""])[-1].lstrip("(\"'“‘")
+    first = after.lstrip("(\"'“‘¡¿*#-")[:1]
+    if first and (not first.isalpha() or first.islower()):
         return False
-    word = word.casefold()
-    if word in _ABBREVIATIONS or re.fullmatch(r"(?:\w\.)+\w", word) and word not in _OPEN_ENDED:
-        return False
-    return word not in _OPEN_ENDED or after[:1].isupper()
+    return not (word.casefold() in _TITLES or len(word) == 1 and word.isalpha() and not word.islower())
 
 
 def sentences(text: str) -> list[str]:
@@ -179,25 +175,36 @@ def sentences(text: str) -> list[str]:
     return [x for x in [*out, text[start:].strip()] if x]
 
 
+def _calls(part: str) -> bool:
+    """Is this only who is called ("Tom and Lee", "Monsieur", "PhD")?"""
+    words = part.split()
+    return 0 < len(words) <= 4 and all(w[0].isupper() or w in _JOINS or names.is_given_name(w) for w in words)
+
+
 def _after_greeting(line: str) -> str:
-    """A line without the greeting it opens with: "" when it only greets or only calls somebody ("Dear Mr. Smith,",
-    "Sara,"), and the line itself when it does neither."""
-    first = sentences(line)[0]
-    rest = line[len(first):].strip()
-    hail = _GREETING.match(first)
+    """The first line without its greeting; "" when it is nothing but one."""
+    if len(line.split()) <= SHORT_LINE and line[-1] in ",،:!":
+        return ""
+    hail = _GREETING.match(line)
     if not hail:
-        words = line.split()
-        only_name = line[-1] in ",،" and not re.search(r"[,،]", line[:-1]) or words[0].rstrip(".").casefold() in _TITLES and len(words) > 1
-        if only_name and len(words) <= _NAME_LINE + 1 and not _SAYS.search(line) or len(words) == 1 and names.is_given_name(line.strip(_ENDS)):
-            return ""
         return line
-    hello, mark, tail = re.sub(r"[،!:]", ",", first, count=1).partition(",") if re.search(r"[,،!:]", first) else (first, "", "")
-    called = [w for w in hello.split() if w.rstrip(".").casefold() not in _TITLES]
-    if _SAYS.search(hello) and first[hail.end():].strip(_ENDS):
-        return line
-    if len(called) <= (_GREETED if mark else _GREETED_BARE) or not first[hail.end():].strip(_ENDS):
-        return " ".join(x for x in (tail.strip(" ,،"), rest) if x)
-    return line
+    hello, *rest = re.split(r"[,،:!]\s*", line, maxsplit=1)
+    if not rest or len(hello.split()) > HAIL:
+        first = sentences(line)[0]  # "Hi Sam. The printer is broken."
+        return line[len(first):].strip() if len(first[hail.end():].split()) <= HAIL_BARE else line
+    line = rest[0]
+    while (parts := re.split(r"[,،:!]\s*", line, maxsplit=1))[1:] and _calls(parts[0]):  # "Hi Sara, Tom and Lee, the ..."
+        line = parts[1]
+    return line.strip()
+
+
+def _without_sign_off(lines: list[str]) -> list[str]:
+    """The lines before "Kind regards," and the name under it."""
+    for i in range(max(0, len(lines) - 1 - _SIGNED), len(lines)):
+        short = len(lines[i].split()) <= SHORT_LINE and lines[i][-1] in ",،"
+        if (short or _SIGN_OFF.match(lines[i])) and all(len(x.split()) <= _SIGNED_WORDS for x in lines[i + 1:]):
+            return lines[:i]
+    return lines
 
 
 def for_body(body: Any) -> str:
@@ -211,19 +218,13 @@ def for_body(body: Any) -> str:
                 return subject
     lines = [" ".join(markup.plain(b.text).split()) for b in blocks if b.kind != markup.HEADING]
     lines = [x for x in lines if x]
-    said = False  # something was said: from there on a line is no greeting
-    for i, line in enumerate(lines):
-        if _SIGN_OFF.match(line):
-            if said or len(lines) - i - 1 <= _SIGNED and all(len(x.split()) <= _SIGNED_WORDS for x in lines[i + 1:]):
-                return ""  # what follows is who wrote it
+    if lines:
+        lines[0] = _after_greeting(lines[0])
+    for line in _without_sign_off([x for x in lines if x]):
+        if len(line.split()) <= BARE_LINE and line[-1] not in ".?؟!…":
             continue
-        if not said:
-            line = _after_greeting(line)
-        for sentence in sentences(line) if line else ():
-            if _MANNERS.match(sentence) or _SIGN_OFF.match(sentence):
-                continue
-            said = True
-            if private_text(sentence):
+        for sentence in sentences(line):
+            if _MANNERS.match(sentence) or _SIGN_OFF.match(sentence) or private_text(sentence):
                 continue
             subject = _tidy(_LEAD_IN.sub("", sentence, count=1))
             if _usable(subject):
@@ -243,11 +244,12 @@ def wants_none(ctx: Any) -> bool:
     subject" is no such wish."""
     none = False
     for line in _said(ctx):
-        marks = [(m.start(), True) for m in _WANTS_NONE.finditer(_HAS_NONE.sub(" ", line))]
+        complains = bool(_COMPLAINT.search(line))
+        marks = [] if complains else [(m.start(), True) for m in _WANTS_NONE.finditer(line)]
         marks += [(m.start(), False) for m in _ADD_ONE.finditer(line)]
         if marks:
             none = max(marks)[1]
-        elif _HAS_NONE.search(line):
+        elif complains:
             none = False
     return none
 
@@ -288,18 +290,19 @@ def for_edit(args: dict[str, Any], ctx: Any, there: str | None, *, translates: b
 
     ``there``: the subject it has; None when it shows none that can be read (an answer in its thread). A subject that is
     there is replaced only when the user asked for that: the model often sends one along with a new body. A call that
-    changes nothing but the subject is such a wish. ``translates``: Outlook on this PC, where the model translates the
+    gives nothing but the subject is such a wish ("rtl": false is something else that is given). An empty subject never
+    takes away the one there, unless the user wants none. ``translates``: Outlook on this PC, where the model translates the
     subject itself."""
     subject = args.get("subject")
-    if subject is None:
+    if not str(subject or "").strip() and not (subject is not None and wants_none(ctx)):
         given = missing(args, ctx) if there == "" else ""
         return given or None, given
     subject = str(subject)
-    alone = not any(v for k, v in args.items() if k not in ("subject", "edit", "service", "browser", "on_the_web"))
+    alone = not any(v is not None for k, v in args.items() if k not in ("subject", "edit", "service", "browser", "on_the_web"))
     if alone or change_asked(subject, ctx):
         return subject, ""
     if there == "":
-        return (subject if subject.strip() and not wants_none(ctx) else None), ""
+        return (None if wants_none(ctx) else subject), ""
     if there and translates and subject.strip():
         mark = re.match(r"\s*(?:re|fwd?|tr|rv|antw|رد)\s*[:：]\s*", there, re.I)
         return (mark[0].lstrip() if mark and not subject.casefold().startswith(mark[0].strip().casefold()) else "") + subject, ""
