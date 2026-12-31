@@ -183,12 +183,29 @@ _AGREES = re.compile(
 _COOKIES = re.compile(r"cookie|\u0645\u0644\u0641\u0627\u062a \u062a\u0639\u0631\u064a\u0641|galleta")
 
 
+# Endings of an address that is a file to keep, and not a page to read: programs, archives, documents, sound and film.
+# A list, not "anything after a full stop": "/wiki/Node.js" and "/sites/example.com" are pages.
+_FILE_END = re.compile(r"\.(?:exe|msi|msix|appx|bat|cmd|ps1|scr|jar|apk|dmg|pkg|deb|rpm|iso|img|zip|rar|7z|tar|gz|tgz|"
+                       r"bz2|xz|cab|torrent|pdf|csv|tsv|xlsx?|xlsm|docx?|docm|pptx?|odt|ods|odp|rtf|epub|ics|vcf|"
+                       r"mp3|mp4|wav|mov|avi|mkv)$")
+
+
+def _a_file(address: str) -> bool:
+    """Does this address end in a file's name ("/files/price-list.pdf"), and not in a page's ("/index.html")?"""
+    try:
+        return bool(_FILE_END.search(urlsplit(address).path.rsplit("/", 1)[-1].lower()))
+    except ValueError:
+        return False
+
+
 def _own_risk(role: str, name: Any, cls: str, around: Any) -> str | None:
     """The risk that pressing this control ITSELF carries, as its own words say it: one of ``ASKS``; "" where it
     carries none that this layer asks about; None where that cannot be told without what was not read.
 
-    - "download": its own words say it puts a file onto the PC (a link or a button), or it is a link to a file.
-    - A link that goes to another page carries none of the others: the page it opens asks at its own button.
+    - "download": a link whose own address is a file; or a button, or a link that goes nowhere else, whose own
+      words say it puts a file onto the PC.
+    - A link that goes to another page carries nothing else, whatever its name ("Download center", "Get the app",
+      "Basket", "Delete"): the page it opens asks at its own button.
     - "pay", "delete": the safety gate's own words for paying and for deleting (pay, buy, place order, subscribe;
       delete, remove), on a button or a link that goes nowhere else.
     - "send": the gate's own words for sending (send, post, submit, publish), and only over a form that holds
@@ -203,9 +220,12 @@ def _own_risk(role: str, name: Any, cls: str, around: Any) -> str | None:
     if not label:
         return ""
     role = str(role or "").lower()
+    leads = str(getattr(around, "address", "") or "").strip()
+    if role == "link" and leads and not leads.startswith("#") and not leads.lower().startswith("javascript:"):
+        return "download" if _a_file(leads) else ""  # it goes to another address: only a file there is its own risk
     own = web_safe._sensitive_in(label, role)
-    if (own is not None and own.id == "download") or (role == "link" and cls == "download"):
-        return "download"  # by its own words, or a link whose address is a file
+    if own is not None and own.id == "download":
+        return None if role == "link" and around is None else "download"  # (where a link leads was not read)
     folded = consent.fold(str(name or ""))
     if cls == "banner" or _COOKIES.search(folded):
         return ""
@@ -217,10 +237,6 @@ def _own_risk(role: str, name: Any, cls: str, around: Any) -> str | None:
         return ""
     if around is None and (role == "link" or risk == "send"):
         return None  # where a link leads, and what a sending button's form holds, was not read
-    if role == "link":
-        leads = str(getattr(around, "address", "") or "").strip()
-        if leads and not leads.startswith("#") and not leads.lower().startswith("javascript:"):
-            return ""  # it goes to another page
     if risk == "send" and not getattr(around, "typed", False):
         return ""
     return risk
@@ -240,6 +256,7 @@ class Judged:
     secret: bool = False  # a field for a password, a code or a card: nothing is typed into it
     risk: str = consent.OTHER  # the question's kind
     why: str = ""  # the question's own sentence: what the press may do
+    typed: bool = False  # what this press could send holds typed text
 
 
 @dataclass
@@ -792,4 +809,5 @@ class Pages:
             named = None
         asks = bool(named)
         careful = not asks and (named is None or cls in RISKY or (cls in CAREFUL and not names(job_words, e.name)))
-        return Judged(cls=cls, asks=asks, careful=careful, risk=RISK.get(named or cls, consent.OTHER), why=why)
+        return Judged(cls=cls, asks=asks, careful=careful, risk=RISK.get(named or cls, consent.OTHER), why=why,
+                      typed=bool(getattr(around, "typed", False)))

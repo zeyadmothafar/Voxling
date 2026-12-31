@@ -89,7 +89,13 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 - **The safety gate judges the thing that is pressed.** Before the real click the gate is put to that very control, by
   its own name and kind, and asks there. It is not left to what the last look had under the pointer: on a page that
   moved since the look, that is another control.
-- **"Search this site for ..." is one flow.** The page's own search box is found by what it is, the words go in once and
+- **Two shortcuts that are built and switched off.** The next two points decide from the WORDS of a request that
+  nothing more was asked, and that cannot be told from a list of words ("Click File Open", "Search this site for
+  teapots sorted by price" were called done after the first step). Both are constants in
+  `src/voxling/core/features.py` (`WEB_SITE_SEARCH_FLOW`, `WEB_ONE_PRESS_ENDING`), both `False` in this release, and no
+  setting reaches them. Switched off, the models do the search and say when a job is finished; the page's own proof
+  after the decision model said "finished" (the next page, the filter, the link) is not part of the switches.
+- **(Switched off.) "Search this site for ..." is one flow.** The page's own search box is found by what it is, the words go in once and
   are read back from the page (a page may put another element in the box's place as it takes them: it is found again by
   what it is and where it stands, and a box that holds the words is not typed into a second time), they are sent with
   Enter or the search's own button, and the job is done when the page's address is the results': the same site,
@@ -97,7 +103,7 @@ Nothing extra is installed for it: no extension and no second browser. What it h
   wall. No screen model, no question. It is used only for ONE search: a request that goes on after the words (a
   comma, a full stop, "and open the first one") is the models' job, as is whatever the flow cannot do or cannot see
   done, and they are told what was done.
-- **A job that is one press ends by the pressed control's own evidence.** "Open the main menu", "switch to the Talk
+- **(Switched off.) A job that is one press ends by the pressed control's own evidence.** "Open the main menu", "switch to the Talk
   tab": where every word of the request is a word of the control's name or a word for pressing, opening or the kind
   of thing, the job ends right after the press when the control itself shows it: the page is at that link's own
   address, the control said "closed" and says "open" (or the reverse, where the request said to close it), or the tab
@@ -117,8 +123,8 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 | that itself deletes or removes (the gate's own words for deleting) | always |
 | that sends, posts or submits a form which holds something typed (the form's own sending button) | always |
 | that agrees to terms ("I agree", "Accept the terms") | always |
-| whose own words say it downloads, exports or installs, and a link to a file | always |
-| a link that goes to another page, whatever its name ("Basket", "Cart (2)", "Contact", "Sign in", "Log in", "Trash", "Account", "Checkout") | no: opening a page pays, sends and deletes nothing; that page asks at its own button |
+| a button, or a link that goes nowhere else, whose own words say it downloads, exports or installs; and a link whose address is a file | always |
+| a link that goes to another page, whatever its name ("Basket", "Cart (2)", "Contact", "Sign in", "Log in", "Trash", "Account", "Checkout", "Download center", "Get the app") | no: opening a page pays, sends and deletes nothing; that page asks at its own button |
 | "Save", "Update", "Confirm", "Enable", "Disable", "Share", "Reply", "Comment", "Like", "Sign in", "Log in", "Clear all", "Reset", a cookie notice's button | no (a password is still never typed) |
 | that only changes something on the page (closes, plays, ticks, picks, applies a filter, adds to a basket), or that Voxling cannot place | no: the released worker asked nothing there, and the gate's own words and the screen model's own caution still apply. The quick step of the decision model leaves such a press to the screen model unless your request named that control by its name |
 | that opens a page, shows more or less, switches a tab, opens a menu, sorts, goes to the next page, runs the site's own search | no |
@@ -127,8 +133,10 @@ Nothing extra is installed for it: no extension and no second browser. What it h
   adds to that. Only the control's OWN words count: "Show more", "Menu" or "Next" inside a form that holds something
   typed is not "send this form?"; the form's "Send", "Submit" or "Post" is. Enter or Space on a button, a link or a
   box that has the keyboard is judged as the click it stands for. Enter in a field is judged by the button of that
-  field's own form where the form has exactly one; with several, the page does not say which one Enter presses, and
-  nothing is added. Enter in the site's own search box is not asked about. A "no" ends the job. The questions are
+  field's own form only where the form has exactly one, the form holds something typed, and that button sends or
+  pays ("Send", "Submit", "Place order"). With several buttons the page does not say which one Enter presses; an
+  empty form sends nothing; a helper button ("Remove tag") is not what Enter is for. In all three nothing is added,
+  as in the released version. Enter in the site's own search box is not asked about. A "no" ends the job. The questions are
   asked whichever way the press is made: from the list, by a click at a place of the picture with any button or with
   a key held, by a drag that starts there, or by a key.
 

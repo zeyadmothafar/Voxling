@@ -49,7 +49,8 @@ draft releases only.
   answers came just too late.
 - "Search this site for ..." is done in one go: the words go into the site's own search
   box once, are read back, are sent, and Voxling says it is done when the page's address
-  shows the results. No question is asked for it.
+  shows the results. No question is asked for it. (Built, and switched off in this
+  release: see the next point but one.)
 - After a third review of the work on web pages: a request of two parts ("open the menu,
   choose NL", "search this site for teapots, open the first result") is no longer called
   done after its first part, and "done" after one press is said only when the pressed
@@ -59,6 +60,16 @@ draft releases only.
   Update, Share, Reply, Clear all, a cookie notice's button); it still asks before paying,
   deleting, sending a filled form, accepting terms and downloading. A house-number box
   named "Number" can be typed into again, and more keys count as typing in a card field.
+- Two shortcuts on web pages are built but switched off in this release: ending a
+  one-press request ("open the main menu", "switch to the Talk tab") right after the press
+  without asking a model, and doing "search this site for ..." without a model. Both told
+  from the words of the request that nothing more was asked, and a fourth review showed
+  that this cannot be told from a list of words: "Click File Open" and "Search this site
+  for teapots sorted by price" were called done after the first step. Whether a request is
+  finished is the decision model's call again, as it already is for "go to the next page".
+  Also from that review: Insert counts as typing in a card field; a link to another page
+  is not asked about because its name speaks of downloading ("Download center", "Get the
+  app"); Enter in an empty form, or beside a helper button, adds no question.
 - After an independent review of those changes: a button of the same name in every row
   is never mixed up after a scroll (a control is found again by its own place, never by
   its number); a click on a card that is one link cannot land on a button inside it; a

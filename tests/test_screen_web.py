@@ -25,7 +25,7 @@ from voxling.brain.computer_use import CONTROL, Action
 from voxling.brain.executor import Executor
 from voxling.brain.page_view import PageLook, Pages
 from voxling.brain.screen_worker import ScreenWorker
-from voxling.core import allow_all
+from voxling.core import allow_all, features
 from voxling.core.config import Settings
 from voxling.core.safety import SafetyGate
 from voxling.core.types import ActionResult, Display, Element, ElementTable, Frame, WindowInfo
@@ -281,6 +281,18 @@ def shop() -> Page:
     page.add("checkbox", "In stock only", 3100, state="off")
     page.add("link", "Next page", 3800, address="https://shop.example.com/tea?page=2")
     return page
+
+
+@pytest.fixture
+def one_press_on(monkeypatch):
+    """The one-press ending, which this release ships switched off (``core.features``), on for one test."""
+    monkeypatch.setattr(features, "WEB_ONE_PRESS_ENDING", True)
+
+
+@pytest.fixture
+def search_flow_on(monkeypatch):
+    """The site search as one flow, which this release ships switched off (``core.features``), on for one test."""
+    monkeypatch.setattr(features, "WEB_SITE_SEARCH_FLOW", True)
 
 
 @pytest.fixture(autouse=True)
@@ -1411,6 +1423,7 @@ def _search_shop(button: bool = True, enter: bool = True) -> Page:
     return page
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_a_search_of_the_site_is_one_flow_without_the_screen_model_and_without_a_question():
     page = _search_shop()
     quick = Decisions("done")
@@ -1428,6 +1441,7 @@ def test_a_search_of_the_site_is_one_flow_without_the_screen_model_and_without_a
     assert out.state == "done" and page.url == RESULTS + "oolong" and m.lists == [] and m.events.confirms == []
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_a_search_box_that_the_page_swaps_as_it_takes_the_words_is_read_and_not_typed_into_twice():
     # In the background the words go in through the app; the page puts another element in the box's place and the
     # app reports a failure, although the words landed (the first real run: typed twice, two questions, 47 s).
@@ -1451,6 +1465,7 @@ def test_a_search_box_that_the_page_swaps_as_it_takes_the_words_is_read_and_not_
     assert page.pressed == ["Search"] and m.lists == [] and m.events.confirms == [] and m.mouse.events == []
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_words_that_did_not_land_in_the_search_box_are_put_once_more_and_never_a_third_time():
     page = _search_shop()
     m = make(page, [[GIVE_UP]], mode="background")
@@ -1477,6 +1492,7 @@ def test_words_that_did_not_land_in_the_search_box_are_put_once_more_and_never_a
     assert puts == ["oolong", "oolong"] and len(m.lists) == 1 and "tried twice" in m.lists[0]
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_a_search_whose_results_the_address_does_not_show_goes_on_with_the_models_and_is_not_typed_again(monkeypatch):
     monkeypatch.setattr(sw, "SEARCHED_S", 0.2)
     page = _search_shop(button=False)
@@ -1487,6 +1503,7 @@ def test_a_search_whose_results_the_address_does_not_show_goes_on_with_the_model
     assert "Voxling did this itself" in m.lists[0] and "pressed Enter" in m.lists[0]
 
 
+@pytest.mark.usefixtures("search_flow_on")
 @pytest.mark.parametrize("job", ["Search this site for oolong and open the first result.", "Search the web for oolong.",
                                  "Search this site for the Main menu button.", "Open the main menu."])
 def test_any_other_job_is_the_models_as_before(job):
@@ -1496,6 +1513,7 @@ def test_any_other_job_is_the_models_as_before(job):
     assert len(m.lists) == 1 and m.mouse.typed == "" and page.url == Page().url
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_a_page_with_two_search_boxes_or_none_is_the_models_as_before():
     page = _search_shop()
     page.add("field", "Search", 60, w=400, within=(("search", "side"),))
@@ -1711,6 +1729,7 @@ def _article(menu_opens: bool = True) -> Page:
     return page
 
 
+@pytest.mark.usefixtures("one_press_on")
 def test_a_job_that_is_one_press_of_a_control_it_names_ends_with_what_that_control_itself_shows():
     # A link: the page is at that very link's own address now.
     page = _article()
@@ -1748,6 +1767,7 @@ def _went_on(job, said, turns=None, page=None):
     return m, quick, out, asked, page
 
 
+@pytest.mark.usefixtures("one_press_on")
 def test_a_job_that_may_ask_for_more_than_that_one_press_goes_on_with_the_models():
     # Another thing is named: the menu is only the way to it.
     m, quick, out, _asked, page = _went_on("open settings in the main menu", ("Main menu", 0.99))
@@ -1788,6 +1808,7 @@ def _menu(name: str = "Edit", open_: bool = False, press=None) -> Page:
     return page
 
 
+@pytest.mark.usefixtures("one_press_on")
 @pytest.mark.parametrize("job, name", [
     ("Open the Edit menu. Delete it.", "Edit"), ("Open the menu, choose NL", "Menu"),
     ("Go to the Talk tab, open the menu", "Talk"), ("Open Settings, tick the box", "Settings"),
@@ -1802,6 +1823,7 @@ def test_a_second_step_after_the_one_press_is_never_taken_for_done(job, name):
     assert out.state != "done" and m.w.counts["page_checks"] == 0 and len(m.lists) >= 1, (job, out.summary)
 
 
+@pytest.mark.usefixtures("one_press_on")
 @pytest.mark.parametrize("job", ["Click Next 2x", "Next, next", "Go to page 3 with Next", "Click Next twice", "Next next"])
 def test_a_job_that_asks_for_the_press_more_than_once_is_not_one_press(job):
     assert page_view.only_names(job, "Next") == ""
@@ -1811,6 +1833,7 @@ def test_a_job_that_asks_for_the_press_more_than_once_is_not_one_press(job):
     assert out.state != "done" and m.w.counts["page_checks"] == 0, (job, out.summary)
 
 
+@pytest.mark.usefixtures("one_press_on")
 def test_only_the_pressed_controls_own_evidence_ends_a_one_press_job():
     # The menu was open, and the press closed it: "0 new, 3 gone" was taken for done.
     page = _article()
@@ -1880,6 +1903,7 @@ def test_whether_a_job_is_one_press_of_the_control_it_names_is_told_in_five_lang
     assert page_view.only_names(job, name) == way
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_a_search_that_the_models_had_to_finish_ends_by_the_pages_address(monkeypatch):
     monkeypatch.setattr(sw, "SEARCHED_S", 0.2)
     page = _search_shop()
@@ -1917,6 +1941,7 @@ def _to_results(p: Page, words: str) -> None:
     p.url = RESULTS + quote_plus(words)
 
 
+@pytest.mark.usefixtures("search_flow_on")
 @pytest.mark.parametrize("job", [
     "Search this site for teapots, open the first result",
     "Search this site for teapots. Open the first one.",
@@ -1950,6 +1975,7 @@ def test_a_search_job_that_goes_on_after_the_words_is_not_typed_as_one_search(jo
     assert out.state != "done" and len(m.lists) == 1 and m.w.counts["page_checks"] == 0  # the models had it
 
 
+@pytest.mark.usefixtures("search_flow_on")
 def test_one_search_is_still_read_and_the_spanish_one_runs():
     here, read = "https://shop.example.com/", page_view.search_words
     assert read("Search this site for history of the lighthouse.", here) == "history of the lighthouse"
@@ -1974,6 +2000,7 @@ _ELSEWHERE = [("art", "https://shop.example.com/cart"), ("shop", "https://shop.e
               ("teapots", "https://shop.example.com/captcha?q=teapots")]
 
 
+@pytest.mark.usefixtures("search_flow_on")
 @pytest.mark.parametrize("word, goes_to", _ELSEWHERE)
 def test_any_other_address_is_not_the_results_of_a_search(word, goes_to, monkeypatch):
     # N3: the letters of "art" in "/cart", of "shop" in the site's own name, the words on another site.
@@ -2184,12 +2211,12 @@ _NAMES = (
 
 def _may_add(name: str, role: str) -> bool:
     """May the page's own rule add a question for this press, on a page that holds nothing typed? Only for one that
-    itself pays or deletes, agrees to terms, or downloads; a link that goes to another page only for a download."""
+    itself pays or deletes, agrees to terms, or downloads; never for a link that goes to another page (a link to a
+    file is not in the table)."""
     from voxling.core import safety
 
-    if name in _DOWNLOADING:
-        return True
-    return role != "link" and (name in _AGREEING or safety.label_risk(name, role) in ("pay", "delete"))
+    return role != "link" and (name in _DOWNLOADING or name in _AGREEING
+                               or safety.label_risk(name, role) in ("pay", "delete"))
 
 
 # The names that are pressed through the whole worker in every run of the tests, every way of pressing: some of
@@ -2223,10 +2250,10 @@ def test_the_pages_own_rule_adds_a_question_only_for_the_four_classes_in_the_who
         asks += bool(judged.asks)
         if judged.asks and not _may_add(name, role):
             added.append((name, judged.cls))
-        if not judged.asks and (name in _DOWNLOADING or (role != "link" and name in _AGREEING)):
+        if not judged.asks and role != "link" and (name in _DOWNLOADING or name in _AGREEING):
             missed.append((name, judged.cls))
     assert added == [] and missed == [], (role, added, missed)
-    assert asks == len(_DOWNLOADING) if role == "link" else asks >= len(_DOWNLOADING) + len(_AGREEING) + 30
+    assert asks == 0 if role == "link" else asks >= len(_DOWNLOADING) + len(_AGREEING) + 30
 
 
 @pytest.mark.parametrize("role", ["button", "link"])
@@ -2248,7 +2275,7 @@ def test_the_table_of_names_asks_what_the_gate_asks_and_adds_only_the_four_class
                 lost.append(name)  # rule 1: asked before, and now pressed with no question
         elif asked and not _may_add(name, role):
             added.append((name, risks(m)))  # rule 2: a question the released version did not have
-        elif not asked and (not pressed or (name in _DOWNLOADING or (role != "link" and name in _AGREEING))):
+        elif not asked and (not pressed or (role != "link" and (name in _DOWNLOADING or name in _AGREEING))):
             added.append((name, "pressed" if pressed else "not pressed", "no question"))
         assert asked <= 1, (name, risks(m))
     assert lost == [] and added == [], (how, mode, role, lost, added)
@@ -2302,8 +2329,20 @@ def test_what_the_pages_own_rule_asks_about_by_a_controls_own_words():
     assert risk("link", "Delete", "delete", there) == "" and risk("link", "Pay now", "pay", there) == ""
     assert risk("link", "Delete", "delete", empty) == "delete" and risk("link", "Delete", "delete", None) is None
     assert risk("link", "Delete", "delete", Around(typed=False, address="javascript:void(0)")) == "delete"
-    assert risk("link", "Download the price list", "download", there) == "download"
-    assert risk("link", "Price list", "download", there) == "download"  # (its address is a file)
+    # D4 (fourth review): a link to another PAGE is no download, whatever its name; a link to a file is one.
+    for name in ("Download center", "Get the app", "Install", "Export", "Download on the App Store", "Descargar",
+                 "Downloaden", "Download the price list"):
+        assert risk("link", name, "download", there) == "", name
+        assert risk("button", name, "download", empty) in ("download", ""), name
+    a_file = Around(typed=False, address="https://shop.example.com/files/price-list.pdf")
+    assert risk("link", "Price list", "open", a_file) == "download" and risk("link", "Download", "download", a_file) == "download"
+    assert risk("link", "Setup", "open", Around(typed=False, address="https://shop.example.com/get/setup.exe?v=2")) == "download"
+    for page_address in ("https://shop.example.com/index.html", "https://wiki.example.com/wiki/Node.js",
+                         "https://shop.example.com/sites/example.com", "https://shop.example.com/v1.2",
+                         "https://shop.example.com/download/"):
+        assert risk("link", "Download", "download", Around(typed=False, address=page_address)) == "", page_address
+    assert risk("button", "Download", "download", empty) == "download" and risk("link", "Download", "download", empty) == "download"
+    assert risk("link", "Download", "download", None) is None  # (where it leads was not read)
     assert risk("link", "Basket", "pay", there) == "" and risk("link", "Basket", "pay", None) == ""
 
 
@@ -2323,8 +2362,8 @@ def test_enter_in_a_form_is_not_asked_about_a_button_it_does_not_press(buttons):
     assert m.events.confirms == [] and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"], buttons
 
 
-@pytest.mark.parametrize("button, risk", [("Delete", "delete"), ("Send", "send"), ("Place order", "pay")])
-def test_enter_in_a_form_with_one_button_is_judged_by_that_button(button, risk):
+@pytest.mark.parametrize("button, risk", [("Send", "send"), ("Place order", "pay"), ("Submit", "send")])
+def test_enter_in_a_filled_form_with_one_sending_button_is_judged_by_that_button(button, risk):
     page, hold = Page(), (("form", "note"),)
     page.focus = page.add("field", "Title", 60, x=500, w=200, value="Notes", within=hold)
     page.add("button", button, 60, x=720, w=120, within=hold)
@@ -2332,6 +2371,19 @@ def test_enter_in_a_form_with_one_button_is_judged_by_that_button(button, risk):
     m.go("look at the page")
     assert [c.get("risk") for c in m.events.confirms] == [risk] and button in m.events.confirms[0]["title"]
     assert _keys_sent(m) == []
+
+
+@pytest.mark.parametrize("button, value", [("Send", ""), ("Place order", ""), ("Remove tag", "Notes"),
+                                           ("Delete", "Notes"), ("Remove tag", ""), ("Sign in", "Notes")])
+def test_enter_in_an_empty_form_or_beside_a_helper_button_adds_no_question(button, value):
+    # D5 (fourth review): an empty field with one button "Send", and a form whose one button is a helper
+    # ("Remove tag"), asked about that button; the released version asked nothing for this Enter.
+    page, hold = Page(), (("form", "f"),)
+    page.focus = page.add("field", "Title", 60, x=300, w=200, value=value, within=hold)
+    page.add("button", button, 60, x=520, w=120, within=hold)
+    m = make(page, [[Action("press_key", {"key": "enter"})], [GIVE_UP]], answer=False)
+    m.go("fill it in")
+    assert m.events.confirms == [] and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"], (button, value)
 
 
 # --------------------------------------------------------------------------- N7: a box named only "Number"
@@ -2403,3 +2455,77 @@ def test_keys_that_put_nothing_in_are_keys_as_before():
                  ["alt", "f"], ["ctrl", "a"], ["ctrl", "c"], ["ctrl", "f"], ["win", "d"], ["ctrl", "alt", "delete"],
                  ["alt", "tab"], ["backspace"], ["pagedown"]):
         assert not sw._puts_text(keys), keys
+
+
+def test_insert_is_a_key_that_puts_text_in_also_with_shift_held_by_an_earlier_step():
+    # D8 (fourth review): step 1 held Shift, step 2 pressed Insert: a paste of the clipboard into a card box.
+    assert sw._puts_text(["insert"]) and sw._puts_text(["shift", "insert"]) and not sw._puts_text(["ctrl", "insert"])
+    page = Page()
+    page.focus = page.add("field", "Card number", 60, x=800, w=200)
+    m = make(page, [[Action("key_down", {"keys": ["shift"]})], [Action("press_key", {"keys": ["insert"]})], [GIVE_UP]])
+    m.go("fill in the card")
+    assert "insert" not in [e.key for e in m.mouse.events if e.kind == "key_down"] and m.mouse.typed == ""
+    assert "never types one" in m.lists[2]
+
+
+# --------------------------------------------------------------------------- the two shortcuts are switched off
+# The fourth review (31 Dec 2026): both decide from the job's wording that there is no second step, and a list of
+# words keeps leaking ("Click File Open", "Search this site for teapots sorted by price"). They are built, tested
+# above with their switch forced on, and off in this release (``core.features``).
+
+def test_this_release_ships_with_both_shortcuts_switched_off():
+    import ast
+    from pathlib import Path
+
+    # read from the file itself, so no test that switches one for its own run can make this pass
+    source = (Path(__file__).resolve().parents[1] / "src" / "voxling" / "core" / "features.py").read_text(encoding="utf-8")
+    values = {node.targets[0].id: node.value.value for node in ast.parse(source).body
+              if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)}
+    assert values["WEB_ONE_PRESS_ENDING"] is False and values["WEB_SITE_SEARCH_FLOW"] is False
+    assert features.WEB_ONE_PRESS_ENDING is False and features.WEB_SITE_SEARCH_FLOW is False
+    # ... and nothing in the app sets them.
+    for path in (Path(__file__).resolve().parents[1] / "src" / "voxling").rglob("*.py"):
+        if path.name != "features.py":
+            text = path.read_text(encoding="utf-8")
+            assert "WEB_ONE_PRESS_ENDING =" not in text and "WEB_SITE_SEARCH_FLOW =" not in text, path.name
+
+
+@pytest.mark.parametrize("job, name", [("Switch to the Talk tab of this article.", "Talk"),
+                                       ("Open the main menu of this page.", "Main menu"),
+                                       ("Go to the History tab", "History"), ("Click File Open", "File")])
+def test_with_the_one_press_ending_off_the_models_say_when_a_job_is_finished(job, name):
+    page = _article()
+    page.add("button", "File", 20, x=800, w=80, opened="closed")
+    # The quick press, and then the decision model is asked again; it is not sure, the screen model gives up.
+    m, quick, out, asked, page = _went_on(job, (name, 0.99), page=page)
+    assert page.pressed == [name] and len(quick.seen) == 2 and len(m.lists) == 1, (job, len(quick.seen))
+    assert out.state != "done" and m.w.counts["page_checks"] == 0  # nothing was ended by the worker itself
+    assert run(m.w._one_press_before(job, ctl("c1"), None, run(m.w.shoot()), [])) is None
+    # The decision model's own "finished" after the press ends it, with the page's proof, as before.
+    page = _article()
+    quick = Decisions(("Talk", 0.99), "done")
+    m = make(page, [[GIVE_UP]], decisions=quick)
+    out = m.go("Switch to the Talk tab of this article.")
+    assert out.state == "done" and page.pressed == ["Talk"] and len(quick.seen) == 2 and m.lists == []
+
+
+@pytest.mark.parametrize("job", ["Search this site for oolong tea.", "Search this site for teapots sorted by price",
+                                 "Busca en este sitio oolong"])
+def test_with_the_search_flow_off_the_models_do_the_search_and_the_worker_types_nothing(job):
+    page = _search_shop()
+    was = page.url
+    m = make(page, [[GIVE_UP]], listed=False)
+    out = m.go(job)
+    assert m.mouse.typed == "" and page.url == was and page.pressed == [] and m.window.acts == []
+    assert out.state != "done" and len(m.lists) == 1 and m.w.counts["page_checks"] == 0
+    shot = run(m.w.shoot())
+    assert run(m.w._site_search(job, shot, [])) == (None, shot)
+    # A model's own "finished" for a search is looked at by the checker, as for any job: not decided by the address.
+    page = _search_shop()
+    m = make(page, [[FINISH]], listed=False)
+    asked = counted(m)
+    out = m.go(job)
+    assert len(asked) == 1 and m.w.counts["page_checks"] == 0 and m.mouse.typed == ""
+    first = run(m.w.shoot())
+    page.url = RESULTS + "oolong+tea"
+    assert m.w._search_shows("Search this site for oolong tea.", FINISH, True, first, run(m.w.shoot())) == ""

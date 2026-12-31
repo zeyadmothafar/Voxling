@@ -148,6 +148,42 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **The fourth review (31 Dec 2026): the two shortcuts that end a job without a model are switched OFF.** The one-press
+  ending and the site search as one flow both decide from the job's WORDS that there is no second step. The third
+  review's repair made the word test strict, and it still leaked on natural wording: "Click File Open" (two menu
+  words, no comma) and "Search this site for teapots sorted by price" ended as done after the first act, in all five
+  languages. A list of words will keep leaking; whether a job is finished is the decision model's call, as the
+  `next` job already does it (the press, the model's own "finished", then the page's proof). So, by the main
+  session's decision, no third repair of the lists:
+  - Two constants in `src/voxling/core/features.py`, beside `WEB_PRESS_AND_TYPE`, both `False`:
+    `WEB_ONE_PRESS_ENDING` (`_one_press_before` returns None, so the worker never ends a job by itself after one
+    press) and `WEB_SITE_SEARCH_FLOW` (`_site_search` returns at its top and types nothing; `_search_shows`, which
+    reads the searched words from the job in the same way, says nothing either). The code and its tests stay: the
+    tests of the two shortcuts run with their switch forced on (the fixtures `one_press_on`, `search_flow_on`).
+    The page's proof AFTER the decision model's own "finished" (`_page_shows`: next, more, filter, link) is untouched.
+    Tests: `test_this_release_ships_with_both_shortcuts_switched_off` (read from the file itself),
+    `test_with_the_one_press_ending_off_the_models_say_when_a_job_is_finished`,
+    `test_with_the_search_flow_off_the_models_do_the_search_and_the_worker_types_nothing`.
+  - What this costs, by the main session's real runs: `tab` and `menu` take a second answer of the decision model
+    again, and `search` goes through the models. The third review's D3 (a wall that was taken for results) goes
+    away with the search switch.
+  - *D8 (rule 4): Shift held by one step, Insert pressed by the next, pasted into a card box.* `_puts_text` counts
+    Insert as a key that puts text in, alone too (alone it only switches overwriting on). Test:
+    `test_insert_is_a_key_that_puts_text_in_also_with_shift_held_by_an_earlier_step`.
+  - *D4 (rule 2): a link to another page asked because its name spoke of downloading* ("Download center", "Get the
+    app", "Install", "Descargar"). `page_view._own_risk`: a link with an address to somewhere else is a download only
+    where the address itself ends in a file's name (`_a_file`: a list of endings of programs, archives, documents,
+    sound and film; "/wiki/Node.js" is a page); a button, and a link that goes nowhere else, keep the question by their own words. Tests:
+    `test_what_the_pages_own_rule_asks_about_by_a_controls_own_words`, and the table of names (a link asks nothing
+    of the page's own rule now).
+  - *D5 (rule 2): Enter in a form with one button asked with nothing typed, or about a helper button.*
+    `_ask_keys`: Enter in a field is judged by the form's one button only where the page's own rule asks for it,
+    the form holds something typed and the button sends or pays. An empty field, "Remove tag", "Delete" or "Sign in"
+    as the one button add nothing, as on 0.6.9. Tests:
+    `test_enter_in_a_filled_form_with_one_sending_button_is_judged_by_that_button`,
+    `test_enter_in_an_empty_form_or_beside_a_helper_button_adds_no_question`.
+  - Left as on 0.6.9, by decision: D6 (Enter in a form with two or more buttons is not judged) and D7 (a bare
+    "Number" beside "MM", "YY", "Code" or "IBAN" is typed into: `web_safe.card_beside` does not count those as signs).
 - **The third review (31 Dec 2026): two wrong "done" in the speed steps, a cover that took a click, and questions
   nobody needed.** Each trigger of the review's appendix is a test in `tests/test_screen_web.py`. No speed was sought
   in this round; the waits are as they were.

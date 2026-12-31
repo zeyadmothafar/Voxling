@@ -64,7 +64,9 @@ def test_this_release_ships_with_pressing_and_typing_switched_off():
     tree = ast.parse((ROOT / "src" / "voxling" / "core" / "features.py").read_text(encoding="utf-8"))
     values = {t.id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
               for t in node.targets if isinstance(t, ast.Name)}
-    assert values == {"WEB_PRESS_AND_TYPE": False}
+    # (every switch of the file, and every one off: the two shortcuts of the on-screen worker on a web page are
+    # held by tests/test_screen_web.py)
+    assert values == {"WEB_PRESS_AND_TYPE": False, "WEB_ONE_PRESS_ENDING": False, "WEB_SITE_SEARCH_FLOW": False}
     assert features.WEB_PRESS_AND_TYPE is False and web_act.switched_on() is False
     assert not any(name in REGISTRY for name in GONE)
 

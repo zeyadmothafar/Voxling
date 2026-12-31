@@ -61,7 +61,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from ..core import consent, service, spending
+from ..core import consent, features, service, spending
 from ..core.commands import describe, parse_line
 from ..core.safety import label_risk
 from ..core.text import N_
@@ -832,6 +832,8 @@ class ScreenWorker:
         Every step goes through the same checks as a model's step (``do``): the gate, its questions, the modes.
         Returns the job's end when the page shows the results, else None with the look to go on from: whatever
         this cannot do, or cannot see done, is the models' as before, and they are told what was done."""
+        if not features.WEB_SITE_SEARCH_FLOW:
+            return None, shot  # switched off in this release (``core.features``): the models do the search
         page = getattr(shot, "page", None)
         if page is None or self.pages is None:
             return None, shot
@@ -1561,6 +1563,7 @@ class ScreenWorker:
 
         thing = page.item(box) or box
         try:
+            in_field = False
             if box.role in page_view.CLICKED and box.role != "combobox":
                 if rest == ["space"] and box.role == "link":
                     return None  # (Space scrolls there)
@@ -1574,13 +1577,19 @@ class ScreenWorker:
                 # the user was asked to allow a "Delete" that Enter was never going to press (third review).
                 if len(buttons) != 1:
                     return None
-                target = buttons[0]
+                target, in_field = buttons[0], True
             else:
                 return None
             ctx = self._ctx(shot)
             with self._timed("look"):
                 judged = await asyncio.to_thread(self.pages.judge, page, target, None, True, self._job_words)
-            if not self._page_asks(judged) and not self._gate_asks(ctx, target):
+            if in_field:
+                # Enter in a field is judged only where the form holds something typed and its one button is the
+                # form's own sending or paying button. An empty field, or a helper button ("Remove tag"), adds
+                # nothing, as in the released version (fourth review).
+                if not (self._page_asks(judged) and judged.typed and judged.risk in ("send", "pay")):
+                    return None
+            elif not self._page_asks(judged) and not self._gate_asks(ctx, target):
                 return None
             if self._page_asks(judged):
                 stop = await self._ask_page(shot, target, judged)
@@ -2579,6 +2588,8 @@ class ScreenWorker:
         Only where all of this holds: it is the first step of the job that is carried out; a plain press of one
         of the page's own things; the reply holds no further step; and every word of the job, as it was written,
         is a word of this control's name or a word that names no second thing to do (``page_view.only_names``)."""
+        if not features.WEB_ONE_PRESS_ENDING:
+            return None  # switched off in this release (``core.features``): the models say when a job is finished
         page = getattr(shot, "page", None)
         if page is None or self.pages is None or seen is None or self._effects or a.by == KEYS or self.hand.down \
                 or self.stray is not None or not _plain_press(a) or not page.holds(seen):
@@ -2653,6 +2664,8 @@ class ScreenWorker:
         the page went says it here."""
         if acted or a.by == KEYS:
             return ""
+        if not features.WEB_SITE_SEARCH_FLOW:
+            return ""  # (it reads what was searched for from the job's words, as the flow does: the same switch)
         was, now = getattr(first, "page", None), getattr(shot, "page", None)
         if was is None or now is None or was.hwnd != now.hwnd:
             return ""
@@ -3130,7 +3143,9 @@ def _puts_text(names: list[str]) -> bool:
         return numbers or ("ctrl" in held and any(sign(k) for k in rest))
     if held - {"shift"}:
         return False
-    return any(sign(k) for k in rest)
+    # Insert, alone too: with Shift it pastes, and Shift may be held by an earlier step (fourth review). Alone it
+    # only switches overwriting on, so nothing is lost by not pressing it in a secret field.
+    return any(sign(k) or k == "insert" for k in rest)
 
 
 # Keys that put a sign into a field, by the names a model gives them.

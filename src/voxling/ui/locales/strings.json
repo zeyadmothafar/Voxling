@@ -2217,7 +2217,7 @@
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:1068",
+    "where": "src/voxling/brain/screen_worker.py:1070",
     "note": "why a step did not work, shown under the step"
   },
   {
