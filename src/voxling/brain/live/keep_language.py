@@ -10,6 +10,9 @@ things hold it now (``LiveSession`` uses them):
   played (``wrong_language``). It is cut off and corrected, with the user's question; a second one starts the session
   again with the language pinned and asks the question there (``answer_note``); if that fails too, a notice on the
   screen says so. On 22 Dec there were two corrections a request at most, and the third Arabic answer was played;
+- a language in Latin letters that Voxling can't name (Vietnamese to an English speaker, 31 Dec 2026) is told by what
+  its words are not (``foreign_words``): the share with letters the conversation's language never uses, and the share
+  that are none of its everyday words, over several words. Names, titles and a quoted word say nothing;
 - its audio waits for its words: gemini-4-live sends the first words with the first audio (48 of 49 turns in the same
   message, once 16 ms later), so an ordinary reply does not wait, and a turn that starts wrong is never heard;
 - the screen notes end with the language to keep (``SCREEN_NOTE`` before it is known): in a live probe an Arabic
@@ -25,8 +28,10 @@ Only text helpers live here; the session keeps the state.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
+from . import foreign_words
 from .prompt import (_COMMON_WORDS, _arabic_words, dialect_votes, language_name, languages_in, refused_language,
                      spoken_language)
 
@@ -36,7 +41,7 @@ FIRST_LETTERS = 48  # by this many letters a turn in the wrong Latin-script lang
 NOTES = 1  # corrections sent as a note before the session starts again with the language pinned
 NOTES_ONLY = 2  # ... and where the service can't start again (OpenAI Realtime, the cascade)
 ANY = "*"  # ``may_speak``: whatever language the text on the screen is in
-OTHER = "other"  # ``wrong_language``: a script Voxling has no language name for (a Thai answer, 22 Dec)
+OTHER = "other"  # ``wrong_language``: a language Voxling can't name (a Thai answer, 22 Dec; a Vietnamese one, 31 Dec)
 ENGLISH_REPLIES = 2  # Voxling answered the user's English lines in English this often: the user speaks English
 
 _NOT_LATIN = frozenset(("ar", "fa", "ur", "ru", "hi", "zh", "ja", "ko"))
@@ -61,7 +66,7 @@ _OPEN_QUOTE = re.compile(r"(?:^|\s)[\"“«„][^\"”»]*$")  # a quote whose e
 def spoken_part(text: str, *, ended: bool = True) -> str:
     """What the model said, without the parts that are names: quoted text, file names, addresses. ``ended``: False
     while its words still come in, when a quote may be open."""
-    plain = _QUOTED.sub(" ", str(text or ""))
+    plain = _QUOTED.sub(" ", unicodedata.normalize("NFC", str(text or "")))
     if not ended:
         plain = _OPEN_QUOTE.sub(" ", plain)
     return " ".join(_NAME_LIKE.sub(" ", plain).split())
@@ -82,6 +87,17 @@ def same_script_family(a: str, b: str) -> bool:
     return {a, b} <= {"ar", "fa", "ur"}
 
 
+# A title or name inside a sentence, the small words between its capitals included.
+_SMALL = r"(?:de|da|do|dos|das|del|della|di|der|die|den|dem|des|du|la|le|les|el|los|las|il|van|von|und|et|y|e|en)"
+_CAPITAL = r"[^\W\d_a-zß-öø-ÿ][\w'-]*"
+_TITLE = re.compile(rf"(?<=[^\W\d_][ ,:]) ?{_CAPITAL}(?: (?:{_SMALL} )*{_CAPITAL})*(?: {_SMALL}$)?")
+
+
+def _latin(ch: str) -> bool:
+    """A letter of the Latin alphabet, the tone-marked vowels of Vietnamese (U+1E00 to U+1EFF) included."""
+    return ch.isascii() or 0xC0 <= ord(ch) <= 0x24F or 0x1E00 <= ord(ch) <= 0x1EFF
+
+
 def other_script(said: str, code: str) -> bool:
     """The words so far are in a script the language isn't written in: an Arabic start for an English speaker, or
     a Latin one for an Arabic speaker. Latin words that all begin with a capital are names there ("Google
@@ -89,9 +105,9 @@ def other_script(said: str, code: str) -> bool:
     found = [ch for ch in str(said or "") if ch.isalpha()]
     if not found:
         return False
-    latin = sum(1 for ch in found if ch.isascii() or 0xC0 <= ord(ch) <= 0x24F)
+    latin = sum(1 for ch in found if _latin(ch))
     if code in _NOT_LATIN:
-        return latin * 2 > len(found) and any(w[0].islower() and w[0].isascii() for w in said.split())
+        return latin * 2 > len(found) and any(w[0].islower() and _latin(w[0]) for w in said.split())
     return latin * 2 < len(found)
 
 
@@ -115,7 +131,7 @@ def _strange_run(said: str, code: str) -> tuple[list[str], bool, bool]:
     begins, own, fresh = False, False, True
     for word in said.split():
         n = letters(word)
-        name = code in _NOT_LATIN and word[0].isascii() and not word[0].islower()  # "Google Chrome" in Arabic
+        name = code in _NOT_LATIN and _latin(word[0]) and not word[0].islower()  # "Google Chrome" in Arabic
         if n and not name:
             if other_script(word, code):
                 begins = begins if run else fresh
@@ -125,6 +141,58 @@ def _strange_run(said: str, code: str) -> tuple[list[str], bool, bool]:
         if n or word[-1:] in ".!?":
             fresh = bool(_SENTENCE.search(word)) or (fresh and name)
     return run, begins, own
+
+
+def _strange_latin(text: str, code: str, allowed: Iterable[str]) -> foreign_words.Evidence | None:
+    """What these Latin letters say about their language, held against the conversation's and the others the turn may be
+    in; None when that can't be told: a language there is no word list for, or one that was asked for."""
+    codes = {code, *(ok for ok in allowed if ok not in _NOT_LATIN)}
+    if not all(foreign_words.tells(c) for c in codes):
+        return None
+    return foreign_words.Evidence(text, codes)
+
+
+def _at_home(text: str, code: str) -> bool:
+    """The text is plainly in ``code``, though a few of its words are another language's too: "Je m'en occupe tout de
+    suite" (two words Dutch has as well), or a title read out in it ("It's called Das Leben der Anderen")."""
+    seen = _strange_latin(text, code, ())
+    if seen is None:
+        return False
+    if seen.at_home:
+        return True
+    rest = _TITLE.sub(" ", text)
+    if rest == text or language_said(rest) not in ("", code):
+        return False
+    left = _strange_latin(rest, code, ())
+    return left is not None and left.known >= 2 and left.known * 3 >= left.words * 2
+
+
+def _last_sentence(text: str) -> tuple[str, str]:
+    """(what came before the last sentence, the last sentence), the last one perhaps still being said."""
+    ends = list(_SENTENCE.finditer(text.rstrip(".!? ")))
+    at = ends[-1].end() if ends else 0
+    return text[:at], text[at:].strip()
+
+
+def _nameless(text: str, code: str, allowed: Iterable[str]) -> bool:
+    """The turn, or its last sentence, is in a language with Latin letters that is none of these. After more than a word
+    or two in the right language it takes a longer sentence: that may be a title or a line of text read out."""
+    whole = _strange_latin(text, code, allowed)
+    if whole is None:
+        return False
+    before, last = _last_sentence(text)
+    if whole.strange:
+        return True
+    if not before or letters(last) < (READ_OUT_LETTERS if len(before.split()) > 2 else 0):
+        return False
+    return bool((end := _strange_latin(last, code, allowed)) and end.strange)
+
+
+def odd_line(line: str, code: str) -> bool:
+    """The user's own line, in Latin letters, does not look like the conversation's language either: they may speak one
+    Voxling can't name, and then an answer in it is right."""
+    seen = _strange_latin(spoken_part(line), code, ()) if in_latin(line) else None
+    return seen is not None and seen.words >= 2 and seen.known * 3 < seen.words
 
 
 def _asked_for(found: str, said: str, allowed: Iterable[str]) -> bool:
@@ -195,13 +263,27 @@ def wrong_language(said: str, code: str, *, allowed: Iterable[str] = (), ended: 
     last = _SENTENCE.split(own_script.rstrip(".!? "))[-1]
     for part in (own_script, last):
         found = language_said(part) if letters(part) >= DRIFT_LETTERS else ""
+        if found and found != code and _at_home(part, code):
+            continue
         if found and found != code and not _asked_for(found, part, allowed):
             return found
-    return ""
+    return OTHER if _nameless(own_script, code, allowed) else ""
 
 
-def may_be_wrong(said: str, code: str, *, allowed: Iterable[str] = (), script_only: bool = False) -> bool:
-    """The latest words may be the start of a sentence in the wrong language: the audio waits for more of them."""
+def _may_be_nameless(text: str, code: str, allowed: Iterable[str]) -> bool:
+    before, last = _last_sentence(text)
+    seen = _strange_latin(last, code, allowed)
+    if seen is None:
+        return False
+    if before:  # in the middle of a turn only words that are surely not its language's wait
+        return seen.leaning and max(seen.hits, seen.marked) > 0
+    return seen.leaning or seen.first_strange and seen.words == 1
+
+
+def may_be_wrong(said: str, code: str, *, allowed: Iterable[str] = (), script_only: bool = False,
+                 ended: bool = False) -> bool:
+    """The latest words may be the start of a sentence in the wrong language: the audio waits for more of them.
+    ``ended``: no more come, so words too few to tell a language Voxling can't name are let go."""
     text = spoken_part(said, ended=False)
     if not code or not text:
         return False
@@ -209,7 +291,11 @@ def may_be_wrong(said: str, code: str, *, allowed: Iterable[str] = (), script_on
     if run:
         strange = " ".join(run)
         return begins and not _asked_for(spoken_language(strange) or OTHER, strange, allowed)
-    if script_only or code not in _FIRST_WORDS or letters(text) >= FIRST_LETTERS or ANY in allowed:
+    if script_only or code not in _FIRST_WORDS or ANY in allowed:
+        return False
+    if not ended and _may_be_nameless(text, code, allowed):
+        return True
+    if letters(text) >= FIRST_LETTERS or _at_home(text, code):
         return False
     votes = _votes(text)
     if not votes[code] and code != "en" and "en" not in allowed:

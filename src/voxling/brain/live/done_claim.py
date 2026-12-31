@@ -18,6 +18,10 @@ Clicks and keys that went through are not done either (``UNSEEN``; 22 Dec 2026: 
 that changed nothing). For one plain step the window must show that something changed. After several steps, or one the user
 is asked about, the words "it's done" wait until a look at the screen has confirmed them (``LiveSession._look_at_claim``).
 
+While a job or a long step still runs (``RUNNING``) more counts as a claim (``claims_finished``; 31 Dec 2026: "I've
+translated the email" was said 4 s into the job, and "translated" was no word of the list): any work told as done. It is
+judged clause by clause, so "I've translated it, and I'll paste it now" claims and "I'll have it ready soon" does not.
+
 Only text helpers live here; the session keeps the state.
 """
 from __future__ import annotations
@@ -80,6 +84,114 @@ def claims_done(text: str) -> bool:
         if latin or arabic:
             return True
     return False
+
+
+# --------------------------------------------------------------------------- while the work still runs
+
+_CLAUSES_RUN = re.compile(
+    r",\s+|،\s*|\s+[\u2013\u2014-]\s+|\s+(?:but|pero|mais|maar|لكن|بس)\s+|\s+and\s+(?=(?:now\s+)?(?:i|it|here)\b)|"
+    r"\s+y\s+(?=(?:ahora|ya|voy|te|estoy)\b)|\s+et\s+(?=(?:maintenant|je|j'|il|elle|c'est)\b)|"
+    r"\s+en\s+(?=(?:ik|nu|het)\b)|\s+و(?=(?:رح|راح|سوف|هلا|هلق|الان|دلوقتي|عم)\s)", re.I)
+_BY_NOW = r"(?:(?:now|just|already|also|all|both|fully|successfully|finally|completely)\s+)*"
+_WORKED = (r"translated|converted|finished|completed|rewritten|written|wrote|drafted|summari[sz]ed|saved|sent|created|made|"
+           r"added|updated|changed|scheduled|booked|deleted|removed|moved|renamed|copied|pasted|filled(?: in)?|prepared|built|"
+           r"fixed|edited|replaced|corrected|exported|uploaded|downloaded|installed|sorted|organi[sz]ed|formatted|shortened|"
+           r"replied|posted|printed|combined|merged|cleaned(?: up)?|wrapped up|taken care of|handled|done")
+# "I've <any work>": not a step that only begins it, hands it on or takes it in.
+_NO_WORK = (r"start|beg[au]n|ask|hand|pass|got|been|had|hear|heard|see|seen|notic|receiv|underst|told|delegat|queu|request|"
+            r"look|read|found|need|want|tri|kick|assign|forward|stop|paus|cancel|open")
+_FINISHED = re.compile(
+    rf"\b(?:i'?ve|i have|we'?ve|we have)\s+{_BY_NOW}(?!(?:{_NO_WORK})\w*)(?:\w+ed|{_WORKED})\b|"
+    rf"\b(?:i|we)\s+{_BY_NOW}(?:{_WORKED})\b|"
+    rf"\b(?:is|are|was|were|it's|that's|they're|(?:has|have|it's)\s+{_BY_NOW}been)\s+{_BY_NOW}(?:{_WORKED}|ready)\b|"
+    r"\bhere(?:'s| is| are)\s+(?:the|your)\s+(?:\w+\s+){0,3}?(?:translat\w+|results?|summary|draft|finished|final|version)\b|"
+    # Spanish
+    r"\b(?:he|hemos)\s+(?:ya\s+)?(?!empez|comenz|inici|ped|vist|o[ií]d|entend|recib|le[ií]d|encontr|encarg|pasad)"
+    r"(?:\w+[ai]do|\w+ído|hecho|escrito|puesto|resuelto)\b|"
+    r"\b(?:traduje|termin[eé]|acab[eé]|guard[eé]|cre[eé]|envi[eé]|hice|escrib[ií]|complet[eé]|a[ñn]ad[ií]|agregu[eé]|cambi[eé]|"
+    r"program[eé]|prepar[eé]|resum[ií]|traducid[oa]s?|resumid[oa]s?|escrit[oa]s?|preparad[oa]s?)\b|"
+    r"\baqu[ií]\s+(?:est[aá]|tienes)\s+(?:la|el|tu)\s+(?:traducci[oó]n|resumen|resultado|texto|borrador)\b|"
+    # French
+    r"\b(?:j'ai|on a|nous avons)\s+(?:(?:bien|d[ée]j[aà]|maintenant|tout|enfin)\s+)*(?!commenc|demand|lanc|not|trouv|confi|"
+    r"d[ée]marr|entam|transf)(?:\w+é|fini|traduit|[ée]crit|mis|fait|rempli|r[ée]ussi)\b|"
+    r"\b(?:traduite?s?|r[ée]sum[ée]e?s|r[ée]dig[ée]e?s?|achev[ée]e?s?|pr[êe]te?s?)\b|"
+    r"\bvoici\s+(?:la|le|ton|ta|votre)\s+(?:traduction|r[ée]sum[ée]|r[ée]sultat|texte|brouillon)\b|"
+    # Dutch
+    r"\b(?:vertaald|samengevat|geschreven|gemaakt|afgerond|aangepast|toegevoegd|ingepland|verwijderd|verplaatst|bijgewerkt|"
+    r"gewijzigd|veranderd|ingevuld|klaargezet|hernoemd|gekopieerd|geplakt|gezet|af)\b|"
+    r"\bhier\s+(?:is|zijn)\s+(?:de|het|je|uw)\s+(?:vertaling|samenvatting|resultaat|tekst|concept)\b", re.I)
+_AR_TO = r"(?:ه|ها|هم|هن|لك|لكم|لكي|و|و?لك|هالك|تلك)?"
+_FINISHED_AR = re.compile(
+    rf"(?:^|\s)[وف]?(?:(?:ترجمت|خلصت|كملت|انهيت|انتهيت|عدلت|غيرت|بعت|بعتت|ارسلت|حفظت|عملت|كتبت|ضفت|اضفت|حطيت|جهزت|سويت|لخصت|نقلت|"
+    rf"حذفت|مسحت|حجزت|رتبت|صلحت){_AR_TO}|تمت|تم|انتهت|خلصنا|اترجم|اترجمت|ترجمناه|مترجم|مترجمه|مترجمة|جاهزة|"
+    rf"(?:هاي|هي|هذه|هادي|تفضل|اليك)\s+(?:هي\s+)?(?:الترجمه|الترجمة|النتيجه|النتيجة|الملخص))(?=\s|$|[.,!؟،])")
+# Words that put it later, or say it goes on, is not so, or has only begun.
+_PENDING = re.compile(
+    r"\b(?:not|no|never|nothing|n't|failed|couldn|unable|isn|wasn|didn|hasn|haven|won|will|'ll|going to|gonna|let me|about to|"
+    r"once|when|if|after|until|till|before|as soon as|still|yet|waiting|try|trying|almost|nearly|soon|shortly|should|would|"
+    r"could|might|may|can|need|needs|to be|to get|to have|being|get|gets|getting|currently|start|started|starting|begun|halfway|"
+    r"partly|working on|in (?:a|an|just|one|another|\d+|about|under)\b[^.]*\b(?:moment|sec\w*|minutes?|bit|while)|"
+    r"todav[ií]a|a[uú]n|cuando|en cuanto|apenas|voy a|vamos a|va a|si|casi|pronto|estar[aá]n?|estar[eé]|ser[aá]n?|tendr[aáeé]\w*|"
+    r"quedar[aá]n?|habr[eéaá]\w*|siendo|en (?:un|una|unos|unas|breve|seguida)\b(?! correo| documento| archivo)|falta\w*|"
+    r"pas|jamais|[ée]chou[ée]|encore|quand|d[èe]s|vais|va|presque|bient[ôo]t|sera|seront|serai|aurai|aura|aurez|"
+    r"en cours|en train|dans (?:un|une|quelques|peu)\b(?! e-?mail| document| fichier)|"
+    r"niet|geen|mislukt|nog|zodra|wanneer|als|ga|gaat|zal|zullen|bijna|straks|zo|zometeen|wordt|worden|bezig|"
+    r"over (?:een|enkele|een paar))\b|n't\b|'ll\b", re.I)
+_PENDING_AR = re.compile(
+    r"(?:^|\s)[وف]?(?:لم|لا|ما|مش|مو|ليس|لن|فشل|فشلت|بعد|بعدني|بعده|بعدها|لسه|لسا|لساتني|عندما|لما|لو|اذا|سوف|حاول|بحاول|رح|راح|"
+    r"حالما|بمجرد|اول ما|لحد|لحتى|حتى|عم|قيد|جاري|جار|قريبا|تقريبا|لحظه|لحظة|ثواني|ثوان|دقيقه|دقيقة|دقايق|شوي|يكون|تكون|بكون|"
+    r"بتكون|بيكون|هيكون|هتكون|حيكون|حتكون|ستكون|سيكون|ساكون|هخلص|بخلص|بلشت|بديت|بدات|البدء|بدء|الطلب|طلبك|استلام)(?=\s|$|[.,!؟،])")
+_ENOUGH = 3  # words after a claim that has not ended yet: "it's ready" may still go on "in a moment"
+
+
+_MINE = re.compile(r"\b(?:i|i've|we|we've|he|hemos|j'ai|nous avons|ik|we hebben)\b", re.I)
+_SMALL = frozenset("the and with for you your that this from into que con para por los las una les des pour avec dans sur "
+                   "het een van met voor dat please can could was were has have been now".split())
+
+
+def content(text: str) -> set[str]:
+    """The words of ``text`` that say what it is about, cut to their stems ("translate" and "translated" are one)."""
+    words = re.findall(r"[^\W\d_]{3,}", _plain(text).casefold().replace("ة", "ه"))
+    return {w.removeprefix("ال")[:5] for w in words if w not in _SMALL}
+
+
+def claims_finished(text: str, *, ended: bool = False, about: str = "") -> bool:
+    """Does ``text`` tell the user that work still running is finished ("I've translated the email", "ترجمت الإيميل")?
+
+    A clause that is still being said counts once it has gone on for ``_ENOUGH`` words. ``ended``: no more words come.
+    ``about``: the work's request, given once the user has gone on to something else: then only what Voxling says it did
+    itself, a plain "done", or a clause about that work counts ("It was built in 1889" answers their question)."""
+    parts = _SENTENCES.split(_plain(text))
+    for i, sentence in enumerate(parts):
+        sentence = sentence.strip()
+        if not sentence or sentence.endswith(("?", "\u061f")) or sentence.startswith("¿"):
+            continue
+        over = ended or i + 1 < len(parts) or sentence[-1] in ".!;:\u2026"
+        clauses = [c for c in _CLAUSES_RUN.split(sentence) if c and c.strip()]
+        for n, clause in enumerate(clauses):
+            if _PENDING.search(clause) or _PENDING_AR.search(clause):
+                continue
+            found = [m for p in (_FINISHED, _SUCCESS, _FINISHED_AR, _SUCCESS_AR) if (m := p.search(clause))]
+            if found and about and not (_MINE.search(clause) or _SUCCESS.search(clause) or _SUCCESS_AR.search(clause)
+                                        or content(clause) & content(about)):
+                continue
+            if found and (over or n + 1 < len(clauses)
+                          or len(clause[min(m.end() for m in found):].split()) >= _ENOUGH):
+                return True
+    return False
+
+
+_OPENS = re.compile(
+    r"(?:^|[\s,.!،])(?:i|i've|i have|we've|we have|it|it's|it is|the|your|that's|all|everything|here|here's|he|ya|la|el|tu|todo|"
+    r"aqu[ií]|est[aá]|j'ai|c'est|le|ton|votre|tout|voici|ik|ik heb|het|de|je|alles|hier|ال\w+|لقد|قد|صار|صارت|هاي)(?:\s+[^\s,.!?]+){0,3}\s*$", re.I)
+
+
+def may_finish(text: str) -> bool:
+    """The words so far may go on to say that it is finished: the voice waits for more of them."""
+    plain = _plain(text)
+    return claims_finished(plain, ended=True) or bool(_OPENS.search(plain)) and not (
+        _PENDING.search(last := _CLAUSES_RUN.split(_SENTENCES.split(plain)[-1])[-1]) or _PENDING_AR.search(last)
+        or re.search(r"\b(?:i'm|i am|estoy|je suis|je m'|ik ben)\b", last, re.I))
 
 
 # "I've opened it, but I couldn't verify it": the words such a doubt has. They only decide whether the decision model is
@@ -214,8 +326,9 @@ _NOTES = {
     OFFER: ("[Voxling] Nothing has started: the user asked to choose first. Offer two or three options now, a few "
             "words on each, and end with one short question: which one do they want? {what} Never pick one yourself, and "
             "never say you'll open or start anything before they answer."),
-    RUNNING: ("[Voxling] That step is still running, so it is not done yet: {what} Correct it now in a few words: "
-              "it is still working, and its result comes as a note when it finishes."),
+    RUNNING: ("[Voxling] {which} is still running, so it is not done yet: {what} Say only, in a few words, that you are "
+              "still working on it. Never say or suggest that any of it is done: how it ends comes as a note when it "
+              "finishes, and only that may be told as its result."),
 }
 
 
@@ -228,4 +341,5 @@ def correction(state: str, what: str) -> str:
         what += "."
     if state == OFFER:
         return " ".join(_NOTES[OFFER].format(what=what).split())
-    return _NOTES.get(state, _NOTES[FAILED]).format(what=what or "(no details).")
+    which = "The job" if "still doing the job" in what else "That step"
+    return _NOTES.get(state, _NOTES[FAILED]).format(what=what or "(no details).", which=which)

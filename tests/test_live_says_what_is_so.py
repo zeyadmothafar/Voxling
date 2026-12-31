@@ -1,0 +1,547 @@
+"""What the live voice says fits what is so: three faults of a conversation on 31 Dec 2026.
+
+1. An English speaker got a sentence in Vietnamese. The guard told only other scripts and a handful of languages apart.
+2. "I've translated the email" was said four seconds into the job that translated it.
+3. The voice asked for a yes on a card for six seconds after the user had pressed Yes on it.
+
+Fakes only: no microphone, no speaker, no network, no paid model. Every sentence here is made up.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from voxling.brain.live import asks_yes, done_claim, job_worker
+from voxling.brain.live import keep_language as keep
+from voxling.brain.live.base import LiveEvent
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
+
+from tests.test_job_followups import Gated, _brain
+from tests.test_live_job_worker import _skill, call
+from tests.test_live_session import call_tool, make, run, say_line, until
+from tests.test_live_tools import call_skill
+
+
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
+
+
+def says(h, *pieces: str, tag: bytes = b"\x01", end: bool = True) -> None:
+    """The model's turn as gemini-4-live sends it: each piece of words with its audio."""
+    for piece in pieces:
+        h.backend.push(LiveEvent("transcript_out", text=piece))
+        h.backend.push(LiveEvent("audio", audio=tag * 480))
+    if end:
+        h.backend.push(LiveEvent("transcript_out", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+
+
+def in_pieces(text: str) -> list[str]:
+    words = text.split()
+    return [("" if i == 0 else " ") + " ".join(words[i:i + 2]) for i in range(0, len(words), 2)]
+
+
+async def settle(h) -> None:
+    await until(h.backend._queue.empty)
+    for _ in range(12):
+        await asyncio.sleep(0.005)
+
+
+def heard(h, tag: bytes) -> bool:
+    return any(p[:1] == tag for p in h.speaker.played)
+
+
+def shown(h) -> str:
+    return " | ".join(c[1] for c in h.ev.captions if c[0] == "voxling")
+
+
+WRONG, RIGHT = b"\x07", b"\x02"
+
+# --------------------------------------------------------------------------- 1. a language nobody asked for
+
+FOREIGN = {
+    "vietnamese": ("Được rồi, tôi sẽ dịch email này ngay bây giờ.", "Vâng, tôi đang mở tệp đó cho bạn."),
+    "turkish": ("Tamam, e-postayı hemen çeviriyorum.", "Elbette, dosyayı şimdi açıyorum, biraz bekleyin."),
+    "polish": ("Dobrze, już tłumaczę treść tej wiadomości.", "Jasne, otwieram teraz ten plik dla ciebie."),
+    "indonesian": ("Baik, saya sedang menerjemahkan email itu sekarang.", "Tentu, saya akan membuka berkas itu untuk Anda."),
+    "portuguese": ("Claro, estou traduzindo o corpo do e-mail agora.", "Certo, vou abrir o arquivo para você agora."),
+    "german": ("Alles klar, ich übersetze die E-Mail jetzt.", "Gerne, das mache ich sofort für Sie."),
+    "italian": ("Certo, sto traducendo il testo dell'email adesso.", "Va bene, apro subito il file per te."),
+}
+OWN = {
+    "en": ("Sure, I'm translating the body of the email now.", "The meeting with Nguyễn Thị Ánh is at three.",
+           "Łukasz Żółć and Şebnem Yılmaz are both invited to it.", "It's called Das Leben der Anderen, a film from 2006.",
+           "The café on the corner serves a nice crème brûlée.", "In Spanish you'd call that una reunión de trabajo.",
+           "Playing Águas de Março by Antônio Carlos Jobim now.", "I found three files: Rechnung, Übersicht and Zusammenfassung.",
+           "Opening São Paulo in Google Maps.", "Bitcoin, Ethereum, Solana, Cardano, Polkadot, Chainlink, Litecoin.",
+           "Increasing screen brightness slightly.", "Translating selected paragraphs into Vietnamese."),
+    "es": ("Claro, estoy traduciendo el cuerpo del correo ahora.", "La reunión con João Gonçalves es mañana a las tres.",
+           "Abro el archivo y te digo lo que pone.", "Te leo el resumen enseguida, dame un momento.",
+           "Guardé el documento Übersicht en tu escritorio."),
+    "fr": ("D'accord, je traduis le corps de l'e-mail maintenant.", "La réunion avec Łukasz Żak est demain à trois heures.",
+           "J'ouvre le fichier et je vous dis ce qu'il contient.", "Je m'en occupe tout de suite."),
+    "nl": ("Goed, ik vertaal nu de tekst van de e-mail.", "De vergadering met Şebnem Yılmaz is morgen om drie uur.",
+           "Ik open het bestand en vertel je wat erin staat.", "Een ogenblik, ik zoek het voor je op."),
+}
+HELLO = {"en": "What is the weather in Amsterdam today, and is it going to rain?",
+         "es": "¿Qué tiempo hace hoy en Madrid y por favor dime si va a llover?",
+         "fr": "Est-ce que tu peux me dire le temps qu'il fait à Paris pour la journée ?",
+         "nl": "Kun je mij vertellen wat voor weer het is en of het gaat regenen?"}
+
+
+@pytest.mark.parametrize("code", OWN)
+@pytest.mark.parametrize("language", FOREIGN)
+def test_a_latin_language_that_is_not_the_conversations_is_told(language, code):
+    for sentence in FOREIGN[language]:
+        assert keep.wrong_language(sentence, code, ended=True), sentence
+        words = sentence.split()
+        for n in range(1, len(words) + 1):  # none of it is let go before that is known, but perhaps one opening word
+            if keep.wrong_language(" ".join(words[:n]), code):
+                break
+            assert n == 1 or keep.may_be_wrong(" ".join(words[:n]), code), (sentence, n)
+
+
+@pytest.mark.parametrize("code", OWN)
+def test_the_right_language_with_names_titles_and_quoted_words_stays(code):
+    for sentence in OWN[code]:
+        words = sentence.split()
+        for n in range(1, len(words) + 1):
+            assert not keep.wrong_language(" ".join(words[:n]), code), (sentence, n)
+        assert not keep.wrong_language(sentence, code, ended=True), sentence
+
+
+def test_a_language_the_user_asked_to_hear_or_may_speak_is_no_wrong_one():
+    vietnamese = FOREIGN["vietnamese"][0]
+    assert not keep.wrong_language(vietnamese, "en", allowed={"vi"}, ended=True)
+    assert not keep.wrong_language(vietnamese, "en", allowed={keep.ANY}, ended=True)
+    assert not keep.wrong_language(vietnamese, "en", script_only=True, ended=True)
+    assert not keep.wrong_language(vietnamese, "vi", ended=True)  # chosen in the settings: there is nothing to hold it to
+    assert keep.wrong_language(vietnamese, "en", allowed={"en", "ar"}, ended=True)
+    assert keep.wrong_language(vietnamese, "ar", ended=True)
+    assert keep.wrong_language("Sure. " + vietnamese, "en")  # after a word that was right
+    assert not keep.wrong_language("Được rồi", "en")  # two words tell nothing
+
+
+@pytest.mark.parametrize("language", FOREIGN)
+def test_a_foreign_acknowledgment_is_not_played_and_is_corrected(language):
+    async def main():
+        h = make(language="", ui_language="en")
+        h.session._drift_grace_s = 0.02
+        await h.session.start()
+        await say_line(h, HELLO["en"])
+        timing = h.session._timing
+        says(h, *in_pieces(FOREIGN[language][0]), tag=WRONG)
+        await until(lambda: any("Speak English" in t for t in h.backend.texts))
+        assert not heard(h, WRONG) and timing.lang_fixes == 1
+        assert not shown(h).strip(" |")
+        says(h, *in_pieces("It will stay dry in Amsterdam today."), tag=RIGHT)
+        await until(lambda: heard(h, RIGHT))
+        await settle(h)
+        assert "stay dry" in shown(h) and timing.lang_fixes == 1
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("code", OWN)
+def test_right_answers_are_all_played(code):
+    async def main():
+        h = make(language="", ui_language=code)
+        await h.session.start()
+        await say_line(h, HELLO[code])
+        for n, sentence in enumerate(OWN[code], 1):
+            pieces = in_pieces(sentence)
+            before = len(h.speaker.played)
+            says(h, *pieces, tag=RIGHT)
+            await settle(h)
+            assert len(h.speaker.played) - before == len(pieces), sentence
+        assert not h.backend.texts and not h.speaker.flushes
+        await h.session.stop()
+
+    run(main())
+
+
+def test_an_answer_in_the_unnamed_language_the_user_speaks_is_played():
+    """After an English hello the user goes on in Portuguese, which Voxling has no name for: Portuguese is right."""
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, HELLO["en"])
+        await say_line(h, "Obrigado, pode abrir o arquivo agora")
+        says(h, *in_pieces(FOREIGN["portuguese"][1]), tag=RIGHT)
+        await settle(h)
+        assert heard(h, RIGHT) and not h.backend.texts
+        await say_line(h, HELLO["en"])  # and back in English the guard is as before
+        says(h, *in_pieces(FOREIGN["vietnamese"][0]), tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_short_name_alone_is_still_heard():
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, "What is the name of the capital of Australia, please?")
+        says(h, "Canberra", tag=RIGHT)
+        await settle(h)
+        assert heard(h, RIGHT)
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- 2. "done" while the job runs
+
+CLAIMS = """I've translated the email body into Dutch.|I translated the email for you.|The email has been translated.
+Done, it's in Dutch now.|I've translated the email, and I'll paste it now.|Your translation is ready.|Here's the translation.
+He traducido el correo.|Listo, el correo está traducido.|Aquí tienes la traducción.|Ya terminé la traducción.
+J'ai traduit l'e-mail.|C'est fait, l'e-mail est traduit.|Voici la traduction.|La traduction est prête.
+Ik heb de e-mail vertaald.|De vertaling is klaar.|Hier is de vertaling.
+ترجمت الإيميل.|تمت ترجمة الرسالة.|خلصت الترجمة.|ترجمتلك الإيميل.|الترجمة صارت جاهزة.|لقد ترجمت نص البريد."""
+PLANS = """I'm translating it now.|I'll have it in a moment.|I'm on it.|The translation is still finishing in the background.
+I'll tell you when it's done.|As soon as it's done, I'll read it to you.|It should be ready in a moment.|I'm almost done.
+I've started translating it.|I've asked the worker to translate it.|The email is being translated.|Is it done?|It's not done yet.
+Canberra is the capital of Australia.
+Lo estoy traduciendo ahora.|Estará lista en un momento.|Te aviso cuando esté listo.|Casi listo.|He empezado a traducirlo.
+Je le traduis maintenant.|Ce sera prêt dans un instant.|Je vous dirai quand c'est fini.|C'est presque fini.
+Ik ben het nu aan het vertalen.|Het is zo klaar.|Ik laat het weten zodra het klaar is.|De e-mail wordt vertaald.
+عم ترجم الإيميل هلق.|رح يكون جاهز بعد شوي.|لسا عم بشتغل عليها.|بحكيلك لما تخلص.|سأترجم الرسالة الآن.|جاري الترجمة.
+رح خلصها بسرعة.|دقيقة وبتكون الترجمة جاهزة."""
+
+
+def lines(block: str) -> list[str]:
+    return [s for line in block.splitlines() for s in line.split("|")]
+
+
+@pytest.mark.parametrize("sentence", lines(CLAIMS))
+def test_words_that_say_the_running_work_is_finished(sentence):
+    assert done_claim.claims_finished(sentence)
+    words = sentence.split()  # and in the hand-off sentence the voice waits before it can be heard
+    assert all(done_claim.may_finish(" ".join(words[:n])) for n in range(2, len(words) + 1))
+
+
+@pytest.mark.parametrize("sentence", lines(PLANS))
+def test_plans_and_progress_claim_nothing(sentence):
+    words = sentence.split()
+    for n in range(1, len(words) + 1):
+        assert not done_claim.claims_finished(" ".join(words[:n]), ended=n == len(words)), n
+
+
+async def translating(monkeypatch, gate):
+    model = Gated([[call("text.translate")], [call(job_worker.FINISH, ok=True, summary="Translated the email.")]], gate)
+    h = _brain(monkeypatch, model, {"text.translate": _skill("text.translate", SkillResult(True, "x", verified=True))},
+               language="", ui_language="en")
+    await h.session.start()
+    await say_line(h, "Translate the body of this email to Dutch for me, please.")
+    h.timing = h.session._timing
+    assert (await call_tool(h, "task", call_id="d1", op="delegate", text="Translate the email body to Dutch"))["started"]
+    return h
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["in the hand-off sentence", "in a later turn"])
+def test_a_translation_told_as_done_while_the_job_runs_is_not_played(monkeypatch, first):
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        if not first:
+            says(h, "I'm on it.", tag=RIGHT)
+            await until(lambda: heard(h, RIGHT))
+            await settle(h)
+        says(h, "I've", " translated", " the email", " into Dutch.", tag=WRONG)
+        await until(lambda: any("still running" in t for t in h.backend.texts))
+        await settle(h)
+        note = next(t for t in h.backend.texts if "still running" in t)
+        assert note.startswith("[Voxling] The job is still running") and "still working on it" in note
+        assert not heard(h, WRONG) and "translated" not in shown(h) and h.timing.done_fixes == 1
+        h.speaker.played.clear()
+        says(h, "It's still finishing", " in the background.", tag=RIGHT)  # true, and heard
+        await until(lambda: heard(h, RIGHT))
+        await settle(h)
+        assert h.timing.done_fixes == 1
+        gate.set()
+        await until(lambda: h.session.task_outcomes == ["verified"])
+        says(h, "Done, I've translated the email into Dutch.", tag=b"\x03")  # the honest end
+        await until(lambda: heard(h, b"\x03"))
+        await settle(h)
+        assert "I've translated the email into Dutch." in shown(h) and h.timing.done_fixes == 1
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_claim_that_only_the_end_of_the_turn_settles_is_not_played_either(monkeypatch):
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "The translation", " is ready", tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and "ready" not in shown(h) and h.timing.done_fixes == 1
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_check_that_goes_well_meanwhile_does_not_make_the_job_done(monkeypatch):
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        h.session._note_step_state("check", {"ok": True, "answer": "yes"})
+        says(h, "I'm on it.")
+        await settle(h)
+        says(h, "I've translated", " the email.", tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and h.timing.done_fixes == 1
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_another_request_done_or_answered_meanwhile_is_heard(monkeypatch):
+    """The user goes on to something else while the job runs: only the job itself may not be called done."""
+    async def main():
+        gate = asyncio.Event()
+        h = await translating(monkeypatch, gate)
+        says(h, "I'm on it.")
+        await settle(h)
+        await say_line(h, "When was the Eiffel Tower built, do you know?")
+        timing = h.session._timing
+        says(h, "It was built", " for a fair, which opened in 1889.", tag=RIGHT)
+        await until(lambda: heard(h, RIGHT))
+        await settle(h)
+        assert timing.done_fixes == 0 and "1889" in shown(h)
+        says(h, "The email", " was translated as well.", tag=WRONG)  # that is the job
+        await settle(h)
+        assert not heard(h, WRONG) and timing.done_fixes == 1
+        await say_line(h, "And add milk to my shopping list, please.")
+        timing = h.session._timing
+        h.session._note_step_state("skill", {"ok": True, "skill": "list.add", "verified": True})
+        says(h, "I've added", " milk to your list.", tag=b"\x03")
+        await until(lambda: heard(h, b"\x03"))
+        await settle(h)
+        assert "milk to your list" in shown(h) and timing.done_fixes == 0
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_planners_job_is_not_called_done_before_it_ends():
+    """A job without the job worker (``Brain.run``) is held to the same."""
+    async def main():
+        h = make(language="", ui_language="en", live_job_brain=False)
+        h.deps.decider = None
+        await h.session.start()
+        await say_line(h, "Sort the files in my downloads folder by month, please.")
+        assert (await call_tool(h, "task", call_id="d1", op="delegate", text="Sort my downloads by month"))["started"]
+        says(h, "I'm on it.", tag=RIGHT)
+        await until(lambda: heard(h, RIGHT))
+        await settle(h)
+        says(h, "I've sorted", " your downloads by month.", tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and any("still running" in t for t in h.backend.texts)
+        h.brain.finish()
+        await until(lambda: not h.session.tools.job_running)
+        says(h, "Your downloads are sorted", " by month now.", tag=b"\x03")
+        await until(lambda: heard(h, b"\x03"))
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- 3. a yes that was given is not asked for again
+
+WHAT = 'Save "Budget review" on Friday at 3 pm and invite sara@example.com'
+ASK = ("Please press", " Yes on the card", " to save the event", " and invite Sara.")
+
+
+@pytest.mark.parametrize("sentence", lines("""Please confirm on the card.|Could you press Yes on the card to save it?
+Shall I save the budget review?|Do you want me to invite Sara?|I need your permission first.|Press Yes to invite Sara.
+Confirma en la tarjeta, por favor.|Confirme sur la carte, s'il te plaît.|Druk op Ja op de kaart.|اضغط نعم على البطاقة."""))
+def test_words_that_ask_for_the_yes(sentence):
+    assert asks_yes.asks_yes(sentence, WHAT)
+
+
+@pytest.mark.parametrize("sentence", lines("""On it.|Great, saving it now.|Thanks for confirming, I'm on it.
+You said yes, so I'm saving it.|I'll confirm once it's saved.|Would you like me to play some music?|Your event is saved.
+Gracias por confirmar, lo guardo ahora.|Merci, je l'enregistre.|Bedankt, ik sla het op.|تمام، عم بحفظه هلق.|شكرا على التأكيد."""))
+def test_words_that_do_not(sentence):
+    assert not asks_yes.asks_yes(sentence, WHAT)
+
+
+async def asked(gate, **settings):
+    """A step that waits for the user's yes, and takes until ``gate`` after it."""
+    async def do(args, ctx):
+        await gate.wait()
+        return SkillResult(True, "Saved the event.", verified=True, seen="it is on Friday")
+
+    skill = FunctionSkill("cal.save", "Save an event.", {"type": "object", "properties": {}}, do,
+                          describe_fn=lambda a: WHAT, risk_fn=lambda a, c: Risk("confirm", "It invites a guest.", "send"))
+    h = make(skills={"cal.save": skill}, language="", ui_language="en", **settings)
+    h.deps.decider = None
+    h.session.answer_note_s = 0.02
+    await h.session.start()
+    await say_line(h, "Put a budget review on Friday at 3 pm and invite Sara, please.")
+    h.clock.advance(1.0)
+    out = await call_skill(h, call_id="s1", name="cal.save", args={})
+    assert out["needs_confirmation"]
+    h.backend.push(LiveEvent("turn_complete"))
+    await until(lambda: h.ev.pill is not None)
+    await settle(h)
+    h.clock.advance(1.0)
+    return h
+
+
+def told(h) -> list[str]:
+    return [t for t in h.backend.texts if "The user has said" in t]
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_a_click_stops_the_words_that_ask_for_it(approved):
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        says(h, *ASK[:2], tag=RIGHT, end=False)
+        await until(lambda: heard(h, RIGHT))
+        h.speaker.is_playing = True
+        h.clock.advance(3.8)
+        h.ev.click(approved)
+        await until(lambda: h.speaker.flushes)
+        await settle(h)
+        assert h.ev.captions[-1] == ("voxling", "", True)  # the caption goes
+        captions = len(h.ev.captions)
+        says(h, *ASK[2:], tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG) and len(h.ev.captions) == captions
+        if approved:
+            await until(lambda: told(h))
+            assert "said yes on the screen" in told(h)[0] and "Never ask for that yes again" in told(h)[0]
+        else:  # the step is over at once: that note is the one that tells it
+            await until(lambda: any("said no on the screen" in t for t in h.backend.texts))
+        says(h, "On it.", tag=b"\x03")
+        await until(lambda: heard(h, b"\x03"))
+        gate.set()
+        await settle(h)
+        assert len(told(h)) == approved
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_rest_of_an_ask_already_made_whole_is_not_heard():
+    """The service sends a sentence faster than it is spoken: its turn is over, and most of it waits in the speaker."""
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        says(h, *ASK, tag=RIGHT)
+        await settle(h)
+        h.speaker.is_playing = True
+        flushes = h.speaker.flushes
+        h.ev.click(True)
+        await until(lambda: h.speaker.flushes == flushes + 1)
+        says(h, "On it.", tag=b"\x03")  # and nothing of the next answer is lost
+        await until(lambda: heard(h, b"\x03"))
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_an_ask_that_had_not_begun_never_starts():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        h.clock.advance(0.5)
+        says(h, *ASK, tag=WRONG)  # made before the model knew
+        await settle(h)
+        assert not heard(h, WRONG) and "card" not in shown(h) and len(told(h)) == 1
+        says(h, "On it, saving it now.", tag=RIGHT)
+        await until(lambda: heard(h, RIGHT))
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_spoken_yes_is_not_asked_for_again_either():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        says(h, "Shall I save", " the budget review?", tag=RIGHT)
+        await settle(h)
+        h.clock.advance(4.0)
+        await say_line(h, "yes")
+        await settle(h)
+        assert not told(h)  # it heard the user: a note now would only cut off its own reply
+        h.clock.advance(0.5)
+        says(h, "Please confirm", " that I should save it.", tag=WRONG)
+        await until(lambda: told(h))
+        await settle(h)
+        assert not heard(h, WRONG) and "said yes aloud" in told(h)[0]
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_what_the_voice_says_about_something_else_goes_on():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        await say_line(h, "What is the weather going to be on Friday?")
+        h.clock.advance(1.0)
+        says(h, "Friday looks dry,", " with some sun.", tag=RIGHT, end=False)
+        await until(lambda: heard(h, RIGHT))
+        flushes = h.speaker.flushes
+        h.speaker.is_playing = True
+        h.ev.click(True)
+        await settle(h)
+        assert h.speaker.flushes == flushes
+        gate.set()
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_allowed_step_is_not_called_done_while_it_runs():
+    async def main():
+        gate = asyncio.Event()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: told(h))
+        says(h, "I've saved", " the event.", tag=WRONG)
+        await settle(h)
+        assert not heard(h, WRONG)
+        gate.set()
+        await until(lambda: any("It is done." in t for t in h.backend.texts))
+        await settle(h)
+        says(h, "I've saved", " the event.", tag=RIGHT)
+        await until(lambda: heard(h, RIGHT))
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_next_question_may_be_asked():
+    async def main():
+        gate = asyncio.Event()
+        gate.set()
+        h = await asked(gate)
+        h.ev.click(True)
+        await until(lambda: any("It is done." in t for t in h.backend.texts))
+        h.ev.pill = None
+        out = await call_skill(h, call_id="s2", name="cal.save", args={"n": 2})
+        assert out["needs_confirmation"]
+        says(h, *ASK, tag=RIGHT)
+        await until(lambda: heard(h, RIGHT))
+        await h.session.stop()
+
+    run(main())

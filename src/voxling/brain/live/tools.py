@@ -3690,6 +3690,16 @@ class LiveTools:
                 decided(pc.how, approved)
             except Exception:  # noqa: BLE001 - the step goes on whatever the bookkeeping does
                 log.debug("noting the answer to a step failed", exc_info=True)
+        answered = getattr(self.h, "question_answered", None)
+        if callable(answered):
+            try:
+                answered(pc, approved)  # nothing asks them for it any more, and the model knows
+            except Exception:  # noqa: BLE001 - the step goes on all the same
+                log.warning("live: stopping the words of an answered question failed", exc_info=True)
+
+    def starts_with_a_note(self, pc: Pending) -> bool:
+        """``_narrate`` tells the model at once that this step has started (an install)."""
+        return self._long_step(pc) == "install"
 
     @staticmethod
     def _end_of(pc: Pending, out: dict) -> silent.StepEnd:
