@@ -764,9 +764,6 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
             return ""
         return SAYS_SO
     kind, asks = kind_of(text), _offered(said)
-    if state == RUNNING and not asks and not cut and (
-            _elsewhere(folded, words) if kind in (REQUEST, LOOK) else kind in (TALK, GO) and not about_it(text, words, loose=True)):
-        return ""  # a job is on its way, and this is something else, or a remark
     if not unfinished:  # "Shall I save it as well?" - "Yes": still about that work
         return ANSWERS if asks and kind in (GO, META, TALK) and len(folded.split()) <= FRAGMENT_WORDS \
             and not (things(folded) & _WORK) - things(fold(f"{words} {said}")) else ""
@@ -784,7 +781,7 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
             return CHANGES
         if _MORE_OF_IT.match(folded) and not _its_own(text, words, weak=True):
             return PART_OF_IT
-        return PART_OF_IT if state in (NEW, RUNNING) and _tells_how(folded, words) else ""
+        return ""
     if kind == QUESTION and not (asks and _PICKS.search(folded)) or (
             kind == GO and _ASKING.match(folded) and not _WHY_NOT.match(folded)):  # "did you continue?"
         return ""
@@ -796,39 +793,13 @@ def goes_on(text: str, words: str, state: str, *, said: str = "", cut: bool = Fa
         return SAID_AGAIN
     if kind in (GO, META) or cut or len(folded.split()) <= FRAGMENT_WORDS:
         return "" if (things(folded) & _WORK) - things(fold(f"{words} {said}")) else PART_OF_IT
-    return PART_OF_IT if state in (NEW, RUNNING) and _tells_how(folded, words) else ""
+    return ""
 
 
-# How a thing of the work is to be: "the information should be inside the pictures", "I want each picture to fill the
-# slide". On 31 Dec 2026 such lines came 4 and 16 s after a job had begun, and the job never heard them.
-_SHOULD = re.compile(
-    r"(?<!\w)(?:should|must|has to|have to|needs?|ought to|shall|supposed to|i want|i need|i'd like|i would like|i mean|i meant|make sure|"
-    r"make|put|use|keep|set|write|fill|have|let|add|include|"
-    r"deben?|deberian?|tienen? que|quiero|quisiera|necesito|que (?:sea|sean|este|esten|vaya|vayan|ocupe|ocupen)|pon|haz|usa|"
-    r"doit|doivent|devrait|devraient|il faut|je veux|je voudrais|mets|fais|utilise|"
-    r"moet|moeten|ik wil|zorg|zet|gebruik|"
-    r"لازم|بدي|اريد|عايز|عاوز|ابغي|ابي|يكون|تكون|يكونوا|تاخذ|تاخد|تملا|تعبي|خلي\w*|حط\w*|يجب|ضع|استخدم)(?!\w)")
+# A thing spoken of as one that is there: "the pictures", "each slide".
 _DEFINITE = re.compile(
     r"(?<!\w)(?:the|each|every|all|both|its|their|these|those|this|that|el|la|los|las|cada|todas?|todos?|le|les|l|chaque|tous|toutes|"
     r"de|het|elke?|alle|iedere?|كل|كلها|كلهم|جميع)(?: \w+)? $|(?<!\w)l'$")
-_ANOTHER = re.compile(
-    r"(?<!\w)(?:another|new|second|different|separate|otr[oa]s?|nuev[oa]s?|segund[oa]|autres?|nouve\w+|deuxieme|ander|andere|nieuwe?|tweede|"
-    r"جديد\w*|تاني\w*|ثاني\w*|اخري|اخر)(?!\w)")
-# ... but not to do something else with it: open it, send it, delete it.
-_ACTS_ON = re.compile(
-    r"^(?:open|close|send|email|mail|share|print|upload|download|delete|remove|erase|play|find|search|show|move|copy|rename|export|"
-    r"abre|abrir|cierra|envia\w*|manda\w*|borra\w*|busca\w*|ouvre|ouvrir|ferme|envoie|envoyer|supprime|cherche|sluit|stuur|verstuur|verwijder|zoek|"
-    r"افتح\w*|سكر\w*|اغلق|ابعت\w*|ارسل\w*|احذف\w*|امسح|دور|ابحث)(?!\w)")
-_ACTS_ON_AT = re.compile(rf"(?<!\w)(?:to |and |then |please |you )?{_ACTS_ON.pattern[1:]}")
-# How a hand-over says that something is to be so, in the live model's words: nothing new in itself.
-_APPLIES = content(fold("ensure sure update change adjust modify set apply user users wants wanted requested asked request currently running job work task "
-                        "current existing itself themselves way include place placed put keep"))
-# Said about the work, or to Voxling, and asks nothing of it: "nice, that looks good", "hold on".
-_ONLY_SAYS = re.compile(
-    r"(?<!\w)(?:nice|good|great|cool|beautiful|perfect|lovely|amazing|awesome|wonderful|interesting|funny|wow|haha|bonito|bien|genial|joli|beau|"
-    r"super|mooi|leuk|حلو\w*|جميل\w*|رائع\w*|ممتاز\w*)(?!\w)"
-    r"|^(?:ok |okay |just |please )*(?:wait|hold on|hang on|one (?:moment|second|sec|minute)|give me a (?:moment|second|minute)|espera\w*|un momento|attends|"
-    r"attendez|un instant|wacht\w*|een moment|momentje|استن\w*|لحظه|دقيقه)(?!\w)")
 
 
 def _of_the_work(folded: str, names: Iterable[str]) -> bool:
@@ -837,97 +808,21 @@ def _of_the_work(folded: str, names: Iterable[str]) -> bool:
                for name in names for m in THINGS[name].finditer(folded))
 
 
-def _tells_how(folded: str, words: str) -> bool:
-    """The line says how a thing the work already has is to be, or asks for one more part of it, and names no other work."""
-    known, named = things(fold(words)), things(folded)
-    if not named & known or (named & _WORK) - known or sites(folded) - sites(words) or _ANOTHER.search(folded) \
-            or not _SHOULD.search(folded) or _ACTS_ON.match(_bare(folded)):
-        return False
-    if _of_the_work(folded, named & known):
-        return True
-    return bool(re.match(r"(?:add|include|anade|agrega|incluye|ajoute|voeg|اضف|ضيف|زيد)(?!\w)", _bare(folded)))
+# A line that points at something: "make the font bigger", "take the text out of the pictures". Without it, a request that does
+# not go on with the work ("make a presentation about cats", "open YouTube") is plainly one of its own.
+_POINTS = re.compile(r"(?<!\w)(?:the|each|every|all|both|its?|their|them|these|those|this|that|el|la|los|las|cada|le|les|chaque|de|het|elke?|ze)(?!\w)"
+                     r"|(?<!\w)[وفبكل]?ال\w|(?<!\w)لل\w")
+# What stands around a request and changes nothing in it.
+_AROUND = (r"(?:please|and|also|then|too|as well|can you|could you|por favor|y|tambien|puedes|s'il te plait|s'il vous plait|et|aussi|alsjeblieft|en|ook|"
+           r"لو سمحت|من فضلك|كمان|و)")
+_AROUND_IT = re.compile(rf"^(?:{_AROUND} )+|(?: {_AROUND})+$")
 
 
-# What a document, a deck, an email, an event or a sheet has, besides the ``THINGS``: a line that says how one of these is to be
-# is about the work.
-_PARTS = _any(
-    r"titles?|headings?|headlines?|subtitles?|subjects?|bod(?:y|ies)|texts?|fonts?|tones?|colou?rs?|backgrounds?|styles?|themes?|layouts?|designs?|sizes?|"
-    r"paragraphs?|sections?|chapters?|bullets?|bullet points?|points|tables?|columns?|rows?|cells?|totals?|numbers?|names?|dates?|times?|places?|guests?|languages?|"
-    r"words?|sentences?|greetings?|signatures?|attachments?|logos?|footers?|headers?|information|info|details?|facts|content|sources|captions?|notes|animations?|"
-    r"margins?|borders?|introduction|intro|conclusion|ending|end|beginning|order|length|agenda|location|description|"
-    r"titulos?|encabezados?|asunto|cuerpo|textos?|letras?|tono|color(?:es)?|fondo|estilo|diseno|tamano|parrafos?|secciones?|tablas?|columnas?|filas?|numeros?|"
-    r"nombres?|fechas?|horas?|lugar|invitados|idioma|palabras?|frases?|saludo|firma|adjuntos?|informacion|detalles?|datos|contenido|fuentes|notas|"
-    r"titres?|objet|corps|textes?|polices?|ton|couleurs?|fond|taille|paragraphes?|tableaux?|colonnes?|lignes?|nombre|noms?|dates?|heure|lieu|invites|langue|mots?|"
-    r"phrases?|salutations?|signature|pieces? jointes?|informations?|contenu|sources|"
-    r"titels?|onderwerp|tekst(?:en)?|lettertype|toon|kleur(?:en)?|achtergrond|stijl|grootte|alinea s?|tabel(?:len)?|kolom(?:men)?|rij(?:en)?|getallen|naam|namen|"
-    r"datum|tijd|plaats|gasten|taal|woorden|zin(?:nen)?|begroeting|handtekening|bijlagen?|informatie|inhoud|bronnen",
-    "عنوان|عناوين|موضوع|نص|نصوص|كتابه|خط|لون|الوان|خلفيه|ستايل|تصميم|حجم|فقره|فقرات|جدول|عمود|رقم|ارقام|اسم|اسماء|تاريخ|وقت|مكان|ضيوف|لغه|كلمات|جمله|تحيه|توقيع|مرفق|معلومات|"
-    "معلومه|تفاصيل|محتوي|مصادر")
-_IT = re.compile(r"(?<!\w)(?:it|its|them|they|(?:make|do|write|want|need|like|keep|put) (?:this|that|these|those)|(?:haz|pon|escribe|quiero|deja|cambia)\w*(?:lo|la|los|las)|"
-                 r"lo quiero|la quiero|(?:le|la|les) (?:veux|voudrais)|fais (?:le|la|les)|mets (?:le|la|les)|(?:maak|zet|doe|wil) (?:het|ze|die|dat)|"
-                 r"\w{2,}(?:ها|هم)|خلي(?:ه|ها|هم))(?!\w)")
-# The user's own doing: "I should call the bank", "I have to go now", "I'll be there in a minute".
-_OWN_DOING = re.compile(
-    r"(?<!\w)(?:i|we|he|she)(?: just| really| also| still)? (?:should|must|have to|has to|had to|need to|needs to|got to|gotta|ought to|will|am going to|can't|cannot)(?! (?:have|see|get|be able)(?!\w))(?!\w)|"
-    r"(?<!\w)(?:i'll|we'll|i've got to|i'm going to|i'm|we're|he's|she's)(?!\w)|(?<!\w)(?:tengo que|tenemos que|debo|voy a|vamos a|estoy|je dois|je vais|je suis|on doit|il faut que je|"
-    r"ik moet|ik ga|ik ben|we moeten|لازم (?:اروح|اطلع|احكي|اتصل|انام|امشي|نروح)|رايح|رايحه|رح (?:اروح|اطلع)|انا)(?!\w)")
-# What a text is to say: "tell them it is late", "mention the deadline", "say thank you at the end".
-_TO_SAY = re.compile(r"^(?:and |also |then |please |y |et |en |ook |و)*(?:tell (?:them|him|her|\w+ (?:that|to))|say|mention|ask|write|sign|thank|explain|invite|call it|name it|"
-                     r"di(?:les|le)?|menciona|pregunta\w*|escribe|firma|agradece|dis (?:leur|lui)|mentionne|demande|ecris|signe|remercie|"
-                     r"zeg|vermeld|vraag|schrijf|bedank|قول\w*|احكي\w*|اذكر|اسال\w*|اكتب\w*)(?!\w)")
-# Something is wrong with a part of the work: "the pictures are too dark".
-_AMISS = re.compile(r"(?<!\w)(?:too|wrong|missing|not (?:right|enough)|demasiado\w*|mal|falta\w*|trop|manque\w*|te (?:klein|groot|donker|licht|lang|kort)|fout|ontbre\w+|كتير|غلط|ناقص\w*)(?!\w)")
-_STATES = re.compile(
-    r"(?<!\w)(?:is|are|was|were|am|isn't|aren't|has|have|had|it's|that's|there's|he's|she's|they're|wants?|took|takes|calls|called|comes|came|loves?|likes?|"
-    r"es|esta|estan|son|hay|tiene|quiere|llama|llego|est|sont|etait|a|ont|il y a|appelle|arrive|zijn|heeft|belt|komt|staat|بيتصل|عم|اجا|اجت|وصل\w*)(?!\w)")
-_BEGINS_WITH_WHERE = re.compile(r"^(?:and |but |also )*(?:in|on|at|with|without|for|to|about|by|from|as|en|con|sin|para|sobre|de|dans|avec|sans|pour|sur|a|met|zonder|voor|over|op|"
-                                r"مع|بدون|عن|علي|في|من|ل\w{2,}|ب\w{2,})(?!\w)")
-
-# Somewhere else on the PC, or no work on it at all: an alarm, a wallpaper, a post.
-_ELSEWHERE = _any(
-    r"alarms?|timers?|stop ?watch|wall ?papers?|screen ?savers?|lock screen|(?:take|make|grab) (?:me )?(?:a |another )?screen ?shots?|remind (?:me|us)|instagram|insta|facebook|tik ?tok|twitter|linkedin|snapchat|pinterest|"
-    r"(?:my |the )?phones?|alarmas?|temporizador\w*|fondo de (?:pantalla|escritorio)|recuerdame|telefono|movil|celular|alarmes?|minuteur|reveil|fond d'ecran|"
-    r"rappelle moi|telephone|portable|wekkers?|herinner me|telefoon|mobiel|bureaubladachtergrond|achtergrond van (?:mijn|het) (?:scherm|bureaublad|pc)",
-    "منبه|موقت|خلفيه (?:ال|لل)?(?:شاشه|جهاز|كمبيوتر|سطح)|ذكرني|ذكريني|فكرني|انستغرام|انستا|انستقرام|فيسبوك|تيك توك|تويتر|تلفون|موبايل|جوال")
-_MY_TARGET = re.compile(r"(?<!\w)(?:to|onto|into|as|on|in|a|en|como|sur|comme|dans|op|als|in|naar|aan) (?:my|our|mi|mis|mon|ma|mes|mijn|onze) (?P<it>(?:\w+ ?){1,2})")
-_OTHER_ONE = re.compile(r"(?<!\w)(?:other|old|otra|otro|autre|ancien\w*|andere|oude) (?=(?P<it>\w+))(?!(?:slides?|pages?|sheets?|diapo\w*|hojas?|dia s)(?!\w))")
-
-
-def _elsewhere(folded: str, words: str) -> bool:
-    """A request that uses the name of something the work has, for something that is no part of it: "put the picture of my cat as
-    my wallpaper", "add a picture to my Instagram post", while a deck with pictures is made."""
-    known = fold(words)
-    if any(m.group().split()[-1] not in known.split() for m in _ELSEWHERE.finditer(folded)):
-        return True
-    has = things(known)
-    for m in _MY_TARGET.finditer(folded):
-        target = m["it"]
-        if not things(target) & (has | {"desktop", "file"}) and not _PARTS.search(target) and not content(target) & content(known):
-            return True
-    return any(things(m["it"]) & _FILLED for m in _OTHER_ONE.finditer(folded))
-
-
-def about_it(text: str, words: str, *, loose: bool = False) -> bool:
-    """A line said while the work ``words`` asked for is being done is about that work: it says how something of it is to be, or
-    what goes into it. "Dinner is ready" and "my mom is calling" are not, and the job was told them as the user's wishes (review
-    of 31 Dec 2026). ``loose``: the job is about to ask something, so a few words with no sentence in them count ("Sam Reed")."""
-    folded = fold(text)
-    if _elsewhere(folded, words):
-        return False
-    if rest_of_sentence(text):
-        return True
-    if _OWN_DOING.search(folded) or _ONLY_SAYS.search(folded) and not _SHOULD.search(folded):
-        return False
-    kind = kind_of(text)
-    part = bool(things(folded) & things(fold(words)) or _PARTS.search(folded))
-    if _TO_SAY.match(folded) or kind in (REQUEST, LOOK):
-        return True  # (``goes_on`` has said that it is no request of its own)
-    if _SHOULD.search(folded) or _AMISS.search(folded):
-        return part or bool(_IT.search(folded))
-    if _STATES.search(folded):
-        return False
-    return (part or loose or bool(re.search(r"\d", folded) or counts(folded) or _CORRECTS.search(folded) or _BEGINS_WITH_WHERE.match(folded)
-                                  or _META.match(folded))) and len(folded.split()) <= FRAGMENT_WORDS + 4
+def same_words(a: str, b: str) -> bool:
+    """The same request, word for word: only "and", "please" or "too" around it may differ. A shared word or a shared thing is no
+    match ("make a presentation about cats" is not the one about robots; review of 31 Dec 2026)."""
+    a, b = (_AROUND_IT.sub("", " ".join(fold(x).split())) for x in (a, b))
+    return bool(a) and a == b
 
 
 _THANKS = frozenset(fold("eso es todo tout alles okay thanks thank great good nice cool perfect fine alright gracias genial vale merci super parfait bedankt "
@@ -1134,51 +1029,24 @@ _WHOLE_JOBS = frozenset({"web.articles_to_docs", "web.mail_with_files", "office.
 _LOOKS = READ_ONLY_SKILLS | {"files.find_and_read", "web.links", "web.search"}
 _STOPPED = re.compile(r"(?<!\w)(?:never ?mind|forget (?:it|about it)|cancel|leave it|not now|no thanks|dejalo|olvidalo|"
                       r"laisse tomber|oublie|laat maar|vergeet het|خلاص|انسي|بلاش|لا شكرا|الغي)(?!\w)")
-# "Never mind", "stop", "no, cancel that": the whole of a sentence, or how the line begins. "To cancel my appointment" is what an
-# email is about, and "stop the music" is a request of its own: neither is one.
-_OFF = (r"(?:never ?mind|forget (?:about )?it|forget that|scratch that|drop it|leave it(?: there)?|stop|cancel|abort|enough|"
-        r"(?:do not|don't)(?: (?:do|write|make|send|start|create|bother)(?: it| that| anything)?)?|"
-        r"para|parate|basta|detente|cancela(?:lo|la)?|dejalo|dejala|olvidalo|olvidala|olvidate|no lo hagas|no hagas nada|"
-        r"stoppe|arrete|arretez|annule|annulez|laisse(?:z)? tomber|oublie(?:z)?|ne (?:le|la) fais pas|ne fais rien|"
-        r"stop maar|annuleer|laat maar|vergeet (?:het|maar)|hou(?:d)? (?:maar )?op|doe (?:het )?maar niet|"
-        r"خلاص|خلص|بطل|بطلت|وقف|وقفي|اوقف|توقف|بلاش|انسي|انساها|انساه|الغي\w{0,3}|الغ|لا تعمل\w{0,3}|لا تكتب\w{0,3}|ما تعمل\w{0,3}|ما بدي)")
-_OFF_WITH = (r"(?:no|nope|nee|non|لا|ok|okay|oh|ah|well|actually|sorry|wait|please|just|now|then|voxling|thanks|thank you|for now|"
-             r"it|this|that|that's|thats|everything|all of it|the (?:whole )?(?:thing|job|task|request)|"
-             r"mejor|espera|perdon|por favor|ya|todo|eso|esto|gracias|vale|bueno|"
-             r"en fait|attends|pardon|s'il te plait|s'il vous plait|ca|cela|tout|merci|bon|finalement|"
-             r"wacht|toch|eigenlijk|dat|dit|het|alles|alsjeblieft|bedankt|maar|sorry|"
-             r"استني|لحظه|لو سمحت|من فضلك|شكرا|كل شي|كلشي|هذا|هاد|هاي|هذه|طيب|اوكي)")
-_IS_OFF = re.compile(rf"^(?:{_OFF_WITH} )*(?:{_OFF}(?: {_OFF_WITH})*(?: |$))+$")
-_ONLY_NO = re.compile(r"^(?:(?:ok|okay|oh|ah|well|actually|sorry|wait|please|voxling|perdon|espera|en fait|attends|wacht|eigenlijk|طيب) )*"
-                      r"(?:(?:no|nope|nee|non|لا)(?: |$))+(?:(?:thanks|thank you|please|sorry|gracias|merci|bedankt|شكرا)(?: |$))*$")
-_ARTICLES = frozenset("the my that this a an el la un una mi le l les une mon ma de het een mijn".split())
-_OFF_FIRST = re.compile(rf"^(?:{_OFF_WITH} )*(?:never ?mind|forget it|scratch that|dejalo|olvidalo|laisse tomber|laat maar|vergeet het|خلاص|بلاش)(?!\w)"
-                        r"(?! (?:the|about|my|that|if|el|la|les?|de|het|ال\w+)(?!\w))")
+# The whole line takes a request back: these, with only the words of ``_OFF_WITH`` around them.
+_OFF = (r"(?:never ?mind(?: (?:it|that))?|(?:forget|scratch|drop|skip|leave|stop|cancel) (?:it|that|this|everything|all of it)(?: there)?|forget about (?:it|that)|"
+        r"stop|cancel|abort|not now|(?:that's )?enough|no|nope|nah|don't (?:bother|do (?:it|that|anything))|"
+        r"i(?:'ve)? changed my mind|i (?:don't|do not) (?:need|want) (?:it|that|this)(?: any ?more)?|"
+        r"mejor no|ya no(?: lo (?:quiero|necesito))?|ahora no|para|basta|detente|cancela(?:lo)?|dejalo|olvidalo|no lo hagas|(?:he cambiado|cambie) de (?:idea|opinion)|"
+        r"non|laisse(?:z)?(?: tomber)?|oublie(?:z)?(?: ca)?|arrete(?:z)?|annule(?:z)?|pas maintenant|ne (?:le|la) fais pas|j'ai change d'avis|"
+        r"nee|niet doen|laat maar|vergeet (?:het|maar)|niet nu|toch niet|stop maar|annuleer|doe maar niet|ik heb me bedacht|"
+        r"لا|خلاص|خلص|بلاش|وقف|توقف|الغ(?:ي|يه|يها)?|انس(?:ي|اه|اها|ي الموضوع|ي الامر)?|مش (?:هلا|الان|دلوقتي)|ليس الان|ما بدي (?:ياه|ياها)|غيرت رايي)")
+_OFF_WITH = (r"(?:ok|okay|oh|ah|hmm+|um+|uh|well|actually|sorry|wait|please|just|now|then|voxling|thanks|thank you|for now|"
+             r"espera|perdon|por favor|ya|gracias|vale|bueno|en fait|attends|pardon|s'il te plait|s'il vous plait|merci|bon|finalement|"
+             r"wacht|eigenlijk|alsjeblieft|bedankt|استني|لحظه|لو سمحت|من فضلك|شكرا|طيب|اوكي)")
+_IS_OFF = re.compile(rf"^(?:{_OFF_WITH} )*{_OFF}(?: (?:{_OFF}|{_OFF_WITH}))*$")
 
 
-def calls_off(text: str, request: str = "") -> bool:
-    """A line that takes back the request still being started: nothing of it is to be done. "Cancel the email" is one too, when
-    ``request`` is that email."""
-    parts = clauses(text)
-    if not parts or _said_outright(text)[0] > 0:  # "stop. No wait, continue"
-        return False
-    mine = [THINGS[name] for name in things(fold(request))]
-    for i, part in enumerate(parts):
-        rest = part
-        for pattern in mine:
-            rest = pattern.sub(" ", rest)
-        if rest != part:
-            rest = " ".join(w for w in rest.split() if w not in _ARTICLES)
-        if _IS_OFF.match(rest) or i == 0 and _OFF_FIRST.match(part):
-            return True
-    return _ONLY_NO.match(" ".join(parts)) is not None
-
-
-def _after_off(text: str) -> bool:
-    """A line that takes a request back asks for something else as well: "never mind, open YouTube"."""
-    left = [_OFF_FIRST.sub("", p).strip() for p in clauses(text) if not calls_off(p)] + [
-        _OFF_FIRST.sub("", p).strip() for p in clauses(text) if calls_off(p) and not _IS_OFF.match(p) and _OFF_FIRST.match(p)]
-    return any(_says_something(p) and kind_of(p) in (REQUEST, LOOK, QUESTION) for p in left)
+def calls_off(text: str) -> bool:
+    """A line that takes back the request still being started, and says nothing else. "Never mind, to Dana" and "cancel my
+    appointment" are part of the request."""
+    return _IS_OFF.match(" ".join(fold(text).split())) is not None
 
 
 _PICKS = re.compile(r"(?<!\w)(?:how about|what about|maybe|let's (?:go with|use|take)|go with|i(?:'ll| will)? (?:take|prefer|choose|pick|like)|que tal|"
@@ -1202,11 +1070,11 @@ class Asked:
         self.works: list[Work] = []  # the user's pieces of work, the latest last
         self.on: tuple[Work, str, int] | None = None  # the newest line goes on with this work: how, and which line
         self.taken = -1  # the line a job took up by itself: while it runs (``rest_for``), or about to end (``newer_words``)
-        self._taken_for: Work | None = None  # ... and the work it is part of
+        self._took: tuple[Work, list[str]] | None = None  # ... with the work it is part of, and all such lines of that work
+        self.told = -1  # the line a running job was only told of (``rest_for``)
         self.off = 0  # how often a hand-over that had not started yet was to be called off (``call_off``)
         self.handing = 0  # hand-overs that wait or are judged now
         self.listening = False  # ... and one of them waits for the rest of the user's words
-        self.taken_words = ""  # ... and what that line says
         self.checks: list[tuple[str, str, float]] = []  # (verdict, why, seconds) of each job, for tests and probes
 
     # ------------------------------------------------------------------ what is said
@@ -1403,7 +1271,7 @@ class Asked:
             self.works = [w for w in self.works if w.drafts is not drafts]
             work.later = [*work.later, ("", line[:600])][-8:]
             self.tools.skills.drafts = work.drafts
-        if line:
+        if line and self.taken != self.heard_n:
             work.drafts.add(line)
 
     def newer_words(self, work: Work) -> str:
@@ -1411,93 +1279,57 @@ class Asked:
         that before it ends. "" when there is nothing, or when it is something else."""
         on = self._on_now()
         text = self.piece
-        if on is None or on[0] is not work or (on[1] == PART_OF_IT and not (
-                _says_something(text) and about_it(text, work.words, loose=True))):
+        if on is None or on[0] is not work or self.told == self.heard_n or (on[1] == PART_OF_IT and not _says_something(text)):
             return ""
         self._taken_up(work, text)
         log.info("asked: the user said more while the job was ending (%s): it does that too", on[1])
         return text
 
-    def rest_for(self, work: Work | None) -> str:
-        """The newest line goes on with ``work`` while its job runs, and asks something of it: the rest of its sentence ("in
-        a Word document on my desktop"), or how it is to be ("each picture should fill the slide"). The job needs that
-        now, not when it ends. "" when the line is anything else.
+    def rest_for(self, work: Work | None) -> tuple[str, bool]:
+        """The newest line, for ``work``'s job that runs now, and whether it is surely asked of it. Every line goes to the job
+        while it can still change something, except a request that is plainly one of its own (the live model hands that over)
+        and a bare "okay, thanks". No rule here decides whether a line is about the job: one that may not be is only told, as
+        something the user said, and the job's worker judges it (``JobWorker.add``).
 
-        31 Dec 2026: only the rest of a sentence was passed on. "The information should be inside the pictures" was
-        logged as part of the work and kept in ``Work.later``, and the job made the deck without it. The newest piece
-        alone counts: two pieces said close together are one ``Line``, which starts with the request the job has."""
-        on = self._on_now()
-        text = self.piece
-        if on is None or on[0] is not work or not text:
-            return ""
-        if not self._asks_of(work, on[1], text):
-            log.info("asked: it asks nothing new of the job that runs: not passed on")
-            return ""
-        self._taken_up(work, text)
-        log.info("asked: the user said more while the job runs (%s): it hears it now", on[1])
-        return text
+        31 Dec 2026: "the information should be inside the pictures" was kept in ``Work.later``, and the job made the deck
+        without it. A filter for remarks then lost "don't send it", which is far worse than a worker that reads "dinner is
+        ready". The newest piece alone counts: two pieces said close together are one ``Line``, which starts with the request."""
+        text, on, kind = self.piece, self._on_now(), kind_of(self.piece)
+        if work is None or on is not None and on[0] is not work or not [
+                w for w in fold(text).split() if w not in _FILLER and w not in _THANKS]:
+            return "", False
+        asks = kind in (REQUEST, LOOK)
+        if on is None and asks and not _POINTS.search(fold(text)):
+            return "", False
+        if on is not None and (rest_of_sentence(text) or asks and on[1] not in (SAYS_SO, SAID_AGAIN)):
+            self._taken_up(work, text)
+            log.info("asked: the user asked for more while the job runs (%s): it hears it now", on[1])
+            return text, True
+        self.told = self.heard_n
+        work.drafts.heard.append((len(work.drafts.lines), text))
+        log.info("asked: the user said something while the job runs: it hears it now, and judges it")
+        return text, False
 
     def _taken_up(self, work: Work, text: str) -> None:
         """The job that runs does this too: no other job starts for it."""
         for line in self.lines:
             line.used = True
-        self.taken, self.taken_words, self._taken_for = self.heard_n, text, work
+        had = self._took[1] if self._took is not None and self._took[0] is work else []
+        self.taken, self._took = self.heard_n, (work, [*had, text])
         work.drafts.add(text)
 
-    @staticmethod
-    def _asks_of(work: Work, how: str, text: str) -> bool:
-        """Is there something in a line that goes on with ``work`` for the job that is doing it now? A remark is not
-        passed on, and neither are "continue" and the same request once more with nothing new in it."""
-        folded = fold(text)
-        if rest_of_sentence(text):
-            return True
-        if how == SAYS_SO:
-            rest = _said_outright(text)[1]
-            return _says_something(_cleared(rest)[1] if rest else "")
-        if how == SAID_AGAIN:
-            before = fold(" ".join([work.words, *(t for _said, t in work.later[:-1])]))
-            return bool(_details(folded) - _details(before) or counts(folded) - counts(before) or things(folded) - things(before))
-        return about_it(text, " ".join([work.words, *(t for _said, t in work.later[:-1])])) and bool(
-            _says_something(text) or [w for w in folded.split() if w not in _LITTLE and w not in _THANKS and w not in _FILLER])
-
     def has_already(self, job: str) -> bool:
-        """The live model hands over ``job``, and the job that runs took the user's newest line up by itself: is ``job`` that
-        line and nothing else? The model hands a new request over a moment before its words are written out; until then the
-        newest line is still the one that was taken, and "Open YouTube" was answered "Added" and done by nobody (review of
-        31 Dec 2026). So only what can be compared word by word counts: anything new in it (a word, a number, another thing,
-        "don't", another language) goes on as a hand-over. Told twice, the worker does it once (``JobWorker._added``)."""
-        line, work = self.taken_words, self._taken_for
-        if self.taken != self.heard_n or not line or (spoken_language(job) or "en") != (spoken_language(line) or "en"):
+        """The live model hands over ``job``, and it is word for word what the job was asked, or a line that job took up by
+        itself. Anything else is a hand-over like any other: a new request often comes a moment before its words are
+        written out, when the newest line is still the one that was taken."""
+        if self.taken != self.heard_n or self._took is None:
             return False
-        a, b = fold(job), fold(line)
-        whole = fold(work.words) if work is not None else ""
-        if set(re.findall(r"\d+", a)) - set(re.findall(r"\d+", f"{b} {whole}")) or bool(_NOT.search(a)) != bool(_NOT.search(b)):
-            return False
-        if any(p.search(a) and not p.search(b) for p in (_ACTS_ON_AT, _ANOTHER)) or things(b) - things(a):
-            return False
-        mine, theirs = content(a) - _APPLIES, content(b)
-        if work is not None and content(whole) and len(content(whole) & mine) * 3 >= len(content(whole)) * 2:
-            return not mine - theirs - content(whole)  # the whole request once more, with the line
-        inside = " ".join(m.group() for name in things(whole) & _FILLED for m in THINGS[name].finditer(a))  # "in the presentation"
-        return bool(mine & theirs) and not mine - theirs - content(inside)
+        work, lines = self._took
+        return any(same_words(job, x) for x in (work.words, *lines))
 
     def did_that(self, job: str) -> bool:
-        """The job that took the newest line up has ended, and it did it. Is ``job`` that work (told in any words), or something
-        of its own, which only its hand-over has told so far?"""
-        if self.taken != self.heard_n or not self.did_it():
-            return False
-        return not self._names_new(job)
-
-    def _names_new(self, job: str) -> bool:
-        """The hand-over names a thing or a site that the work of the newest line knows nothing of, or shares no word with it
-        ("turn the volume up"); in another language only things and sites can be compared."""
-        work = self._taken_for
-        known = " ".join([self.taken_words, work.all_words() if work is not None else ""])
-        a, b = fold(job), fold(known)
-        if (things(a) & _WORK) - things(b) or sites(job) - sites(known):
-            return True
-        mine = content(a) - _APPLIES
-        return bool(mine) and (spoken_language(job) or "en") == (spoken_language(known) or "en") and not mine & content(b)
+        """``has_already``, for a job that has ended and did it."""
+        return self.has_already(job) and self.did_it()
 
     def nothing_since(self, since: float) -> bool:
         """Nothing has been heard since ``since``: the user's words may still be on their way."""
@@ -1608,19 +1440,15 @@ class Asked:
 
     def called_off(self) -> dict:
         """What the live model is told instead of starting a request the user has just taken back."""
-        last = self.lines[-1] if self.lines else None
-        said = _after_off(self.piece)
         for line in self.lines:
-            line.used = line is not last or not said
+            line.used = True
         for work in self.works:
-            work.dropped = work.dropped or work.state == NEW and (not said or work.drafts is not self.tools.skills.drafts)
+            work.dropped = work.dropped or work.state == NEW
         log.info("asked: the request was called off before it started")
         self.checks.append(("called off", "", 0.0))
-        quoted = self.piece[:300].replace('"', "'")
         return {"started": False, "status": "called_off", "note": (
             "Nothing was started: the user took this request back before it began. Do not start it, and do not ask about it. "
-            + (f'They said: "{quoted}". Do what else they ask for in it now, and nothing of the request before it.' if said
-               else "Say in a word or two that it is off."))}
+            "Say in a word or two that it is off.")}
 
     async def _judged(self, job: str, answers: bool) -> tuple[str, dict | None]:
         started, off = time.perf_counter(), self.off
@@ -1656,7 +1484,7 @@ class Asked:
         if held is not None:
             return (self._whole(held, job), None) if held.answers else (job, self._waiting(held, first=True))
         on = self._on_now()
-        if on is None and self.lines[-1].used:  # nothing new was said: the same work again, or the rest of it?
+        if on is None and self.lines[-1].used or self.told == self.heard_n and not self.tools.job_running:  # nothing new was said: the same work again, or the rest of it?
             again = getattr(self.tools.h, "already_done", None)
             note = await again(job) if callable(again) else ""
             if note:
@@ -1675,8 +1503,6 @@ class Asked:
             on = self._on_now()
             verdict = Verdict(RUN, f"goes on with the work before it: {on[1]}", GO) if (
                 self._asked_to_go_on(on)) else judge(job, self.lines)
-        if verdict.what != RUN and self.taken == self.heard_n and self.tools.job_running and not self._names_new(job):
-            verdict = Verdict(RUN, "about the work of the job that runs", verdict.kind)  # their newest line, in other words
         if verdict.what == UNSURE:
             verdict = await self._decide(job, verdict)
         took = time.perf_counter() - started
@@ -1753,7 +1579,7 @@ class Asked:
                     "in it), and do not ask the user for what they said. Else ask, in one short sentence, only for what is "
                     "missing. Do not open the app meanwhile.")}
             await asyncio.sleep(0.05)
-        if self.heard_n != n and calls_off(self.piece, job):
+        if self.heard_n != n and calls_off(self.piece):
             self.off += 1
         elif self.heard_n != n:
             rest = self.lines[-1].text if self.lines[-1] is not line else line.text
@@ -1780,13 +1606,13 @@ class Asked:
         """"I want you to write an email" was said, the user goes on ("to Sam, about the invoice"), and the job was handed over
         after the first clause (31 Dec 2026: an empty draft was opened, and the rest cost a second job). (The job with
         what they said meanwhile, whether that was another request instead.) With nobody speaking, nothing waits."""
-        n, began, quiet, off, request = self.heard_n, time.monotonic(), 0.0, self.off, self.lines[-1].text
+        n, began, quiet, off = self.heard_n, time.monotonic(), 0.0, self.off
         drafts, more = self.tools.skills.drafts, []
         work = self._work_of(drafts)
         while (now := time.monotonic()) - began < CUT_SPEAKING_S and self.off == off:
             if self.heard_n != n:
                 n, quiet = self.heard_n, now
-                if calls_off(self.piece, request):  # not one more word of the request, and not another request beside it
+                if calls_off(self.piece):  # not one more word of the request, and not another request beside it
                     self.off += 1
                     break
                 if not self.same_line and self._on_now() is None:

@@ -5,7 +5,8 @@
 - A step whose turn comes after the user said more is planned again, and the user is never asked about an old version.
 - A job that ended as "not sure" is not shown as checked, and only a second clear no ends one so.
 - Words the job never read are told in every ending.
-- A remark, or a request for something else, does not join the job.
+- What the user says while the job runs goes to its worker, which judges whether it is about the job; no rule here drops a line.
+- "Already done" is answered only for the same words, and nothing here makes a step run without the yes it needs.
 
 Stand-ins everywhere: no model, no Office, no mail, no window."""
 from __future__ import annotations
@@ -13,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import datetime
 
 import pytest
 
@@ -25,14 +25,15 @@ from tests.test_words_added_while_a_job_runs import (AGAIN, BARE, DECK, DO_DECK,
                                                      Studio, _home, _look, reported)  # noqa: F401
 from tests.test_work_goes_on import finish
 from voxling.brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL
-from voxling.brain.live import asked, job_worker
+from voxling.brain.live import asked, job_worker, tools as live_tools
 from voxling.brain.live.base import LiveEvent
-from voxling.skills import calendar_check
+from voxling.skills import calendar_change, calendar_check
 from voxling.skills.base import FunctionSkill, Risk, SkillResult
 
 MAIL = "Write an email to Sam at sam@example.com about the invoice"
 SPANISH = "the subject should be in Spanish"
 TEXT = {"type": "string"}
+SARA = "and send it to Sara too"
 
 
 async def _deck_runs(monkeypatch, model, judge=None):
@@ -77,11 +78,11 @@ def test_the_line_the_job_took_up_itself_is_not_given_to_it_a_second_time(monkey
 
     async def main():
         h, studio = await _deck_runs(monkeypatch, model)
-        await _say(h, INSIDE)
+        await _say(h, SARA)
         given = []
         add = job_worker.JobWorker.add
-        monkeypatch.setattr(job_worker.JobWorker, "add", lambda self, text: given.append(text) or add(self, text))
-        task = asyncio.ensure_future(_hand(h, "The information should be inside the pictures", "d2"))
+        monkeypatch.setattr(job_worker.JobWorker, "add", lambda self, text, **kw: given.append(text) or add(self, text, **kw))
+        task = asyncio.ensure_future(_hand(h, "Send it to Sara, please", "d2"))
         await asyncio.sleep(0.05)
         studio.go_on.set()
         out = await task
@@ -90,33 +91,81 @@ def test_the_line_the_job_took_up_itself_is_not_given_to_it_a_second_time(monkey
         return out, given
 
     out, given = live.run(main())
-    assert out["added"] is True and not given and INSIDE in json.dumps(model.seen[1])
+    assert out["added"] is True and not given and SARA in json.dumps(model.seen[1])
 
 
-@pytest.mark.parametrize("job, same", [
-    (INSIDE, True), ("Put the information inside the pictures", True), ("The information inside the pictures themselves", True),
-    ("Open YouTube", False), ("Email the presentation to Sam", False), ("Make a Word document about cats", False),
-    ("The information should be inside the pictures and email it to Sam", False), ("Put the information on the last slide", False)])
-def test_the_job_has_it_already_only_when_it_is_those_words(job, same):
+def _took(line=SARA):
     desk = Desk()
     desk.say(DECK)
     desk.job()
-    desk.say(INSIDE, 30.0)
-    assert desk.tools.asked.rest_for(desk.work) == INSIDE
+    desk.say(line, 30.0)
+    assert desk.tools.asked.rest_for(desk.work) == (line, True)
+    return desk
+
+
+OTHERS = ["Make a presentation about cats", "Print the presentation", "Translate the presentation into Arabic", "Add a slide about the history of robots",
+          "Rename the presentation to Bots", "Delete the presentation", "Do not send it to Sara", "Send it to Dana too", "Open YouTube",
+          "Take the information out of the pictures", "Send it to Sara and Dana"]
+
+
+@pytest.mark.parametrize("job, same", [(SARA, True), ("Send it to Sara", True), (f"{DECK}, please", True), *((x, False) for x in OTHERS)])
+def test_already_has_it_and_already_done_mean_the_same_words(job, same):
+    desk = _took()
     assert desk.tools.asked.has_already(job) is same
+    desk.work.state = asked.DONE
+    assert desk.tools.asked.did_that(job) is same
 
 
-@pytest.mark.parametrize("job, did", [(INSIDE, True), ("Make the robots presentation with the information inside the pictures", True),
-                                      ("Open YouTube", False), ("Turn the volume up", False), ("Set a timer for ten minutes", False),
-                                      ("Make a Word document about cats", False)])
-def test_a_new_request_after_the_job_ended_is_not_called_done_already(job, did):
+def test_words_the_job_was_only_told_of_are_still_handed_over():
+    """Its worker may have ignored them: the live model's hand-over of the very same words is no repeat."""
     desk = Desk()
     desk.say(DECK)
     desk.job()
     desk.say(INSIDE, 30.0)
-    assert desk.tools.asked.rest_for(desk.work) == INSIDE
+    assert desk.tools.asked.rest_for(desk.work) == (INSIDE, False)
+    assert not desk.tools.asked.has_already(INSIDE)
     desk.work.state = asked.DONE
-    assert desk.tools.asked.did_that(job) is did
+    assert not desk.tools.asked.did_that(INSIDE)
+
+
+class Sane(Judge):
+    """Yes for the deck's own request, and for a hand-over only when it can see that the job was asked that; else no idea."""
+
+    def __init__(self) -> None:
+        super().__init__(0.97)
+
+    async def ask(self, jpeg, context, questions):
+        first = context.split("\n")[0]
+        self.covers = [0.97 if DECK in first or "Sara" in first and f'"{SARA}"' in context else 0.5]
+        return await super().ask(jpeg, context, questions)
+
+
+async def _after_the_deck(monkeypatch, model, judge, late):
+    """The deck job took SARA up and ended; then ``late`` is handed over, before its words are written out."""
+    h, studio = await _deck_runs(monkeypatch, model, judge)
+    await _say(h, SARA)
+    studio.go_on.set()
+    await reported(h)
+    before = len(model.seen)
+    out = await _hand(h, late, "d2")
+    await _ended(h)
+    await h.session.stop()
+    return out, before
+
+
+@pytest.mark.parametrize("late", OTHERS[:5])
+def test_a_new_request_right_after_the_job_reaches_a_worker(monkeypatch, late):
+    model = ScriptModel([[*DO_PICTURES, *DO_DECK], DO_DECK, *[finish(True, "ok")] * 12])
+    out, before = live.run(_after_the_deck(monkeypatch, model, Sane(), late))
+    assert out["started"] is True and late in json.dumps(model.seen[before:])
+
+
+@pytest.mark.parametrize("judge, started", [(Sane, False), (None, True)], ids=["with the decision model", "without it, as before"])
+def test_the_added_line_handed_over_late_in_other_words(monkeypatch, judge, started):
+    model = ScriptModel([[*DO_PICTURES, *DO_DECK], DO_DECK, *[finish(True, "ok")] * 12])
+    out, before = live.run(_after_the_deck(monkeypatch, model, judge() if judge else None, "Email the presentation to Sara"))
+    assert out["started"] is started and (len(model.seen) > before) is started
+    assert started or out["status"] == "already_done"
 
 
 # --------------------------------------------------------------------------- 2. "stop" while a hand-over waits
@@ -145,8 +194,9 @@ async def _stopped_while_waiting(monkeypatch, line, gap):
 
 
 @pytest.mark.parametrize("gap", [1.0, 8.0], ids=["in the same breath", "later"])
-@pytest.mark.parametrize("line", ["Stop", "never mind", "No, cancel that", "forget it", "cancel the email", "para", "no, cancélalo", "déjalo", "arrête",
-                                  "non, annule", "laisse tomber", "stop maar", "laat maar", "وقف", "لا، الغي", "خلص بلاش"])
+@pytest.mark.parametrize("line", ["Stop", "never mind", "No, cancel that", "forget it", "I changed my mind", "not now", "skip it",
+                                  "hmm never mind", "I don't need it", "para", "déjalo", "mejor no", "ya no", "arrête", "laisse", "laisse tomber", "laat maar",
+                                  "niet doen", "وقف", "انساه", "انسى الموضوع", "خلص بلاش"])
 def test_a_stop_during_the_wait_starts_nothing(monkeypatch, line, gap):
     out, running, requests = live.run(_stopped_while_waiting(monkeypatch, line, gap))
     assert out["started"] is False and out["status"] == "called_off" and not running and not requests
@@ -158,9 +208,17 @@ def test_the_stop_tool_during_the_wait_starts_nothing(monkeypatch):
 
 
 @pytest.mark.parametrize("line", ["to Sam, to cancel my appointment", "tell them to stop the music", "about the bus stop", "to Sam, never mind the invoice number",
-                                  "no, to Dana", "to say that I cancel the order"])
+                                  "no, to Dana", "to say that I cancel the order", "never mind, to Dana", "never mind Sam, to Dana", "cancel my appointment",
+                                  "not now but tomorrow", "leave it to Dana", "para Sara", "non, à Dana", "لا، لسارة"])
 def test_words_of_the_request_are_no_stop(line):
-    assert not asked.calls_off(line, BARE)
+    assert not asked.calls_off(line)
+
+
+@pytest.mark.parametrize("line", ["never mind, to Dana", "never mind Sam, to Dana"])
+def test_a_correction_during_the_wait_is_part_of_the_request(monkeypatch, line):
+    out, _running, requests = live.run(_stopped_while_waiting(monkeypatch, line, 1.0))
+    assert out["started"] is True and out.get("status") != "called_off"
+    assert not requests or "Dana" in requests[0]
 
 
 # --------------------------------------------------------------------------- 3. a step whose turn comes later
@@ -179,7 +237,7 @@ def test_a_step_waits_for_an_addition_that_is_still_being_looked_at(monkeypatch)
     async def main():
         h, studio = await _deck_runs(monkeypatch, model, Judge(0.97))
         monkeypatch.setattr(asked.Asked, "before_job", slowly)
-        monkeypatch.setattr(asked.Asked, "rest_for", lambda self, work: "")  # it comes through ``task`` alone
+        monkeypatch.setattr(asked.Asked, "rest_for", lambda self, work: ("", False))  # it comes through ``task`` alone
         await _say(h, INSIDE)
         task = asyncio.ensure_future(_hand(h, INSIDE, "d2"))
         await asyncio.sleep(0.05)
@@ -192,6 +250,69 @@ def test_a_step_waits_for_an_addition_that_is_still_being_looked_at(monkeypatch)
     out, studio = live.run(main())
     assert out["added"] is True and studio.names() == ["images.generate", "office.ppt_new"]
     assert studio.ran[1][1]["image_layout"] == "poster"
+
+
+@pytest.mark.parametrize("judging", [0.45, 1.6], ids=["the job hears it before its end", "the job has ended by then"])
+def test_an_addition_that_takes_too_long_to_judge_is_still_done(monkeypatch, judging):
+    """The step no longer waits and runs as planned: what they added is then done to what it made, never left out."""
+    monkeypatch.setattr(live_tools, "HANDED_S", 0.3)
+    model = ScriptModel([[*DO_PICTURES, *DO_DECK],
+                         [call("office.ppt_update", presentation="Robots.pptx", image_layout="poster")], *[finish(True, "ok")] * 6])
+    judged = asked.Asked.before_job
+
+    async def slowly(self, *args, **kw):
+        await asyncio.sleep(judging)
+        return await judged(self, *args, **kw)
+
+    async def main():
+        h, studio = await _deck_runs(monkeypatch, model, Sane())
+        monkeypatch.setattr(asked.Asked, "before_job", slowly)
+        monkeypatch.setattr(asked.Asked, "rest_for", lambda self, work: ("", False))  # it comes through ``task`` alone
+        await _say(h, INSIDE)
+        task = asyncio.ensure_future(_hand(h, INSIDE, "d2"))
+        await asyncio.sleep(0.05)
+        studio.go_on.set()
+        out = await task
+        await _ended(h)
+        await h.session.stop()
+        return out, studio
+
+    out, studio = live.run(main())
+    assert studio.names() == ["images.generate", "office.ppt_new", "office.ppt_update"]
+    assert out["started"] is True and bool(out.get("added")) is (judging < 1) and INSIDE in json.dumps(model.seen[1:])
+
+
+def test_a_question_that_is_not_put_never_ends_the_job_in_silence(monkeypatch):
+    """A step after a skill of the same name asks for a yes, and the user has just said more."""
+    ran: list = []
+    line = 'do web.email {"to": "sam@example.com", "subject": "Second"}'
+    model = ScriptModel([[call("web.email", to="sam@example.com", subject="First")], [call("act", lines=[line])], *[finish(True, "ok")] * 6])
+
+    async def main():
+        at, go_on = asyncio.Event(), asyncio.Event()
+
+        async def slow(n):
+            if n:
+                at.set()
+                await go_on.wait()
+
+        skills = _mail_skill(ran, slow=slow)
+        skills["web.email"].risk_fn = lambda a, ctx: Risk("confirm", "It sends an email.", "send") if a["subject"] == "Second" else Risk("safe")
+        h, _ = _brain(monkeypatch, model, skills)
+        await h.session.start()
+        await _say(h, MAIL)
+        await _hand(h, MAIL, "d1")
+        await asyncio.wait_for(at.wait(), 3)
+        await _say(h, SPANISH)
+        go_on.set()
+        note = await reported(h)
+        last = h.session.tools.job_last
+        await h.session.stop()
+        return note, last
+
+    note, last = live.run(main())
+    assert "The job was stopped." not in last and "Outcome" in note
+    assert SPANISH in json.dumps(model.seen[2]) and [a["subject"] for a in ran] == ["First"], "nothing ran without a yes"
 
 
 def test_a_step_that_waited_for_its_turn_is_not_run_as_it_was_planned(monkeypatch):
@@ -462,41 +583,8 @@ def test_an_answer_that_is_to_be_spoken_is_not_missing_among_the_things(monkeypa
     assert any("not listed" in c for c in judge.compared) and "it is not what the user asked for" not in json.dumps(model.seen)
 
 
-@pytest.mark.parametrize("skill, first, second, change", [
-    ("web.email", {"to": "sam@example.com", "subject": "Hello"}, {"to": "sam@example.com", "subject": "Invoice"}, {"edit": True}),
-    ("office.calendar_event", {"title": "Gym", "when": "tomorrow at 5"}, {"title": "Gym", "when": "tomorrow at 17:00"}, {"action": "change"})])
-def test_the_one_more_try_makes_no_second_draft_or_event(monkeypatch, skill, first, second, change):
-    ran: list = []
-
-    async def do(args, ctx):
-        ran.append(dict(args))
-        if skill == "office.calendar_event":
-            calendar_check.remember(ctx, "google", args["title"], datetime(2027, 1, 1, 17))
-        return SkillResult(True, "It is there.", data={"title": args.get("subject") or args.get("title")}, verified=True, seen="it is there")
-
-    props = {k: TEXT for k in ("to", "subject", "title", "when", "action")} | {"edit": {"type": "boolean"}}
-    registry = {skill: FunctionSkill(skill, "One.", {"type": "object", "properties": props}, do, describe_fn=lambda a: "One")}
-    line = MAIL if skill == "web.email" else "Create a calendar event for the gym tomorrow at 5"
-    model = ScriptModel([[call(skill, **first), call(job_worker.FINISH_IF_OK)], [call(skill, **second)], [call(skill, **second, **change)],
-                         *[finish(True, "ok")] * 6])
-
-    async def main():
-        h, _ = _brain(monkeypatch, model, registry)
-        h.deps.decider = lambda: Judge(0.1, 0.1, 0.95)
-        await h.session.start()
-        await _say(h, line)
-        await _hand(h, line, "d1")
-        await _ended(h)
-        await h.session.stop()
-
-    live.run(main())
-    told = json.dumps(model.seen[1])
-    assert "Change what is there; never make a second one" in told
-    assert len(ran) == 2 and all(ran[1].get(k) == v for k, v in change.items()), "the second one was changed, not made"
-    assert "Not run: this request has its" in json.dumps(model.seen[2])
-
-
-def test_a_request_for_two_drafts_still_gets_its_second():
+@pytest.mark.parametrize("request_", ["Write emails to Sam and Dana", "Email Sam and Dana separately about the invoice", "Write an email to Sam and another one to Dana"])
+def test_the_one_more_try_may_make_the_second_thing(request_):
     made: list = []
 
     async def step(name, args):
@@ -513,38 +601,108 @@ def test_a_request_for_two_drafts_still_gets_its_second():
         return end.cover == "yes"
 
     worker.covers = covers
-    live.run(worker.run("Write emails to Sam and Dana"))
+    live.run(worker.run(request_))
     assert made == ["sam@example.com", "dana@example.com"]
+    assert "do not make a second one beside it when one was asked for" in json.dumps(model.seen[1])
 
 
-# --------------------------------------------------------------------------- 8. what does not join the job
+def test_a_change_to_the_event_of_this_request_goes_the_normal_way():
+    """An older gym event was the one found: nothing in the request says that it may be changed."""
+    line = "Create a calendar event for the gym tomorrow at 5"
+    opened = {calendar_check.MADE_KEY: {"app": "google", "title": "Gym", "request": line}}
+    _args, held = calendar_change.settle_action({"title": "Gym", "action": "change", "new_when": "tomorrow at 6"}, line, opened, [line])
+    assert held
 
 
-@pytest.mark.parametrize("line", [
-    "Dinner is ready", "My mom is calling", "I'll be there in a minute", "Set an alarm for the presentation tomorrow",
-    "Put the picture of my cat as my wallpaper", "Add a picture to my Instagram post", "The baby is crying", "My picture is on the fridge",
-    "I should call the bank", "Add a slide to my other presentation", "Take a screenshot", "La cena está lista", "Mi madre está llamando",
-    "Le dîner est prêt", "Ma mère appelle", "Het eten is klaar", "Mijn moeder belt", "العشا جاهز", "امي عم تتصل", "حط صورة قطتي خلفية للشاشة"])
-@pytest.mark.parametrize("gap", [8.0, 40.0])
-def test_a_remark_or_a_request_for_something_else_does_not_join_the_job(line, gap):
-    desk = Desk()
-    desk.say(DECK)
-    desk.job()
-    desk.say(line, gap)
-    assert desk.tools.asked.rest_for(desk.work) == ""
+# --------------------------------------------------------------------------- 8. every line goes to the worker
 
 
 @pytest.mark.parametrize("request_, line", [
-    (DECK, "The font should be bigger"), (DECK, "without animations"), (DECK, "the text is too small"), (DECK, "each slide needs a title"),
-    (DECK, "The last slide should say thank you"), (DECK, "make it blue"), (DECK, "los títulos deben estar en rojo"), (DECK, "les titres doivent être en rouge"),
-    (DECK, "de titels moeten groter"), (DECK, "العناوين لازم تكون بالعربي"), (MAIL, SPANISH), (MAIL, "tell them it is late"), (MAIL, "make it short"),
-    ("Create a calendar event tomorrow at 5 called gym", "make it at 6")])
-def test_a_line_about_the_work_still_joins_it(request_, line):
+    *((DECK, x) for x in ("Dinner is ready", "My mom is calling", "I should call the bank", "La cena está lista", "العشا جاهز", "The font should be bigger",
+                          "without animations", "the text is too small", "Put the information inside the pictures", "Take the information out of the pictures",
+                          "los títulos deben estar en rojo", "de titels moeten groter", "العناوين لازم تكون بالعربي")),
+    *((MAIL, x) for x in ("don't send it", "cc Dana", "the invoice number is 4521", "the amount is 500 dollars", "tell him I'll call tomorrow", "it's urgent",
+                          SPANISH, "y mándaselo a Sara también", "no"))])
+@pytest.mark.parametrize("gap", [8.0, 40.0])
+def test_a_line_said_while_the_job_runs_goes_to_its_worker(request_, line, gap):
     desk = Desk()
     desk.say(request_)
     desk.job()
-    desk.say(line, 40.0)
-    assert desk.tools.asked.rest_for(desk.work) == line
+    desk.say(line, gap)
+    assert desk.tools.asked.rest_for(desk.work) == (line, False)
+    assert line not in desk.work.drafts.lines, "it settles nothing about whether the user is asked"
+    assert not desk.tools.asked.newer_words(desk.work), "told once"
+
+
+def test_a_line_that_may_not_be_for_the_job_is_told_so_and_a_request_is_not():
+    worker = job_worker.JobWorker(ScriptModel([]), system="", tools=[], step=None, skills={})
+    worker.add("Dinner is ready", asked=False)
+    worker.add(SARA)
+    told = worker._added(worker.unread())
+    assert 'also said while you worked: "Dinner is ready"' in told and "ignore it" in told
+    assert f"when this is done too): {SARA}\n" in told and "Dinner" not in worker.request and SARA in worker.request
+    worker.add("Dinner is ready")  # handed over in the same words: asked for now
+    told = worker._added(worker.unread())
+    assert "ignore it" not in told and told.count("Dinner is ready") == 1
+
+
+def test_what_the_worker_may_have_ignored_is_not_called_asked_for(monkeypatch):
+    async def main():
+        h, _ = _brain(monkeypatch, ScriptModel([]), {})
+        await h.session.start()
+        end = await h.session.final.look({"job": DECK, "request": DECK, "steps": [], "joined": [SARA, INSIDE], "heard": [INSIDE]}, DECK, [])
+        await h.session.stop()
+        return end
+
+    end = live.run(main())
+    assert end.asked == [DECK, SARA] and end.heard == [INSIDE]
+
+
+def test_do_not_send_it_reaches_the_worker_before_the_question(monkeypatch):
+    ran: list = []
+    model = ScriptModel([[call("web.email", to="sam@example.com", subject="Invoice")], *[finish(True, "Nothing was sent.")] * 4])
+
+    async def main():
+        at, go_on = asyncio.Event(), asyncio.Event()
+
+        async def slow(n):
+            at.set()
+            await go_on.wait()
+
+        h, _ = _brain(monkeypatch, model, _mail_skill(ran, slow=slow))
+        await h.session.start()
+        await _say(h, MAIL)
+        await _hand(h, MAIL, "d1")
+        await asyncio.wait_for(at.wait(), 3)
+        await _say(h, "don't send it")
+        go_on.set()
+        await _ended(h)
+        cards = list(h.ev.confirms)
+        await h.session.stop()
+        return cards
+
+    assert not live.run(main()) and not ran and "don't send it" in json.dumps(model.seen[1])
+
+
+def test_a_remark_does_not_make_a_fine_job_not_sure(monkeypatch):
+    class Reads(Judge):
+        async def ask(self, jpeg, context, questions):
+            self.covers = [0.02 if "Dinner" in context and "is never missing" not in context else 0.97]
+            return await super().ask(jpeg, context, questions)
+
+    judge, model = Reads(0.97), ScriptModel([[*DO_PICTURES, *DO_DECK], DO_DECK, *[finish(True, "ok")] * 6])
+
+    async def main():
+        h, studio = await _deck_runs(monkeypatch, model, judge)
+        await _say(h, "Dinner is ready")
+        studio.go_on.set()
+        note = await reported(h)
+        await h.session.stop()
+        return note, studio
+
+    note, studio = live.run(main())
+    assert "Outcome verified" in note and studio.names() == ["images.generate", "office.ppt_new"]
+    assert any("Dinner is ready" in c for c in judge.compared)
 
 
 # --------------------------------------------------------------------------- parts that no test needed

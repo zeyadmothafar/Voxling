@@ -1661,7 +1661,6 @@ class LiveTools:
                                  capture=d.capture)
         self.lock = asyncio.Lock()
         self._handing = asyncio.Lock()  # one hand-over at a time (``_delegate``); it waits without ``lock``
-        self._skill_now = ""  # the skill that was called last (``skill``), not one that it calls itself
         self._not_asked = False  # the worker's step now running did not put its question: more was said first
         self._holder: asyncio.Future | None = None  # the task holding ``lock``
         self._left_behind: set[asyncio.Future] = set()  # stuck holders whose turn was handed on
@@ -2091,11 +2090,14 @@ class LiveTools:
 
     async def _after_hand_over(self, name: str, args: dict) -> None:
         """A step of the running job that changes something waits while a hand-over is looked at: it may add to this very job, and
-        the step was planned without it. Not while that hand-over itself only waits for the user to go on speaking."""
+        the step was planned without it. Not while that hand-over itself only waits for the user to go on speaking. One that
+        takes longer than ``HANDED_S`` lets the step run as planned: its words are read after it (``JobWorker.handed``)."""
         worker = self._job_worker if job_worker.IN_WORKER.get() else None
-        if worker is None or worker.ended or not self._handing.locked() \
-                or not worker.changes(str(args.get("name") or "") if name == SKILL_TOOL else name):
-            return
+        if worker is not None and not worker.ended and worker.changes(str(args.get("name") or "") if name == SKILL_TOOL else name):
+            await self._handed()
+
+    async def _handed(self) -> None:
+        """Wait until no hand-over is being looked at, for ``HANDED_S`` at most."""
         began = time.monotonic()
         while self._handing.locked() and not self.asked.listening and not self.h.halted \
                 and time.monotonic() - began < HANDED_S:
@@ -2124,6 +2126,8 @@ class LiveTools:
         out = await handler(args)
         if worker is not None and self._not_asked and not out.get("held"):
             self._not_asked = False
+            if name == SKILL_TOOL and out.get("status") == "declined":  # it is asked about before it starts: it did not run at all
+                return job_worker.held()
             out = {**out, "note": job_worker.NOT_ASKED}
         return out
 
@@ -2953,7 +2957,7 @@ class LiveTools:
         # Above the orb: the skill's own sentence for this step ("Read the text of Q3 Review.pptx.").
         self.h.set_acting(_skill_step(name, raw) or N_("Working in the background"))  # tr: what Voxling is doing now, beside the orb in a conversation
         raised = asyncio.Event()
-        self._raised, self._skill_now = raised, name
+        self._raised = raised
         from ...skills import progress
 
         with progress.listening(self._skill_progress):  # a whole-job skill's own steps, as they start
@@ -2978,8 +2982,6 @@ class LiveTools:
                 stats.execute_s += time.perf_counter() - started
         waiter.cancel()
         if run.done():
-            if run.cancelled() and self._not_asked:
-                return job_worker.held()
             return self._skill_out(run.result())
         pc = self.pending
         assert pc is not None
@@ -3432,9 +3434,7 @@ class LiveTools:
             # They said more for the job after this step was planned: a yes now would allow the step without it. The worker
             # reads that first, and the question then shows what will really be done.
             log.info("live: a question of the job's step is not put: the user said more for the job first")
-            self._not_asked = True
-            if request.get("skill") and request.get("skill") == self._skill_now and not request.get("aloud"):
-                raise asyncio.CancelledError  # the step itself is asked about before it starts: it is not run at all
+            self._not_asked = True  # (``_unless_more`` tells the worker that nobody said no)
             return False
 
         loop = asyncio.get_running_loop()
@@ -4092,8 +4092,8 @@ class LiveTools:
             if self.asked.line_for(text):
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
             running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
-            if running is not None and not running.ended and (rest := self.asked.rest_for(self._job_work)):
-                running.add(rest)
+            if running is not None and not running.ended and (more := self.asked.rest_for(self._job_work))[0]:
+                running.add(more[0], asked=more[1])
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal
                 # until an explicit correction or a new calendar call replaces it.
@@ -5650,6 +5650,7 @@ class LiveTools:
                                       describe=self._step_sentence, brain=not self.lean, records=self.records)
         worker.newer = lambda: self._newer_words(work)
         worker.withdraw = self._withdraw
+        worker.handed = self._handed
         if callable(getattr(self.skills, "foresee", None)):  # one question for what a reply is known to need
             worker.foresee = lambda calls: self.skills.foresee(calls, self.settings.mode)
         worker.earlier = list(work.steps)

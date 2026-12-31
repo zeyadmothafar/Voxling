@@ -97,6 +97,8 @@ class FinalLook:
         end = await self._read(every, request, job, float(begun.get("since") or 0.0))
         if end is None:
             return None
+        end.heard = list(begun.get("heard") or [])
+        end.asked = [request, *(x for x in begun.get("joined") or [] if x not in end.heard)]  # not what the worker may have ignored
         if end.visible and said_done and len(end.visible) == len(end.doubts) and not (end.failed or end.missing):
             if await self.s.look_for(end.visible, job) == "yes":
                 end.settled += end.doubts
@@ -132,8 +134,9 @@ class FinalLook:
 
     # ------------------------------------------------------------------ in words
 
-    async def covers(self, request: str, end: end_state.EndState) -> str:
-        """Is every part of ``request`` in what is there? "yes", "no" or "" (not clear, or no decision model)."""
+    async def covers(self, request: str, end: end_state.EndState, *, again: bool = False) -> str:
+        """Is every part of ``request`` in what is there? "yes", "no" or "" (not clear, or no decision model). ``again``: it was
+        handed over after the job that made what is there, and may be something that job was asked in other words."""
         from ..decide import Question, ask_or_none
 
         backend = self.s.tools.decision_backend()
@@ -150,7 +153,12 @@ class FinalLook:
                    + _shown(end.there, 14)
                    + ("\nMissing: " + "; ".join(end.missing) if end.missing else "")
                    + ("\n(What the user is only told in words, such as a number or an answer, is not listed and is not missing.)"
-                      if end.in_words else ""))
+                      if end.in_words else "")
+                   + ("\n(While the job ran the user also said: \"" + '" / "'.join(x[:200] for x in end.heard[-6:]) + "\". That may not "
+                      "have been meant for Voxling. Only what in it plainly changes this request counts; a remark, or anything "
+                      "about something else, is no part of the request and is never missing.)" if end.heard and not again else "")
+                   + ("\n(The job that made this was asked, in the user's words: \"" + '" / "'.join(x[:300] for x in end.asked[-6:])
+                      + "\". When the request above is one of these in other words, it is done.)" if again and len(end.asked) > 1 else ""))
         began = time.perf_counter()
         try:
             answer = (await within(ask_or_none(backend, None, context, [q]), ASK_S) or {}).get("covers")
@@ -221,7 +229,7 @@ class FinalLook:
         job = job.partition(hand_over.DONE_ALREADY)[0]  # what was asked, without what was done for it
         if end is None or not end.complete or not end.there or job_worker.IN_WORKER.get():
             return ""
-        if await self.covers(job, end) != "yes":
+        if await self.covers(job, end, again=True) != "yes":
             return ""
         log.info("live: a job was not started again: what it asks for is there")
         return ("Nothing was started: this is done already. There now, read back by Voxling: "

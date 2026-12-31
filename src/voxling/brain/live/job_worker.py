@@ -609,22 +609,6 @@ def _was_held(result: Any) -> bool:
     return isinstance(result, dict) and result.get("held") is True
 
 
-# The steps that make an email draft or a calendar event.
-_NEW_MAIL = frozenset({"web.mail_draft", "web.mail_with_files", "web.email", "office.outlook_draft"})
-_NEW_EVENT = frozenset({"office.calendar_event", "web.calendar"})
-_MANY = {"mail": re.compile(r"(?<!\w)(?:e ?mails|mails|drafts|messages|correos|mensajes|borradores|courriels|brouillons|e mails|mailtjes|berichten|"
-                            r"(?:ال)?(?:ايميلات|رسايل|رسائل|مسودات))(?!\w)"),
-         "event": re.compile(r"(?<!\w)(?:events|meetings|appointments|reminders|calls|eventos|reuniones|citas|recordatorios|evenements|reunions|"
-                             r"rappels|rendez vous|afspraken|vergaderingen|herinneringen|(?:ال)?(?:مواعيد|اجتماعات|احداث|تذكيرات))(?!\w)")}
-
-
-def _makes(name: str, args: dict) -> str:
-    """"mail" or "event" for a step that makes a new one, "" for any other (one that changes the one that is there too)."""
-    if name in _NEW_MAIL:
-        return "" if args.get("edit") else "mail"
-    return "event" if name in _NEW_EVENT and str(args.get("action") or "make") in ("make", "create") else ""
-
-
 class JobWorker:
     """Runs one request through ``step`` until the model calls finish (or a limit ends it)."""
 
@@ -655,14 +639,16 @@ class JobWorker:
         self.max_steps = max_steps
         self.paused: list[dict] | None = None  # the job so far, when it stopped to ask the user (``resume``)
         self.request = ""
-        self._more: list[str] = []  # requests added while the job runs (``add``)
+        self._more: list[str] = []  # what the user said while the job runs, not read by the model yet (``add``)
+        self._heard: list[str] = []  # ... those of them that may not be about this job at all
         self._joined = False  # something was added: the end is compared with all of the user's words
         self._cover: tuple[tuple, str] | None = None  # ((steps run, the request, in_words), answer) of the last such comparison
         self._refuted = False  # one of them said clearly no
         self._tried_again = False  # ... and the job went on once more for that
-        self._no_second = False  # that one more try is under way: what is there is changed, not made a second time
         # A step asked the user while more of their words waited to be read: takes the question back (``LiveTools._withdraw``).
         self.withdraw: Callable[[dict], Awaitable[bool]] | None = None
+        # Something may be about to join the job: waits until that is known, not for long (``LiveTools._handed``).
+        self.handed: Callable[[], Awaitable[None]] | None = None
         self.records = records  # the conversation's task records: this job's goes in when it starts
         self.record = TaskRecord("")
         self._follow_up = False  # the request refers to what an earlier task made
@@ -718,7 +704,8 @@ class JobWorker:
         earlier = [r for r in (self.records or []) if r.files or r.events or r.drafts]
         self._follow_up = bool(earlier) and is_follow_up(self.request)
         self._log, self._sent_back, self._told = [], False, ""
-        self._joined, self._cover, self._refuted, self._tried_again, self._no_second = False, None, False, False, False
+        self._joined, self._cover, self._refuted, self._tried_again = False, None, False, False
+        self._heard = []
         begin = getattr(self._host, "look_begin", None)
         self._begun = begin() if callable(begin) else None
         if self.earlier and isinstance(self._begun, dict):  # "continue": what the try before made counts as well
@@ -747,11 +734,12 @@ class JobWorker:
             "and do only what they ask now.")}]
         return await self._go(contents)
 
-    def add(self, text: str) -> bool:
+    def add(self, text: str, *, asked: bool = True) -> bool:
         """The user asked for more while this job runs ("and zip them", or the live model split one request in two):
         it joins this job, and the one outcome covers both. The step that runs now is let finish; no other step that
         changes something starts before the model has read these words (``_steps``). False when the job has ended (its
-        end is on its way)."""
+        end is on its way). ``asked`` False: they said it while the job runs, and nobody has judged whether it is about the
+        job. The model does (``_added``), and it counts nothing in the request."""
         text = " ".join(str(text or "").split())[:1200]
         if self.ended or not text:
             return False
@@ -759,6 +747,12 @@ class JobWorker:
         self._joined = True
         if isinstance(self._begun, dict):  # the session's request is this line from now on, and this job does it
             self._begun.setdefault("joined", []).append(text)
+        # Handed over in the same words after that, it is asked for.
+        self._heard = [x for x in self._heard if x != text] + ([] if asked else [text])
+        if isinstance(self._begun, dict):
+            self._begun["heard"] = list(self._heard)
+        if not asked:
+            return True
         begin = getattr(self._host, "look_begin", None)
         now = begin() if callable(begin) else None
         if isinstance(now, dict) and isinstance(self._begun, dict):  # the look at the end compares with both
@@ -862,12 +856,22 @@ class JobWorker:
 
     def _added(self, more: Sequence[str]) -> str:
         """What the user said while the job runs, for the model."""
-        return ("While you work, the user also asked (do it as part of this job; finish only when this is done too): "
-                + " / ".join(more) + "\nThis can change the request, not only add to it. A step that has not run yet runs the "
-                "way they want it now. When a step that has run made something otherwise, change what it made or redo that "
-                "step; never leave it as it is, and never make a second one beside it. Two of these lines may say the same "
-                "thing: do it once. A remark that asks nothing of the job changes nothing. If something they added cannot "
-                "be done, do the rest, then call finish with ok false and say plainly which part was not done.")
+        more = list(dict.fromkeys(more))
+        asked, heard = [x for x in more if x not in self._heard], [x for x in more if x in self._heard]
+        lines = []
+        if asked:
+            lines.append("While you work, the user also asked (do it as part of this job; finish only when this is done too): "
+                         + " / ".join(asked))
+        if heard:
+            lines.append('The user also said while you worked: "' + '" / "'.join(heard) + '". If it is about this job, it counts '
+                         "like the request itself, also when it takes something back (\"don't send it\"). If it is not about this "
+                         "job, ignore it: never do another task for it, and call the step you had planned again.")
+        return "\n".join(lines) + (
+            "\nThis can change the request, not only add to it. A step that has not run yet runs the way they want it now. When a "
+            "step that has run made something otherwise, change what it made or redo that step; do not leave it as it is, and do "
+            "not make a second one beside it when one was asked for. Two of these lines may say the same thing: do it once. If "
+            "something they asked for cannot be done, do the rest, then call finish with ok false and say plainly which part was "
+            "not done.")
 
     async def _go(self, contents: list[dict]) -> JobOutcome:
         self.ended = False
@@ -900,7 +904,6 @@ class JobWorker:
                 more: list[str] = []
                 if self._more:
                     more, self._more = self._more, []
-                    self._no_second = False  # they may ask for one more of something
                     self.record.goal = (self.record.goal + " + " + " / ".join(more))[:400]
                     last = contents[-1] if contents and contents[-1].get("role") == "user" else None
                     part = {"text": self._added(more)}
@@ -981,6 +984,8 @@ class JobWorker:
                 for call in calls:
                     name = str(call.get("name") or "")
                     args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                    if name in (FINISH, FINISH_IF_OK) and not self._more and self.handed is not None:
+                        await self.handed()  # a step ran without waiting for it: it is not left out for that
                     if name in (FINISH, FINISH_IF_OK) and self._more:  # the user asked for more while it finished: go on
                         responses.append(self._go_on(call))
                         continue
@@ -1056,7 +1061,7 @@ class JobWorker:
                             out.state = "stopped"
                             return out
                         if covers == "no" and not self._tried_again and out.calls < self.max_steps - 1:
-                            self._tried_again = self._no_second = True
+                            self._tried_again = True
                             self._cover = None  # the look after it is a look of its own
                             log.info("job worker: what is there is clearly not all of the request; one more try")
                             responses.append(self._not_that(call, ended))
@@ -1087,17 +1092,6 @@ class JobWorker:
                     if self.should_stop():
                         out.state = "stopped"
                         return out
-                    if kind := self._second(name, args):
-                        log.info("job worker: the one more try would make a second %s; not run", kind)
-                        resp = {"name": name, "response": {"ok": False, "error": (
-                            "Not run: this request has its " + ("email draft" if kind == "mail" else "calendar event") + " already, and the "
-                            "user asked for one. Change that one ("
-                            + ("web.mail_draft or office.outlook_draft, with edit true" if kind == "mail" else "office.calendar_event with action change")
-                            + "), or call finish with ok false and say what it does not meet.")}}
-                        if call.get("id"):
-                            resp["id"] = call["id"]
-                        responses.append({"functionResponse": resp})
-                        continue
                     key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False, default=str))
                     seen[key] = seen.get(key, 0) + 1
                     if seen[key] > REPEATS and key in worked:
@@ -1305,7 +1299,7 @@ class JobWorker:
         """``_covered`` as "yes", "no" (what is there clearly does not cover the request) or "" (not clear, or nobody to
         say). Asked once for the same steps and words. ``in_words``: the worker's model ends the job and tells the
         user something itself, so an answer that was asked for is not missing among the things."""
-        key = (len(self._log), self._words(), in_words)
+        key = (len(self._log), self._words(), len(self._heard), in_words)
         if self._cover is not None and self._cover[0] == key and self._cover[1]:
             return self._cover[1]
         if out.end is None or in_words and not out.end.there:
@@ -1332,36 +1326,13 @@ class JobWorker:
         return (self._tried_again and ended.state == "failed" and end is not None and end.cover == "no" and bool(end.there)
                 and end.complete)
 
-    def _second(self, name: str, args: dict) -> str:
-        """The one more try is about to make a second email draft or calendar event for a request that asks for one: "mail" or
-        "event", else "". The same draft with another subject is another call, so ``REPEATS`` does not see it."""
-        kind = _makes(name, args) if self._no_second else ""
-        if not kind:
-            return ""
-        begun = self._begun.get("steps") if isinstance(self._begun, dict) else None
-        steps = [*(begun or []), *self._log]
-        made = [st for st in steps if st.ok and _makes(st.name, st.args) == kind and "needs_confirmation" not in st.out
-                and st.out.get("status") in (None, "done")]
-        gone = sum(1 for st in steps if st.ok and kind == "event" and st.args.get("action") == "delete")
-        if len(made) <= gone:
-            return ""
-        words = counted.fold(f"{self._words()} {self.request}")
-        many = bool(_MANY[kind].search(words)) or int((counted.items_asked(words) or {}).get("emails", 0) if kind == "mail" else 0) > len(made)
-        return "" if many and all(self._for_whom(st.args, kind) != self._for_whom(args, kind) for st in made) else kind
-
-    @staticmethod
-    def _for_whom(args: dict, kind: str) -> str:
-        """Two drafts of one request differ in who they are to, two events in their name or their time."""
-        keys = ("to",) if kind == "mail" else ("title", "when", "start", "date", "time")
-        return json.dumps([args.get(k) for k in keys], ensure_ascii=False, default=str).casefold()
-
     def _not_that(self, call: dict, ended: JobOutcome) -> dict:
         resp: dict[str, Any] = {"name": str(call.get("name") or FINISH), "response": {"ok": False, "error": (
             "Not finished. Voxling compared what is there with the request, and it is not what the user asked for, or not all "
             f"of it. There now: {'; '.join(ended.end.there)[:500]}. The request, in their words: \"{_ends(self._words(), 700)}\". "
             "Saying that it is done does not settle this. Try once more: do what brings it closer to their words (the part "
-            "that is missing, or another result that fits better), then finish. Change what is there; never make a second one beside "
-            "it (a second email draft, calendar event, document or presentation). If there is nothing better, call finish "
+            "that is missing, or another result that fits better), then finish. Change what is there; do not make a second one "
+            "beside it when one was asked for. If there is nothing better, call finish "
             "with ok false and a summary that says what is there now and which part of the request it may not meet.")}}
         if call.get("id"):
             resp["id"] = call["id"]
@@ -1570,7 +1541,8 @@ def job_note(out: JobOutcome) -> str:
     if not out.unread or out.state == "stopped":
         return note
     more = _ends(" / ".join(out.unread), 500).replace('"', "'")
-    said = f' While the job ran the user also said: "{more}". The job ended before it could read that: nothing of it was done'
+    said = (f' While the job ran the user also said: "{more}". (A remark that was not meant for you: leave it out.) The job ended before '
+            "it could read that: nothing of it was done")
     if out.state == "waiting":
         return note + (f"{said}, and the step that waits does not have it. Tell them so with the question. If they want it that "
                        "way, that is a no to this step (confirm with approved false), and task with all of it.")

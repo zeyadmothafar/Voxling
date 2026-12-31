@@ -763,6 +763,7 @@ class DraftTracker:
         text = " ".join(request.casefold().replace("’", "'").split())
         self.request = text
         self.lines = [text] if text else []  # what was said for it, one by one (``goes_on``, ``add``)
+        self.heard: list[tuple[int, str]] = []  # said while its job ran, maybe not for it (``Asked.rest_for``): after which line
         self.consent = standing.RequestConsent()  # what the user said yes to in this request (``core.standing``)
         self.deck_created = ""
         self.deck_pending = False
@@ -882,7 +883,7 @@ class DraftTracker:
         new.doc_new = new.doc_new or (self.doc_new and not made_document)
         new.counted, new.did, new.held_docs = self.counted, self.did, self.held_docs
         new.request = f"{self.request} {new.request}".strip()[-4000:]
-        new.lines = [*self.lines, *new.lines][-12:]
+        new.lines, new.heard = [*self.lines, *new.lines][-12:], self.heard
         new.save = self.save
         new.save.go_on(line, rest=rest_of_sentence(line))
         new.consent = self.consent  # the same request: what they said yes to still stands, and is not asked again
@@ -906,6 +907,11 @@ class DraftTracker:
         if time_said and self.requested_time != time_said:
             self.requested_time = ""  # two events in one job: neither time is the only right one
         self.save.go_on(line, rest=rest_of_sentence(line))
+
+    def in_order(self) -> list[str]:
+        """``lines`` with ``heard`` among them, as they were said. Only for how a deck's pictures are laid out: a line that may not
+        have been for Voxling never settles whether the user is asked about a step."""
+        return [x for n, line in enumerate(self.lines, 1) for x in (line, *(t for at, t in self.heard if at == n))]
 
     def said(self, line: str) -> None:
         """Something the user said for this request that starts no work of its own: their answer to a guest card that
@@ -1122,12 +1128,16 @@ class SkillRunner:
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode="background", home=self.home)
         return await skill.run(args, ctx)
 
+    def _in_order(self) -> list[str]:
+        said = getattr(self.drafts, "in_order", None)
+        return said() if callable(said) else list(self.lines)
+
     async def final_look(self, steps: list, *, request: str = "", also: str = "", since: float = 0.0) -> Any:
         """``end_state.look`` at what these steps made, compared with the request."""
         from . import end_state
 
         drafts = self.drafts  # its counts follow the user's changes line by line; its words in one piece do not tell those
-        mine = {"asked": drafts.asked, "how": drafts.spread} if request and request == getattr(drafts, "request", "") else {}
+        mine = {"asked": drafts.asked, "how": drafts.spread, "lines": self._in_order()} if request and request == getattr(drafts, "request", "") else {}
         return await end_state.look(steps, request=request, also=also, call=self.read_only, since=since, **mine)
 
     async def _repeat_done(self, name: Any, args: Any, out: dict, mode: str) -> dict:
@@ -1747,7 +1757,8 @@ class SkillRunner:
                 and ("for_deck" if name == "images.generate" else "image_layout") in ((skill.params or {}).get("properties") or {}):
             # "The text inside the picture", "the picture takes the whole slide": the user's own words choose how
             # a deck's pictures and words go together (30 Dec 2026: they were said and never reached the skill).
-            args, put = deck_wishes.settle(name, args, self.lines or (getattr(drafts, "request", "") or "",))
+            args, put = deck_wishes.settle(name, args, self.lines or (getattr(drafts, "request", "") or "",),
+                                             said=self._in_order())
             if put:
                 log.info("%s: %s, as the user's words ask", name, put)
         same = False  # "the same event": its day and time are the ones of the event made last
