@@ -1224,6 +1224,7 @@ class Around:
     digest: str = ""  # of ALL the page's form holds, in full: every text, every tick, every choice
     search: bool = False  # the page has a search box of its own
     typed: bool = False  # what this press could send holds typed text (or a field that cannot be read)
+    address: str = ""  # a link's own address, as the page gives it for that very link ("" when it gives none)
 
 
 def _may_send(control: Any, thing: Any) -> bool:
@@ -1361,6 +1362,7 @@ def _classify(hands: Any, live: Live, item: Any, own: bool = False) -> tuple[web
     verdict = web_safe.classify_press(role, item.name, address=address, parents=parents, page_url=live.url,
                                       fields=around.fields, form=around.form, state=around.state,
                                       secure=live.secure)
+    around.address = address
     return verdict, around
 
 

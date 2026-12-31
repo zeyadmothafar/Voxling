@@ -39,23 +39,21 @@ PAGE_FROM = 5000  # the numbers of a page's things in a look start here: never a
 PAGE_LISTED = 40  # lines of the model's list that are about the page
 PAGE_S = 2.5  # so long a page may take to be read before the look goes on without it
 NAME_SHOWN = 70
-# The risks a press on a web page is asked about by the worker, ON TOP of every check a step has anyway (the safety
-# gate's own words, the screen model's own caution): only where the control's OWN words name one of them
-# (``_own_risk``). The released worker asked nothing more than the gate and the model did, so every question this
-# adds has to be about a real, named risk; a press that merely changes the page, or that cannot be placed, adds
-# none (second review, 31 Dec 2026: a video's Play, a tick box, "Add to basket" and "Apply" were asked about).
-ASKS = frozenset({"pay", "send", "delete", "account", "terms", "download"})
-# Classes that add no question, and that the quick step (the decision model) still leaves to the screen model unless
-# the job itself names the control (``names``: its whole name, not one word of it): the screen model has the
-# picture, and a caution of its own.
+# What the worker asks about on a web page ON TOP of every check a step has anyway (the safety gate's own words, the
+# screen model's own caution): only a press that ITSELF spends, sends, deletes, accepts or downloads (``_own_risk``).
+# The released worker asked nothing more than the gate and the model did, so where it cannot be told this adds
+# nothing. A link that goes to another page (a basket, a contact page, a sign-in page, a folder called "Trash")
+# does none of that: the page it opens asks at its own button. Neither does "Save", "Update", "Confirm", "Share",
+# "Reply", "Sign in", "Clear all" or a cookie notice's button (third review, 31 Dec 2026: 91 everyday names in 209
+# were asked about where the released version asked nothing).
+ASKS = frozenset({"pay", "send", "delete", "terms", "download"})
+# ``web_safe``'s own classes that name a risk. They add no question by themselves any more; the quick step (the
+# decision model) leaves a press of one to the screen model, which has the picture and a caution of its own.
+RISKY = frozenset({"pay", "send", "delete", "account", "terms", "download"})
+# Classes that add no question, and that the quick step still leaves to the screen model unless the job itself
+# names the control (``names``: its whole name, not one word of it).
 CAREFUL = frozenset({"change", "banner", "fill", "unknown", "form", "details"})
-# Everyday controls whose words ``web_safe`` reads as a risk, and that risk nothing by themselves (folded words):
-# a filter's "Apply" is no account, "Clear all" over a set of choices deletes nothing, a basket is not a payment.
-_APPLY = frozenset("apply filter filters selection all the aplicar filtro filtros appliquer filtre filtres les "
-                   "toepassen filteren تطبيق الفلتر الفلاتر التصفيه".split())
-_CLEAR = frozenset("clear reset all filter filters selection choices the borrar limpiar restablecer todo todos filtro "
-                   "filtros effacer reinitialiser tout tous filtre filtres les wissen herstellen alles alle "
-                   "مسح اعاده تعيين الكل الفلتر الفلاتر".split())
+# Adding to a basket is no payment, whatever word for buying stands in it (folded words).
 _TO_BASKET = re.compile(
     r"\b(?:add|anadir|agregar|ajouter|toevoegen|in)\b.*\b(?:basket|cart|bag|trolley|cesta|carrito|carro|panier|"
     r"winkelwagen|winkelwagentje|winkelmand|mandje)\b|(?:اضف|اضافه).*(?:السله|العربه|سله|عربه)")
@@ -98,54 +96,134 @@ def names(job_words: frozenset[str], name: Any) -> bool:
     return hits == len(said) if len(said) <= 2 else 3 * hits >= 2 * len(said)
 
 
-# Words of a job that name no second thing to do: what is done to a control, what kind of thing it is, and where
-# ("this page"). A word that is not here may be another thing to press ("settings" in "open settings in the menu"),
-# so this list is kept short on purpose: a word it lacks only costs the job a second look by a model.
-_NO_MORE = frozenset(_fold(w) for w in (
-    "click press tap hit push open goto switch select choose pick use show view see visit follow activate toggle "
-    "tick check tab tabs button link menu box checkbox option item entry control icon page site website article "
-    "the this that these those here there now please just "
-    "klik druk tik kies selecteer open naar toon bekijk volg gebruik vink knop koppeling tabblad vakje optie pagina "
-    "website artikel het een van dit deze die dat voor met hier daar graag "
-    "haz clic pulsa presiona toca abre elige selecciona usa muestra sigue marca botón enlace pestaña casilla opción "
-    "página sitio artículo los las del una esta este para con por aquí ahora favor "
-    "clique cliquez appuie appuyez ouvre ouvrez choisis choisissez utilise affiche suis coche bouton lien onglet case "
-    "page site article les des une cet cette ces dans sur pour avec ici maintenant "
-    "انقر اضغط افتح اختر انتقل اذهب استخدم اعرض زر رابط تبويب علامة التبويب قائمة مربع خيار صفحة الصفحة موقع الموقع "
-    "مقال المقال مقالة المقالة هذه هذا هنا الآن إلى على").split())
+# --------------------------------------------------------------------------- a job that is ONE press
+# Every word of such a job, as it was written, is a word of the control's own name or one of these: a small word, a
+# word for pressing, a word for a kind of thing or for "this page", or a word for opening or for closing. A word
+# that is not here may be a second thing to do ("settings" in "open settings in the menu", "it" in "delete it",
+# "NL", "2x"), and then the job is not one press. Joining words ("and", "then", "en", "y", "et") are left out on
+# purpose, also where another language uses the same letters for something harmless (Spanish "en").
+def _set(words: str) -> frozenset[str]:
+    return frozenset(w for w in re.findall(r"\w+", _fold(words)))
 
 
-def only_names(job_words: frozenset[str], name: Any) -> bool:
-    """Is pressing this ONE control all the job asks for? The job names it (``names``), and every other word of
-    the job is one for pressing, for a kind of thing or for "this page" (``_NO_MORE``). "Switch to the Talk tab of
-    this article" is that for "Talk"; "open settings in the menu" is not that for "Menu"."""
-    if not names(job_words, name):
-        return False
-    said = _words(name)
-    return all(word in _NO_MORE or any(_alike(word, other) for other in said) for word in job_words)
+_SMALL = _set("a an the to of on at this that these those here there now please just "
+              "de het een van op dit deze die dat naar hier daar nu graag "
+              "el la los las un una del al este esta aquí ahora por favor "
+              "le les l du des d au ce cet cette ces ici maintenant s il vous plaît "
+              "في على إلى من هذه هذا هنا الآن")
+_PRESSING = _set("click press tap hit push go goto switch select choose pick use visit follow activate view see "
+                 "klik druk tik kies selecteer ga gebruik volg bekijk "
+                 "haz clic pulsa presiona toca elige selecciona usa sigue ve ir "
+                 "clique cliquez appuie appuyez choisis choisissez utilise suis va "
+                 "انقر اضغط اختر انتقل اذهب استخدم")
+_KINDS = _set("tab tabs button link menu box option item entry control icon page site website article "
+              "knop koppeling tabblad vakje optie pagina artikel "
+              "botón enlace pestaña menú casilla opción página sitio artículo "
+              "bouton lien onglet case "
+              "زر رابط تبويب علامة التبويب قائمة القائمة مربع خيار صفحة الصفحة موقع الموقع مقال المقال مقالة المقالة")
+_OPENS = _set("open show expand unfold  toon  abre abrir muestra despliega  ouvre ouvrez affiche déplie  افتح اعرض أظهر")
+_CLOSES = _set("close hide collapse  sluit verberg  cierra cerrar oculta  ferme fermez masque replie  أغلق أخف")
+# A mark that ends one part of a job and may begin another (a full stop or a question mark at the very end does not).
+_PARTS = re.compile(r"[,;:>\n\u060c\u061b\u2192\u2794\u27a1|/&+]|->|=>|[.!?\u061f\u3002]\s*\S")
 
 
-def _own_risk(role: str, name: Any, cls: str, around: Any) -> bool | None:
-    """Do the control's OWN words name the risk of class ``cls`` (one of ``ASKS``)? Not when the class is only the
-    page's (a sign-in or a payment page), or what the control sits in; and not for the everyday controls above.
-    ``around``: what the control's own form holds (None: not read). None: it cannot be told without that."""
+def only_names(job: Any, name: Any) -> str:
+    """Is pressing this ONE control all the job asks for? "": no, or it cannot be told. Else the way the job asks
+    it to go: "open" ("open the main menu"), "close" ("hide the menu"), or "any" where it names neither ("switch
+    to the Talk tab of this article").
+
+    The test is made on every word of the job as it was written, short words, numbers and words for deleting
+    included: each is a word of the control's own name (no more often than the name has it: "Next next" is two
+    presses) or one of the lists above; the name's own words are all in the job; and the job holds no mark that
+    separates two parts. "Open the menu, choose NL", "Open the Edit menu. Delete it." and "Click Next 2x" are not
+    one press (third review, 31 Dec 2026)."""
+    text = " ".join(str(job or "").split())
+    if not text or _PARTS.search(text):
+        return ""
+    said, own = re.findall(r"\w+", _fold(text)), Counter(re.findall(r"\w+", _fold(name)))
+    if not own or not said:
+        return ""
+    used = Counter(w for w in said if w in own)
+    if set(used) != set(own) or any(used[w] > own[w] for w in used):
+        return ""
+    rest = [w for w in said if w not in own]
+    if any(w not in _SMALL and w not in _PRESSING and w not in _KINDS and w not in _OPENS and w not in _CLOSES
+           for w in rest):
+        return ""
+    opens, closes = any(w in _OPENS for w in rest), any(w in _CLOSES for w in rest)
+    return "" if opens and closes else "open" if opens else "close" if closes else "any"
+
+
+def same_address(a: Any, b: Any) -> bool:
+    """Are these one page's address (whatever place on it they name)? Not for an address that is none."""
+    def parts(address: Any) -> tuple | None:
+        try:
+            u = urlsplit(str(address or "").strip())
+            if u.scheme.lower() not in ("http", "https") or not u.hostname:
+                return None
+            return u.scheme.lower(), u.hostname.lower(), u.port, u.path.rstrip("/"), u.query
+        except ValueError:  # (an address that cannot be read, a port that is no number)
+            return None
+
+    one, other = parts(a), parts(b)
+    return one is not None and one == other
+
+
+# --------------------------------------------------------------------------- what the worker asks about by itself
+# Agreeing to terms, as a control's own words say it from their first word on ("I agree", "Agree and continue";
+# not "Strongly agree" in a survey). A cookie notice's "Accept all" is not that: the released version asked
+# nothing there, and neither does this.
+_AGREES = re.compile(
+    r"\s*(?:yes,? )?(?:i agree|agree|i accept|agree and continue|i consent|accept (?:the |our )?(?:terms|"
+    r"conditions|agreement|licen[cs]e)(?: (?:and|&) conditions)?|"
+    r"acepto|estoy de acuerdo|aceptar (?:los )?(?:terminos|condiciones)|"
+    r"j'accepte|j accepte|accepter les conditions|"
+    r"ik ga akkoord|akkoord|voorwaarden accepteren|"
+    r"\u0627\u0648\u0627\u0641\u0642|\u0623\u0648\u0627\u0641\u0642|\u0645\u0648\u0627\u0641\u0642)(?!\w)")
+_COOKIES = re.compile(r"cookie|\u0645\u0644\u0641\u0627\u062a \u062a\u0639\u0631\u064a\u0641|galleta")
+
+
+def _own_risk(role: str, name: Any, cls: str, around: Any) -> str | None:
+    """The risk that pressing this control ITSELF carries, as its own words say it: one of ``ASKS``; "" where it
+    carries none that this layer asks about; None where that cannot be told without what was not read.
+
+    - "download": its own words say it puts a file onto the PC (a link or a button), or it is a link to a file.
+    - A link that goes to another page carries none of the others: the page it opens asks at its own button.
+    - "pay", "delete": the safety gate's own words for paying and for deleting (pay, buy, place order, subscribe;
+      delete, remove), on a button or a link that goes nowhere else.
+    - "send": the gate's own words for sending (send, post, submit, publish), and only over a form that holds
+      something typed (``around.typed``): that is the form's own sending button.
+    - "terms": agreeing or accepting terms, not a cookie notice's button.
+    Whatever else ``web_safe`` reads as a risk (save, update, confirm, enable, share, reply, sign in, clear all,
+    reset, archive, a basket, a contact page) adds nothing here."""
+    from ..core import safety
     from ..skills import web_safe
 
-    if cls not in ASKS:
-        return False
     label = web_safe._label(str(name or ""))
-    own = web_safe._sensitive_in(label, str(role or "").lower()) if label else None
-    if own is None or own.id != cls:
-        return False
+    if not label:
+        return ""
+    role = str(role or "").lower()
+    own = web_safe._sensitive_in(label, role)
+    if (own is not None and own.id == "download") or (role == "link" and cls == "download"):
+        return "download"  # by its own words, or a link whose address is a file
     folded = consent.fold(str(name or ""))
-    words = set(re.findall(r"\w+", folded))
-    if cls == "account" and words and words <= _APPLY:
-        return False
-    if cls == "pay" and _TO_BASKET.search(folded):
-        return False
-    if cls == "delete" and words and words <= _CLEAR:
-        return None if around is None else bool(getattr(around, "typed", False))
-    return True
+    if cls == "banner" or _COOKIES.search(folded):
+        return ""
+    gate = safety.label_risk(label, role if role in ("button", "menuitem", "link", "checkbox", "radio", "tab",
+                                                     "combobox") else "button")
+    risk = ("pay" if gate == "pay" and not _TO_BASKET.search(folded) else "delete" if gate == "delete"
+            else "send" if gate == "send" else "terms" if not gate and _AGREES.match(folded) else "")
+    if not risk:
+        return ""
+    if around is None and (role == "link" or risk == "send"):
+        return None  # where a link leads, and what a sending button's form holds, was not read
+    if role == "link":
+        leads = str(getattr(around, "address", "") or "").strip()
+        if leads and not leads.startswith("#") and not leads.lower().startswith("javascript:"):
+            return ""  # it goes to another page
+    if risk == "send" and not getattr(around, "typed", False):
+        return ""
+    return risk
 
 
 def _same_place(a: Rect, b: Rect, by: int = 3) -> bool:
@@ -307,19 +385,32 @@ def came_and_went(was: PageLook, now: PageLook) -> tuple[int, int]:
 
 _SITE = r"(?:this|the|current)\s+(?:web\s?site|site|shop|store|wiki|forum)"
 _Q = r"(?P<q>\S.*?)"
-_SEARCH_JOBS: tuple[re.Pattern[str], ...] = tuple(re.compile(p, re.I) for p in (
-    rf"^(?:please\s+)?(?:search|look)\s+(?:(?:on|in|through|within)\s+)?(?:{_SITE}|here|(?P<site>[\w.\-]+))\s+for\s+{_Q}$",
-    rf"^(?:please\s+)?search\s+for\s+{_Q}\s+(?:(?:on|in|within)\s+(?:{_SITE}|(?P<site>[\w.\-]+))|here)$",
-    rf"^(?:please\s+)?use\s+(?:this|the)\s+site(?:'s|s)?\s+(?:own\s+)?search\s+(?:box\s+)?(?:to\s+(?:find|look\s+for)|for)\s+{_Q}$",
-    rf"^zoek\s+(?:op|in|binnen)\s+(?:deze|de)\s+(?:website|site|winkel|webwinkel)\s+naar\s+{_Q}$",
-    rf"^zoek\s+(?:naar\s+)?{_Q}\s+(?:op|in|binnen)\s+(?:deze|de)\s+(?:website|site|winkel|webwinkel)$",
-    rf"^busca(?:r)?\s+en\s+(?:este\s+sitio(?:\s+web)?|esta\s+web|esta\s+tienda|el\s+sitio)\s+{_Q}$",
-    rf"^busca(?:r)?\s+{_Q}\s+en\s+(?:este\s+sitio(?:\s+web)?|esta\s+web|esta\s+tienda|el\s+sitio)$",
-    rf"^(?:recherche[rz]?|cherche[rz]?)\s+(?:sur|dans)\s+(?:ce\s+site(?:\s+web)?|cette\s+boutique|le\s+site)\s+{_Q}$",
-    rf"^(?:recherche[rz]?|cherche[rz]?)\s+{_Q}\s+(?:sur|dans)\s+(?:ce\s+site(?:\s+web)?|cette\s+boutique|le\s+site)$",
-    rf"^[\u0627\u0625\u0623]\u0628\u062d\u062b\s+\u0641\u064a\s+(?:\u0647\u0630\u0627\s+)?\u0627\u0644\u0645\u0648\u0642\u0639\s+\u0639\u0646\s+{_Q}$",
-    rf"^[\u0627\u0625\u0623]\u0628\u062d\u062b\s+\u0639\u0646\s+{_Q}\s+\u0641\u064a\s+(?:\u0647\u0630\u0627\s+)?\u0627\u0644\u0645\u0648\u0642\u0639$",
+# Each wording with its language: what joins a second step onto the words differs by language ("en" is "and" in
+# Dutch and "in" in Spanish).
+_SEARCH_JOBS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((lang, re.compile(p, re.I)) for lang, p in (
+    ("en", rf"^(?:please\s+)?(?:search|look)\s+(?:(?:on|in|through|within)\s+)?(?:{_SITE}|here|(?P<site>[\w.\-]+))\s+for\s+{_Q}$"),
+    ("en", rf"^(?:please\s+)?search\s+for\s+{_Q}\s+(?:(?:on|in|within)\s+(?:{_SITE}|(?P<site>[\w.\-]+))|here)$"),
+    ("en", rf"^(?:please\s+)?use\s+(?:this|the)\s+site(?:'s|s)?\s+(?:own\s+)?search\s+(?:box\s+)?(?:to\s+(?:find|look\s+for)|for)\s+{_Q}$"),
+    ("nl", rf"^zoek\s+(?:op|in|binnen)\s+(?:deze|de)\s+(?:website|site|winkel|webwinkel)\s+naar\s+{_Q}$"),
+    ("nl", rf"^zoek\s+(?:naar\s+)?{_Q}\s+(?:op|in|binnen)\s+(?:deze|de)\s+(?:website|site|winkel|webwinkel)$"),
+    ("es", rf"^busca(?:r)?\s+en\s+(?:este\s+sitio(?:\s+web)?|esta\s+web|esta\s+tienda|el\s+sitio)\s+{_Q}$"),
+    ("es", rf"^busca(?:r)?\s+{_Q}\s+en\s+(?:este\s+sitio(?:\s+web)?|esta\s+web|esta\s+tienda|el\s+sitio)$"),
+    ("fr", rf"^(?:recherche[rz]?|cherche[rz]?)\s+(?:sur|dans)\s+(?:ce\s+site(?:\s+web)?|cette\s+boutique|le\s+site)\s+{_Q}$"),
+    ("fr", rf"^(?:recherche[rz]?|cherche[rz]?)\s+{_Q}\s+(?:sur|dans)\s+(?:ce\s+site(?:\s+web)?|cette\s+boutique|le\s+site)$"),
+    ("ar", rf"^[\u0627\u0625\u0623]\u0628\u062d\u062b\s+\u0641\u064a\s+(?:\u0647\u0630\u0627\s+)?\u0627\u0644\u0645\u0648\u0642\u0639\s+\u0639\u0646\s+{_Q}$"),
+    ("ar", rf"^[\u0627\u0625\u0623]\u0628\u062d\u062b\s+\u0639\u0646\s+{_Q}\s+\u0641\u064a\s+(?:\u0647\u0630\u0627\s+)?\u0627\u0644\u0645\u0648\u0642\u0639$"),
 ))
+# What may begin a second step after the words to search for: a mark, or a joining word of the job's own language.
+# With one of them in it the job is not one search, and the models take it ("teapots, open the first result" was
+# typed into the box as it stood: third review, 31 Dec 2026). "Salt and pepper" goes to the models too.
+_Q_MARKS = re.compile(r"[,.;:?!()\[\]{}&+|<>\n\u060c\u061b\u061f\u3002\u2192]|\s[-\u2013\u2014]\s|->")
+_Q_JOINS = {
+    "en": frozenset("and then also afterwards after next plus".split()),
+    "nl": frozenset("en dan daarna vervolgens ook".split()),
+    "es": frozenset("y e luego despues entonces tambien".split()),
+    "fr": frozenset("et puis ensuite aussi apres".split()),
+    "ar": frozenset(_fold(w) for w in "\u062b\u0645 \u0648 \u0628\u0639\u062f\u0647\u0627 \u0628\u0639\u062f \u0623\u064a\u0636\u0627".split()),
+}
 # What a job asks to FIND ON the page, and not to search the site for: "search this site for the Download button".
 _A_CONTROL = re.compile(r"\b(?:button|link|tab|box|checkbox|field|menu|option|setting|settings|section|heading|"
                         r"icon|page|knop|koppeling|tabblad|bot[oó]n|enlace|pesta[nñ]a|bouton|lien|onglet)\s*$", re.I)
@@ -333,8 +424,8 @@ def search_words(job: str, page_url: str) -> str:
     not read is the models' job, as before."""
     from ..skills import web_safe
 
-    line = " ".join(str(job or "").split()).rstrip(".!?\u061f\u3002 ")
-    for pattern in _SEARCH_JOBS:
+    line = " ".join(str(job or "").split()).rstrip(".!\u3002 ")
+    for lang, pattern in _SEARCH_JOBS:
         m = pattern.match(line)
         if m is None:
             continue
@@ -346,6 +437,11 @@ def search_words(job: str, page_url: str) -> str:
             q = q[1:-1].strip()
         if not q or len(q) > SEARCH_MOST or _A_CONTROL.search(q) or any(c in q for c in _QUOTES[:1]):
             return ""
+        words = re.findall(r"\w+", _fold(q))
+        if _Q_MARKS.search(q) or any(w in _Q_JOINS[lang] for w in words):
+            return ""  # more than the words of one search: the models' job
+        if lang == "ar" and any(len(w) > 3 and w.startswith("\u0648") for w in words[1:]):
+            return ""  # "and" is written onto the next word there
         return q
     return ""
 
@@ -357,8 +453,19 @@ def secret_in_view(look: PageLook) -> bool:
 
     if int(getattr(look.live, "secure", 0) or 0) > 0:
         return True
-    return any(e.role in ("field", "combobox") and look.shown(e)
-               and (e.secure or web_safe.secret_field(e.name, str(e.automation_id or ""))) for e in look.items)
+    return any(e.role in ("field", "combobox") and look.shown(e) and secret(look, e) for e in look.items)
+
+
+def secret(look: PageLook, e: Element) -> bool:
+    """Is this field of the page one for a password, a code or a card? By its own name and id; a box named only
+    "Number" is one where the page's other fields show a card (``web_safe.secret_field``)."""
+    from ..skills import web_safe
+
+    if e.secure:
+        return True
+    near = [(o.name, str(o.automation_id or "")) for o in look.items
+            if o.role in ("field", "combobox") and o.n != e.n]
+    return bool(web_safe.secret_field(e.name, str(e.automation_id or ""), near))
 
 
 def search_boxes(look: PageLook) -> list[Element]:
@@ -404,17 +511,47 @@ def search_button(look: PageLook, box: Element, hands: Any) -> Element | None:
     return near[0] if near else None
 
 
-def went_to_results(was: str, now: str, title: str, text: str) -> bool:
-    """Did the page go to the results of a search for ``text``? Its address is another one (not only another place
-    on the same page), and the address or the window's title carries every word that was searched for."""
+# A title or an address that is no page of results: an error, a check for robots, a wall to sign in at.
+_NO_RESULTS = re.compile(
+    r"just a moment|attention required|access denied|forbidden|not found|too many requests|unavailable|"
+    r"\berror\b|\berreur\b|\bfout\b|\bfehler\b|\u062e\u0637\u0623|captcha|robot|are you human|verify you|"
+    r"security check|sign in|sign-in|log in|login|iniciar sesion|connexion|se connecter|inloggen|aanmelden|"
+    r"\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644|(?<!\d)[45]\d\d(?!\d)")
+_WALL_PATH = re.compile(r"(?:^|/)(?:log-?in|sign-?in|signin|sso|auth|oauth|captcha|challenge|consent|error)(?:[/.?_-]|$)")
+
+
+def went_to_results(was: str, now: str, title: str, text: str, was_title: str = "", secure: bool = False) -> bool:
+    """Did the page go to the results of a search for ``text``? Only where all of this holds (third review, 31 Dec
+    2026: "art" was found in "/cart", "shop" in the host, the words on another site, and under a robot check):
+
+    - the address is another page of the SAME site (the host is the same; a place on the same page is not that);
+    - every searched word stands as a whole word in the path or the query of the new address (never the host,
+      never the title), and not all of them stood in the old address or the old title already;
+    - the new page is no error, no check for robots and no wall to sign in at, by its title, its path or a
+      password box on it (``secure``).
+    A site that answers a search with the article itself, under an address without the words, is not proven
+    here: the models look, as before."""
     from urllib.parse import unquote_plus
 
-    a, b = str(was or "").split("#", 1)[0], str(now or "").split("#", 1)[0]
-    if not b or a == b:
+    try:
+        a, b = urlsplit(str(was or "")), urlsplit(str(now or ""))
+    except ValueError:
         return False
-    words = re.findall(r"\w{3,}", _fold(text)) or re.findall(r"\w+", _fold(text))
-    hay = _fold(unquote_plus(b)) + " " + _fold(title)
-    return bool(words) and all(w in hay for w in words)
+
+    def host(u: Any) -> str:
+        h = (u.hostname or "").lower()
+        return h[4:] if h.startswith("www.") else h
+
+    if b.scheme.lower() not in ("http", "https") or not host(b) or host(a) != host(b):
+        return False
+    if (a.path.rstrip("/"), a.query) == (b.path.rstrip("/"), b.query):
+        return False
+    if secure or _NO_RESULTS.search(_fold(title)) or _WALL_PATH.search(b.path.lower()):
+        return False
+    words = re.findall(r"\w+", _fold(text))
+    new = set(re.findall(r"\w+", _fold(unquote_plus(b.path + " " + b.query))))
+    old = set(re.findall(r"\w+", _fold(unquote_plus(a.path + " " + a.query)) + " " + _fold(was_title)))
+    return bool(words) and all(w in new for w in words) and not all(w in old for w in words)
 
 
 def counted(look: PageLook) -> str:
@@ -444,7 +581,7 @@ def chosen(look: PageLook, job_words: frozenset[str], listed: Callable[[Element]
     for at, e in enumerate(look.items):
         if e.role not in _PRESSED or not e.enabled or not e.name.strip():
             continue
-        if e.role in ("field", "combobox") and web_safe.secret_field(e.name, str(e.automation_id or "")):
+        if e.role in ("field", "combobox") and secret(look, e):
             continue  # a field for a password, a code or a card is not listed, as in the window's own list
         shown = look.shown(e)
         if not shown and many[e.role, _fold(e.name)] > 1:
@@ -627,7 +764,7 @@ class Pages:
         try:
             if text is not None:
                 aid = str(getattr(e, "automation_id", "") or "")
-                if web_safe.secret_field(e.name, aid) or web_safe.secret_text(text):
+                if secret(look, e) or web_safe.secret_text(text):
                     return Judged(cls="secret", secret=True)
                 # Typing adds no question of the worker's: the gate's own rules for typed text stand, as they did.
                 verdict = web_safe.classify_fill(e.name, text, automation_id=aid, page_url=live.url, secure=secure,
@@ -653,6 +790,6 @@ class Pages:
             named = _own_risk(e.role, e.name, cls, around)
         except Exception:  # noqa: BLE001 - not told: nothing is added, and the quick step leaves it alone
             named = None
-        asks = named is True
-        careful = not asks and (named is None or cls in ASKS or (cls in CAREFUL and not names(job_words, e.name)))
-        return Judged(cls=cls, asks=asks, careful=careful, risk=RISK.get(cls, consent.OTHER), why=why)
+        asks = bool(named)
+        careful = not asks and (named is None or cls in RISKY or (cls in CAREFUL and not names(job_words, e.name)))
+        return Judged(cls=cls, asks=asks, careful=careful, risk=RISK.get(named or cls, consent.OTHER), why=why)

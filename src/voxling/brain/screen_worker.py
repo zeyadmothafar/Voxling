@@ -112,6 +112,7 @@ OFFER_S = 1.2  # after text went into a box: at most this long for the page to r
 OFFER_QUIET_S = 0.45  # ...and done once the window has held still this long
 CIRCLES_END = 2  # steps kept from going round once more before the job ends as not done
 FOCUS_S = 0.5  # after a click into a text box: at most this long for the keyboard to be seen in it
+KEYS_ELSEWHERE = ("Not pressed: the keyboard is not in that control any more. Look at the window as it is now.")
 SEARCHED_S = 4.0  # after a site's search was sent: at most this long for the page's address to be the results'
 FULL_TEXT_S = 1.5  # at most this long to read all of a long box (a look keeps its first 200 characters)
 
@@ -832,9 +833,11 @@ class ScreenWorker:
         Returns the job's end when the page shows the results, else None with the look to go on from: whatever
         this cannot do, or cannot see done, is the models' as before, and they are told what was done."""
         page = getattr(shot, "page", None)
-        if page is None or self.pages is None or _SEVERAL.search(job):
+        if page is None or self.pages is None:
             return None, shot
-        was = page_view.address(page)
+        # (Whether the job is more than one search is ``search_words``'s to say, by the job's own language: the
+        # Dutch "en" is "in" in Spanish, and stopped every Spanish search here.)
+        was, was_title = page_view.address(page), (shot.window.title if shot.window is not None else "") or ""
         text = page_view.search_words(job, was) if was else ""
         boxes = page_view.search_boxes(page) if text else []
         if len(boxes) != 1:
@@ -925,7 +928,9 @@ class ScreenWorker:
             shot = await self.shoot()
             page = getattr(shot, "page", None)
             title = (shot.window.title if shot.window is not None else "") or ""
-            if page is not None and page_view.went_to_results(was, page_view.address(page), title, text):
+            if page is not None and page_view.went_to_results(
+                    was, page_view.address(page), title, text, was_title,
+                    secure=int(getattr(page.live, "secure", 0) or 0) > 0):
                 self._spend("check", 0.0, "the page shows it")
                 self.counts["page_checks"] += 1
                 self.progress("Done, and checked on the screen.", force=True)
@@ -1145,8 +1150,8 @@ class ScreenWorker:
         over it); for text, a click into the field, then the keyboard, then a look at what the field holds. The
         click and the keys go through the executor like any step, so its gate, its questions and the modes apply.
 
-        Before that, ``web_safe`` is asked what the press may do. It can only add: a press of a class that is
-        asked about (paying, sending, a form, deleting, an account, consent, a download) is asked about here
+        Before that, the page is asked what the press may do. It can only add: a press that itself pays, deletes,
+        sends a form that holds something typed, agrees to terms or downloads (``page_view._own_risk``) is asked about here
         whatever the models thought, and a field for a password, a code or a card is not typed into.
 
         None: this step goes the way it always went (through the app's accessibility): the control is not one of
@@ -1171,8 +1176,18 @@ class ScreenWorker:
                 return stop
         if (not typing and value.strip()) or (self.settings.mode == "background" and not self.pointer_ok):
             return None
+        # The safety gate judges THIS thing (its own name and kind), as it does for any control that is pressed by
+        # its number, and asks here. The real click below is judged once more by what the look's list has under
+        # the pointer, and on a page that moved since the look that is another control: a "Remove" that slid to
+        # where "Edit" stood was clicked with no question (second review, 31 Dec 2026).
+        # EVERY question comes before the control is placed and before the page is asked what lies at the point:
+        # a banner's button that came to lie over the control while the user read the gate's question took the
+        # click, unasked (third review). After the last question nothing waits for a person any more.
+        stop = await self._guard_thing(_with(shot, thing), thing, "type" if typing else "click", value if typing else "")
+        if stop is not None:
+            return stop
         # Where it is NOW, by its own answer: a page moves when a picture above loads, and the user may have taken
-        # a while over the question. The same control, never "the one of that name".
+        # a while over a question. The same control, never "the one of that name".
         with self._timed("look"):
             at = await asyncio.to_thread(self.pages.place, page, thing)
         if at is None:
@@ -1193,13 +1208,6 @@ class ScreenWorker:
             log.info("screen job: a control of a web page is covered, or the page did not say; not clicked")
             return ActionResult(False, error="failed", detail=COVERED)
         there = _with(shot, thing)
-        # The safety gate judges THIS thing (its own name and kind), as it does for any control that is pressed by
-        # its number, and asks here. The real click below is judged once more by what the look's list has under
-        # the pointer, and on a page that moved since the look that is another control: a "Remove" that slid to
-        # where "Edit" stood was clicked with no question (second review, 31 Dec 2026).
-        stop = await self._guard_thing(there, thing, "type" if typing else "click", value if typing else "")
-        if stop is not None:
-            return stop
         if typing:
             return await self._type_into(there, thing, value, real=True, at=spot)
         return await self._by_hand(there, *spot)
@@ -1261,17 +1269,47 @@ class ScreenWorker:
         page = getattr(shot, "page", None)
         if page is None or self.pages is None:
             return None
-        thing = page.at(*Hand._pt(shot, x, y))
+        at = Hand._pt(shot, x, y)
+        thing = page.at(*at)
         if thing is None or thing.role not in page_view.CLICKED:
             return None
         with self._timed("look"):
             judged = await asyncio.to_thread(self.pages.judge, page, thing, None, True, self._job_words)
-        return await self._ask_page(shot, thing, judged) if self._page_asks(judged) else None
+        asks = self._page_asks(judged)
+        if not asks and not self._gate_asks(self._ctx(shot), thing):
+            return None
+        if asks:
+            stop = await self._ask_page(shot, thing, judged)
+            if stop is not None:
+                return stop
+        # The gate's own question for this thing is asked here too, so that no question is open any more when the
+        # click is made; then the thing is looked for once more where the click will land.
+        stop = await self._guard_thing(_with(shot, thing), thing, "click")
+        if stop is not None:
+            return stop
+        return await self._still_there(shot, page, thing, at)
+
+    async def _still_there(self, shot: Shot, page: Any, thing: Element, at: tuple[int, int]) -> ActionResult | None:
+        """After a question about a thing of a web page: is that very thing still where the click will land, with
+        nothing over it? None: yes. A page moves and a banner comes up while a person reads a question; the click
+        is then not made, and the window is looked at again."""
+        with self._timed("look"):
+            place = await asyncio.to_thread(self.pages.place, page, thing)
+        if place is None:
+            return ActionResult(False, error="stale_element", detail=GONE)
+        if not page_view._same_place(place, thing.screen_rect):
+            return ActionResult(False, error="stale_element", detail=MOVED_AWAY)
+        if self.settings.mode == "background" and not self.pointer_ok:
+            return None  # (that press goes through the app, to the control itself)
+        with self._timed("look"):
+            free = await asyncio.to_thread(self.pages.on_top, page, thing, shot.frame.to_screen(*at))
+        return ActionResult(False, error="failed", detail=COVERED) if free is False else None
 
     def _page_asks(self, judged: Any) -> bool:
-        """Is this press on a web page asked about by the worker itself? Only where the control's own words name a
-        risk (``page_view.ASKS``): money, sending, deleting, an account, consent, a download. Those are asked
-        about under "Allow everything" too, as everywhere."""
+        """Is this press on a web page asked about by the worker itself? Only where the press itself pays, deletes,
+        sends a form that holds something typed, agrees to terms or downloads (``page_view._own_risk``). Those are
+        asked about under "Allow everything" too, as everywhere. Whatever the safety gate asks about by its own
+        words is asked as before, on top of this (``_guard_thing``)."""
         return bool(judged.asks)
 
     def _asks_on_page(self, shot: Shot, e: Element) -> bool:
@@ -1494,7 +1532,7 @@ class ScreenWorker:
                 return SECRET_NEAR if page_view.secret_in_view(page) else ""
             if box.role not in (*_FIELDS, "combobox") or not page.holds(box):
                 return ""
-            return SECRET_FIELD if box.secure or web_safe.secret_field(box.name, str(box.automation_id or "")) else ""
+            return SECRET_FIELD if page_view.secret(page, box) else ""
         except Exception:  # noqa: BLE001 - not told: the checks every step has stand
             return ""
 
@@ -1505,11 +1543,12 @@ class ScreenWorker:
 
     async def _ask_keys(self, shot: Shot, names: list[str]) -> ActionResult | None:
         """Enter or Space on a web page is a press: of the button, link or box that has the keyboard, or (Enter in
-        a field) of a button of the field's own form. It is judged as the click it stands for: the same added
+        a field) of the ONE button of the field's own form. It is judged as the click it stands for: the same added
         question where that control's own words name a risk, and the gate on the control itself (second review,
         31 Dec 2026: Enter on a focused "Download" and Enter in a filled form went with no question where a
-        click on the same button asked). None: go on (no page, the keyboard is not seen in one of its things, the
-        keys are others, the site's own search box, or nothing there asks)."""
+        click on the same button asked). After a question the keyboard is looked for once more. None: go on (no
+        page, the keyboard is not seen in one of its things, the keys are others, the site's own search box, a
+        form with several buttons or none, or nothing there asks)."""
         page, box = getattr(shot, "page", None), getattr(shot, "focus", None)
         if page is None or self.pages is None or box is None or not page.holds(box):
             return None
@@ -1525,24 +1564,38 @@ class ScreenWorker:
             if box.role in page_view.CLICKED and box.role != "combobox":
                 if rest == ["space"] and box.role == "link":
                     return None  # (Space scrolls there)
-                targets = [thing]
+                target = thing
             elif rest == ["enter"] and box.role in (*_FIELDS, "combobox") \
                     and not web_safe.search_field(box.name, str(box.automation_id or ""), page_view.address(page)):
                 with self._timed("look"):
-                    targets = await asyncio.to_thread(self.pages.senders, page, thing)
+                    buttons = await asyncio.to_thread(self.pages.senders, page, thing)
+                # Enter presses the form's own sending button, and a browser does not say which one that is. With
+                # ONE button in the form it is that one. With more, nothing here can tell, and nothing is added:
+                # the user was asked to allow a "Delete" that Enter was never going to press (third review).
+                if len(buttons) != 1:
+                    return None
+                target = buttons[0]
             else:
                 return None
             ctx = self._ctx(shot)
-            for target in targets:
-                with self._timed("look"):
-                    judged = await asyncio.to_thread(self.pages.judge, page, target, None, True, self._job_words)
-                if not self._page_asks(judged) and not self._gate_asks(ctx, target):
-                    continue
-                if self._page_asks(judged):
-                    stop = await self._ask_page(shot, target, judged)
-                    if stop is not None:
-                        return stop
-                return await self._guard_thing(_with(shot, target), target, "click")
+            with self._timed("look"):
+                judged = await asyncio.to_thread(self.pages.judge, page, target, None, True, self._job_words)
+            if not self._page_asks(judged) and not self._gate_asks(ctx, target):
+                return None
+            if self._page_asks(judged):
+                stop = await self._ask_page(shot, target, judged)
+                if stop is not None:
+                    return stop
+            stop = await self._guard_thing(_with(shot, target), target, "click")
+            if stop is not None:
+                return stop
+            # A question may have been open for a while: the key goes to whatever has the keyboard NOW, so that
+            # is looked at once more, and the key is not pressed where the keyboard has gone elsewhere.
+            now = getattr(await self.shoot(), "focus", None)
+            if now is None or now.role != box.role or consent.fold(now.name) != consent.fold(box.name) \
+                    or not page_view._same_place(now.screen_rect, box.screen_rect, by=6):
+                return ActionResult(False, error="failed", detail=KEYS_ELSEWHERE)
+            return None
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - not judged: the key keeps every check it had
@@ -2336,6 +2389,7 @@ class ScreenWorker:
                         break
                 if a.intent:
                     self.progress(a.intent[:120])
+                proof = await self._one_press_before(job, a, seen, shot, steps)
                 acted_at = time.monotonic()
                 with self._timed("act"):
                     if await self._gone(a, seen):
@@ -2430,11 +2484,13 @@ class ScreenWorker:
                                      self._page_effect(a, seen, shot, new))
                 changed_now = changed_now or box is not None
                 shot = new
-                told = self._one_press(job, a, seen, steps)
+                told = await self._one_press_done(proof, new) if proof is not None and result.ok \
+                    and stray is None and put is None else ""
                 if told:
-                    # The job was one press of a control it names, that press is made, and the page itself shows
-                    # what it did: no model has to be asked whether anything is left (a decision answer, and where
-                    # that one was not sure a reply of the screen model, only to hear "finished": 31 Dec 2026).
+                    # The job was one press of a control it names, that press is made, and the control itself
+                    # shows that it did what the job asks: no model has to be asked whether anything is left (a
+                    # decision answer, and where that one was not sure a reply of the screen model, only to hear
+                    # "finished": 31 Dec 2026).
                     self._spend("check", 0.0, "the page shows it")
                     self.counts["page_checks"] += 1
                     self.progress("Done, and checked on the screen.", force=True)
@@ -2514,26 +2570,81 @@ class ScreenWorker:
             return ""
         return self._effects[-1] or ""
 
-    def _one_press(self, job: str, a: Action, seen: Element | None, steps: list[Action]) -> str:
-        """What the web page shows of a job that was ONE press of a control the job names, right after that press;
-        or "": then the models go on, as always.
+    async def _one_press_before(self, job: str, a: Action, seen: Element | None, shot: Shot,
+                                steps: list[Action]) -> dict[str, Any] | None:
+        """Before a press: is the job ONE press of this very control, and what does the control say of itself now
+        (a link's own address, whether it is open, whether it is the selected tab)? None: no, or it cannot be
+        told; then the models go on after the press, as always.
 
-        Only where all of this holds: the job is one thing and names this control and nothing else to do
-        (``page_view.only_names``); the reply holds no further step; every step of the job was a plain press or a
-        scroll on the page, and this press is the only one the page shows an effect of; and that effect is another
-        address, or buttons and links that came or went. A control that only says something else now (a box that
-        is ticked, "Play" that reads "Pause") is left to a look at the picture: which way it went is the job."""
-        told = self._effects[-1] if self._effects else None
-        if not told or seen is None or a.by == KEYS or self.hand.down or self.stray is not None \
-                or _SEVERAL.search(job) or any(e is None for e in self._effects) \
-                or sum(1 for e in self._effects if e) != 1 or _NOW_SAYS in told:
-            return ""
+        Only where all of this holds: it is the first step of the job that is carried out; a plain press of one
+        of the page's own things; the reply holds no further step; and every word of the job, as it was written,
+        is a word of this control's name or a word that names no second thing to do (``page_view.only_names``)."""
+        page = getattr(shot, "page", None)
+        if page is None or self.pages is None or seen is None or self._effects or a.by == KEYS or self.hand.down \
+                or self.stray is not None or not _plain_press(a) or not page.holds(seen):
+            return None
         after = False
         for b in steps:
             if after and b.name != FINISH:
-                return ""
+                return None
             after = after or b is a
-        return told if page_view.only_names(self._job_words, seen.name) else ""
+        thing = page.item(seen)
+        raw = page.own.get(thing.n) if thing is not None else None
+        way = page_view.only_names(job, thing.name) if raw is not None else ""
+        if not way:
+            return None
+
+        def read() -> tuple[str, dict[str, str]]:
+            from ..skills import web_act
+
+            link = web_act._link_address(self.pages.hands, page.live, raw) if thing.role == "link" else ""
+            return str(link or ""), dict(self.pages.hands.states(raw) or {})
+
+        try:
+            with self._timed("look"):
+                link, states = await asyncio.wait_for(asyncio.to_thread(read), page_view.PAGE_S)
+        except Exception:  # noqa: BLE001 - not told: no proof, so the models look
+            return None
+        return {"way": way, "role": thing.role, "name": _short(thing.name), "raw": raw, "link": link,
+                "states": states, "here": page_view.address(page), "hwnd": page.hwnd}
+
+    async def _one_press_done(self, proof: dict[str, Any], new: Shot) -> str:
+        """After that press: what the pressed control ITSELF shows of the job being done, or "" (then the models go
+        on, as always). Only the control's own evidence counts:
+
+        - a link: the page is now at the address the page gave for that very link before the press (any other
+          address, a wall to sign in at say, is not that);
+        - a thing that opens: the job said to open it and it was closed and says "open" now, or the job said to
+          close it and it was open and says "closed" now;
+        - a tab: it was not the selected one and is now.
+        How many buttons and links came or went proves nothing (a page that is still loading brings its own), and
+        neither does a control that says nothing of itself (third review, 31 Dec 2026)."""
+        now = getattr(new, "page", None)
+        if now is None or self.pages is None or now.hwnd != proof["hwnd"]:
+            return ""
+        name, way, role = proof["name"], proof["way"], proof["role"]
+        if role == "link":
+            there = page_view.address(now)
+            if way == "close" or not proof["link"] or not page_view.same_address(there, proof["link"]) \
+                    or page_view.same_address(there, proof["here"]):
+                return ""
+            title = one_line(new.window.title)[:80] if new.window is not None and new.window.title else ""
+            return f'"{name}" was pressed, and the page went to that link\'s own address' + (
+                f': the window now says "{title}".' if title else ".")
+        try:
+            with self._timed("look"):
+                states = dict(await asyncio.wait_for(asyncio.to_thread(self.pages.hands.states, proof["raw"]),
+                                                     page_view.PAGE_S) or {})
+        except Exception:  # noqa: BLE001 - not told
+            return ""
+        was, is_now = proof["states"].get("expanded"), states.get("expanded")
+        if way == "open" and was == "closed" and is_now == "open":
+            return f'"{name}" was pressed, and it says it is open now (before: closed).'
+        if way == "close" and was == "open" and is_now == "closed":
+            return f'"{name}" was pressed, and it says it is closed now (before: open).'
+        if role == "tab" and way != "close" and proof["states"].get("selected") == "off" and states.get("selected") == "on":
+            return f'"{name}" was pressed, and it is the selected tab now.'
+        return ""
 
     def _search_shows(self, job: str, a: Action, acted: bool, first: Shot, shot: Shot) -> str:
         """What the web page shows of a search of the site that a model has just called finished on a look at the
@@ -2543,12 +2654,14 @@ class ScreenWorker:
         if acted or a.by == KEYS:
             return ""
         was, now = getattr(first, "page", None), getattr(shot, "page", None)
-        if was is None or now is None or was.hwnd != now.hwnd or _SEVERAL.search(job):
+        if was is None or now is None or was.hwnd != now.hwnd:
             return ""
         here = page_view.address(was)
         text = page_view.search_words(job, here) if here else ""
         title = (shot.window.title if shot.window is not None else "") or ""
-        if not text or not page_view.went_to_results(here, page_view.address(now), title, text):
+        old = (first.window.title if first.window is not None else "") or ""
+        if not text or not page_view.went_to_results(here, page_view.address(now), title, text, old,
+                                                     secure=int(getattr(now.live, "secure", 0) or 0) > 0):
             return ""
         return f'Searched the site for "{text}": the window now says "{one_line(title)[:120]}".'
 
@@ -2560,10 +2673,7 @@ class ScreenWorker:
             return None
         if a.name == "scroll":
             return ""
-        plain = (a.name == "click" and not a.args.get("modifiers")) or (
-            a.name == CONTROL and str(a.args.get("action") or "").strip().lower() in _PLAIN_PRESSES
-            and not str(a.args.get("value") or "").strip())
-        if not plain or seen is None or not was.holds(seen):
+        if not _plain_press(a) or seen is None or not was.holds(seen):
             return None
         name = _short(seen.name)
         here, there = page_view.address(was), page_view.address(now)
@@ -2726,6 +2836,13 @@ def _with(shot: Shot, e: Element) -> Shot:
 def _press_key(e: Element) -> tuple:
     """A control as itself, whatever number it has in the next list: its kind, name and place."""
     return e.role, consent.fold(e.name), e.rect[0] // 8, e.rect[1] // 8
+
+
+def _plain_press(a: Action) -> bool:
+    """One plain press: a click with no key held, or a press of a control by its number with no value."""
+    return (a.name == "click" and not a.args.get("modifiers")) or (
+        a.name == CONTROL and str(a.args.get("action") or "").strip().lower() in _PLAIN_PRESSES
+        and not str(a.args.get("value") or "").strip())
 
 
 def _value_on(shot: Shot, e: Element) -> str | None:
@@ -2979,24 +3096,51 @@ def _puts_text(names: list[str]) -> bool:
     """Do these keys put a character into a field (a letter, a digit, a space, a sign by its name), or text that
     was there before: a paste (Ctrl+V, Shift+Insert, Win+V: the clipboard's history), or what Ctrl+Z and Ctrl+Y
     bring back? Enter, Tab, the arrows and any other shortcut with Ctrl or Alt do not."""
-    keys = [k for name in names for k in str(name).lower().split("+") if k]
+    from ..core import keys as key_table
+
+    keys = [k for name in names for k in str(name).lower().split("+") if k.strip()]
     if any(str(name).strip() == "+" or str(name).endswith("++") for name in names):
         keys.append("plus")  # ("+" by itself, or "shift++": the sign is lost where the keys are split at it)
-    held = {k for k in keys if k in _HELD_KEYS}
-    rest = [k for k in keys if k not in _HELD_KEYS]
-    if (held & {"ctrl", "control"} and set(rest) & {"v", "y", "z"}) or ("shift" in held and "insert" in rest) \
-            or (held & {"win", "cmd", "meta"} and "v" in rest):
+    held: set[str] = set()
+    rest: list[str] = []
+    for k in keys:
+        try:  # by the key table's own names: "spacebar" is space, "forwardslash" is "/", "leftbracket" is "["
+            known = key_table.canonical(k)
+        except (ValueError, TypeError):  # (a name the table does not have)
+            known = re.sub(r"(?<=[a-z0-9])[\s_\-]+(?=[a-z0-9])", "", k.strip()) or k
+        side = key_table.base_modifier(known) or (known if known in _HELD_KEYS else None)
+        if known in ("ralt", "altgr"):
+            held |= {"ctrl", "alt"}  # AltGr: Ctrl and Alt at once on most keyboards
+        elif side:
+            held.add({"control": "ctrl", "cmd": "win", "meta": "win"}.get(side, side))
+        else:
+            rest.append(known)
+
+    def sign(k: str) -> bool:
+        return len(k) == 1 or k in _SIGN_KEYS or (k.startswith("num") and k[-1:].isdigit())
+
+    if ("ctrl" in held and set(rest) & {"v", "y", "z"} and "alt" not in held) or ("shift" in held and "insert" in rest):
         return True
+    if "win" in held:  # the clipboard's history, dictation, the panel of signs and faces
+        return bool(set(rest) & {"v", "h", ".", ";", "period", "semicolon"})
+    if "alt" in held:
+        # A character by its number (Alt and digits of the number pad), or one of a key's third signs (Ctrl+Alt,
+        # which is AltGr). Alt with a letter alone is a menu's shortcut.
+        numbers = bool(rest) and all(k.startswith("num") and k[-1:].isdigit() for k in rest)
+        return numbers or ("ctrl" in held and any(sign(k) for k in rest))
     if held - {"shift"}:
         return False
-    return any(len(k) == 1 or k in _SIGN_KEYS or (k.startswith("num") and k[-1:].isdigit()) for k in rest)
+    return any(sign(k) for k in rest)
 
 
 # Keys that put a sign into a field, by the names a model gives them.
 _SIGN_KEYS = frozenset(
     "space period dot fullstop minus hyphen dash comma plus slash backslash semicolon colon equals equal apostrophe "
     "quote underscore at hash asterisk add subtract decimal multiply divide tilde grave backtick bracketleft "
-    "bracketright numpad_add numpad_subtract numpad_decimal oem_period oem_comma oem_minus oem_plus".split())
+    "bracketright numpad_add numpad_subtract numpad_decimal oem_period oem_comma oem_minus oem_plus "
+    # ... and by the key table's own names (``core.keys``), which the list above did not have (third review).
+    "numpadadd numpadsubtract numpaddecimal numpadmultiply numpaddivide forwardslash leftbracket rightbracket lbracket "
+    "rbracket spacebar oemperiod oemcomma oemminus oemplus numpad_multiply numpad_divide".split())
 
 
 def _key_name(key: Any) -> str:

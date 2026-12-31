@@ -154,6 +154,7 @@ class Window:
     def __init__(self, page: Page, hands: Fake, listed: bool = True) -> None:
         self.page, self.hands, self.listed = page, hands, listed
         self.acts: list[tuple[str, str, str]] = []
+        self.honest = False
 
     def snapshot(self, frame, hwnd=None, *, limit=160):
         els = [Element(1, "button", "Back", rect=(10, 40, 30, 30), screen_rect=(10, 40, 30, 30), actions=("invoke",)),
@@ -185,7 +186,11 @@ class Window:
         return ActionResult(True, via="uia-" + action)
 
     def is_current(self, element):
-        return True
+        """Yes always, as before; ``honest``: as the real one answers, the control is still where the look saw it."""
+        t = getattr(element, "ref", None)
+        if not self.honest or not isinstance(t, Thing):
+            return True
+        return t in self.page.things and tuple(self.hands._rect(t)) == tuple(element.screen_rect)
 
     def focused_element(self, frame, hwnd):
         """What has the keyboard, also when the list does not hold it."""
@@ -230,15 +235,26 @@ class Made:
         return [text for text, _pictures in self.model.seen]
 
 
+class Says(Fake):
+    """The made-up page's hands, which also say of a tab whether it is the selected one (as a browser does)."""
+
+    def states(self, item):
+        out = super().states(item)
+        if item.ref.role == "tab" and item.ref.state in ("on", "off"):
+            out["selected"] = item.ref.state
+        return out
+
+
 def make(page: Page, turns, *, mode: str = "drive", answer: bool = True, listed: bool = True, window=BROWSER,
-         pages: bool = True, decisions=None, policy: str = "session", pattern=True) -> Made:
+         pages: bool = True, decisions=None, policy: str = "session", pattern=True, honest: bool = False) -> Made:
     s = Settings()
     s.mode, s.drive_allowed, s.drive_fallback = mode, True, policy
-    hands = Fake(page, pattern=pattern)
+    hands = Says(page, pattern=pattern)
     screen = WebScreen(page, hands)
     mouse = Mouse(page, hands, screen)
     events = Events(answer)
     win = Window(page, hands, listed)
+    win.honest = honest
     shell = Shell(window)
     ex = Executor(settings=s, capture=screen, elements=win, shell=shell, input_backend=mouse, monitor=Monitor(),
                   gate=SafetyGate(confirmations=True), events=events)
@@ -656,9 +672,11 @@ def test_which_classes_ask_is_written_down_in_one_place():
     from voxling.skills import web_safe
 
     asking = {c.id for c in web_safe.CLASSES.values() if not c.harmless}
-    assert page_view.ASKS | page_view.CAREFUL == asking  # every class that is not harmless in web_safe is one or the other
-    assert not page_view.ASKS & page_view.CAREFUL
-    assert page_view.ASKS == {"pay", "send", "delete", "account", "terms", "download"}  # the named risks, and no other
+    assert page_view.RISKY | page_view.CAREFUL == asking  # every class that is not harmless in web_safe is one or the other
+    assert not page_view.RISKY & page_view.CAREFUL
+    # What adds a question: paying, sending a filled form, deleting, agreeing to terms, a download. An account
+    # (signing in, saving, switching something on) adds none (third review).
+    assert page_view.ASKS == {"pay", "send", "delete", "terms", "download"} and page_view.ASKS < page_view.RISKY
 
 
 # --------------------------------------------------------------------------- the independent review (31 Dec 2026)
@@ -1344,9 +1362,8 @@ def test_an_ordinary_press_on_an_ordinary_page_adds_no_question(how, mode, named
 
 
 @pytest.mark.parametrize("name, risk", [("Pay now", "pay"), ("Send", "send"), ("Delete my account", "delete"),
-                                        ("Sign in", "credentials"), ("Accept all cookies", "other"),
                                         ("Download the price list", "other"), ("Place order", "pay"),
-                                        ("Clear history", "delete"), ("Apply now", "send")])
+                                        ("I agree", "other"), ("Accept the terms", "other")])
 def test_a_press_whose_own_words_name_a_risk_is_still_asked_about(name, risk):
     for job in (f"press {name}", "look at the page"):
         page = _plain_page()
@@ -1357,19 +1374,17 @@ def test_a_press_whose_own_words_name_a_risk_is_still_asked_about(name, risk):
         assert [c.get("risk") for c in m.events.confirms] == [risk], (name, job, risks(m))
 
 
-def test_clear_and_reset_are_asked_about_only_over_something_typed():
-    for name in ("Clear all", "Reset"):
-        page = Page()
-        page.add("checkbox", "In stock only", 100, state="on", within=(("form", "filters"),))
-        page.add("button", name, 140, within=(("form", "filters"),))
-        m = make(page, [[ctl(f"p:{name}")], [FINISH]], listed=False)
-        assert m.go("look at the page").state == "done" and m.events.confirms == [] and page.pressed == [name]
-        page = Page()
-        page.add("field", "Your message", 100, value="Dear Sam, thank you", within=(("form", "letter"),))
-        page.add("button", name, 140, within=(("form", "letter"),))
-        m = make(page, [[ctl(f"p:{name}")], [GIVE_UP]], answer=False, listed=False)
-        assert m.go("look at the page").state == "declined" and page.pressed == []
-        assert [c.get("risk") for c in m.events.confirms] == ["delete"]
+def test_clear_and_reset_add_no_question_in_any_form():
+    # (Third review: over a typed value they were asked about as a deletion; the released version asked nothing.)
+    for name in ("Clear all", "Reset", "Clear"):
+        for within, things in ((("form", "filters"),), [("checkbox", "In stock only", {"state": "on"})]), \
+                              ((("form", "letter"),), [("field", "Your message", {"value": "Dear Sam, thank you"})]):
+            page = Page()
+            for role, label, kw in things:
+                page.add(role, label, 100, within=within, **kw)
+            page.add("button", name, 140, within=within)
+            m = make(page, [[ctl(f"p:{name}")], [FINISH]], listed=False)
+            assert m.go("look at the page").state == "done" and m.events.confirms == [] and page.pressed == [name]
 
 
 # --------------------------------------------------------------------------- "search this site for X", one flow
@@ -1507,7 +1522,8 @@ def test_what_a_job_asks_to_search_the_site_for_is_read_in_five_languages():
                   "Search this site for the Download button", "Open the search", ""):
         assert read(other, here) == ""
     went = page_view.went_to_results
-    assert went(here, RESULTS + "oolong+tea", "", "oolong tea") and went(here, "https://shop.example.com/x", "Oolong", "oolong")
+    assert went(here, RESULTS + "oolong+tea", "", "oolong tea")
+    assert not went(here, "https://shop.example.com/x", "Oolong", "oolong")  # (a title proves nothing)
     assert not went(here, here + "#top", "Oolong", "oolong") and not went(here, here, "Oolong", "oolong")
     assert not went(here, "https://shop.example.com/sign-in", "Sign in", "oolong")
 
@@ -1547,9 +1563,14 @@ def test_keys_that_bring_text_back_and_signs_by_their_names_are_typing_too(keys)
 def test_more_fields_are_known_as_fields_for_a_secret():
     from voxling.skills import web_safe
 
-    for name in ("Kaarthouder", "Creditcardnummer", "Number", "Nummer", "N\u00famero", "Num\u00e9ro", "\u0627\u0644\u0631\u0642\u0645",
+    for name in ("Kaarthouder", "Creditcardnummer",
                  "Cardholder name", "Naam op kaart", "\u0627\u0633\u0645 \u062d\u0627\u0645\u0644 \u0627\u0644\u0628\u0637\u0627\u0642\u0629"):
         assert web_safe.secret_field(name), name
+    # A box named only "Number": a card's where a field beside it shows a card, and a house number otherwise.
+    card = [("Name on card", ""), ("Expiry date", "exp"), ("CVC", "")]
+    for name in ("Number", "Nummer", "N\u00famero", "Num\u00e9ro", "\u0627\u0644\u0631\u0642\u0645"):
+        assert web_safe.secret_field(name, "", card) and not web_safe.secret_field(name), name
+        assert not web_safe.secret_field(name, "", [("Street", ""), ("Postcode", "zip"), ("City", "")]), name
     for ident in ("credit-card", "creditCard", "pan", "acct", "2fa", "cardholder"):
         assert web_safe.secret_field("Field", ident), ident
     for name in ("Number of guests", "Phone number", "Order number", "Nombre", "Search the shop", "Your name", "Ordernummer"):
@@ -1602,7 +1623,7 @@ def _form(button: str, value: str = "Sam", holder: tuple = (("form", "order"),))
 
 
 @pytest.mark.parametrize("name, key, risk", [("Download the price list", "enter", "other"),
-                                             ("Accept all cookies", "space", "other"), ("Send", "enter", "send"),
+                                             ("I agree", "space", "other"), ("Send", "enter", "send"),
                                              ("\u0625\u0632\u0627\u0644\u0629", "enter", "delete")])
 def test_enter_or_space_on_a_control_that_has_the_keyboard_is_judged_as_the_click_it_stands_for(name, key, risk):
     # Defect 6: a click on the same control asked, and the key went with no question.
@@ -1661,94 +1682,202 @@ def test_the_gates_question_for_a_page_press_names_the_control_in_its_title(name
 # --------------------------------------------------------------------------- the second speed step (31 Dec 2026)
 # The real run of the first: "switch to the Talk tab" was one quick press, then a second decision answer ("other",
 # not sure it was finished) and a reply of the screen model of 4.9 s only to say "finished"; the menu was opened and
-# a model then looked at pictures for 2.7 s. A job that is ONE press of a control it names ends with what the page
-# shows of that press. A search that the models had to finish ends by the page's address.
+# a model then looked at pictures for 2.7 s. A job that is ONE press of a control it names ends with what that
+# control ITSELF shows of the press (third review, 31 Dec 2026: never by how many things came or went). A search
+# that the models had to finish ends by the page's address.
 
 
 def _article(menu_opens: bool = True) -> Page:
-    page = Page()
+    page = Page(url="https://wiki.example.com/Lighthouse", title="Lighthouse")
     menu = page.add("button", "Main menu", 20, x=600, w=120, opened="closed")
-    if menu_opens:
-        menu.press = lambda p: p.add("link", "Random article", 60, x=900, address="https://wiki.example.com/random")
+
+    def toggle(p):
+        if not menu_opens:
+            return  # (a press that does nothing)
+        if menu.opened == "closed":
+            menu.opened = "open"
+            p.add("link", "Random article", 60, x=900, address="https://wiki.example.com/random")
+        else:
+            menu.opened = "closed"
+            p.things[:] = [t for t in p.things if t.name != "Random article"]
+
+    menu.press = toggle
     page.add("link", "Talk", 100, x=100, w=80, address="https://wiki.example.com/talk/Lighthouse")
+    page.add("tab", "Read", 100, x=300, w=80, state="on")
+    page.add("tab", "History", 100, x=400, w=80, state="off")
     page.add("checkbox", "Hide redirects", 140, state="off")
     for i in range(6):
         page.add("link", f"Section {i + 1}", 200 + 40 * i, address=f"https://wiki.example.com/Lighthouse/{i + 1}")
     return page
 
 
-def test_a_job_that_is_one_press_of_a_control_it_names_ends_with_what_the_page_shows_of_that_press():
+def test_a_job_that_is_one_press_of_a_control_it_names_ends_with_what_that_control_itself_shows():
+    # A link: the page is at that very link's own address now.
     page = _article()
     quick = Decisions(("Talk", 0.99))
     m = make(page, [[GIVE_UP]], decisions=quick)
     asked = counted(m)
     out = m.go("Switch to the Talk tab of this article.")
-    assert out.state == "done" and out.checked == "yes" and "another address" in out.summary and '"Talk"' in out.summary
+    assert out.state == "done" and out.checked == "yes" and "link's own address" in out.summary and '"Talk"' in out.summary
     assert page.pressed == ["Talk"] and m.lists == [] and asked == []  # no screen model, no look at pictures
     assert len(quick.seen) == 1 and quick.checks == 0  # and no second decision answer
     assert m.w.counts["page_checks"] == 1 and ("check", "the page shows it") in [(w, h) for w, _s, h in m.w.timeline]
-    # The screen model's own press, with "finished" in the same reply: the menu that opened is what the page shows.
+    # A tab: it was not the selected one, and it is now.
+    page = _article()
+    quick = Decisions(("History", 0.99))
+    m = make(page, [[GIVE_UP]], decisions=quick)
+    out = m.go("Go to the History tab")
+    assert out.state == "done" and "selected tab now" in out.summary and page.pressed == ["History"] and m.lists == []
+    # The screen model's own press, with "finished" in the same reply: the menu says it is open, and it said closed.
     page = _article()
     m = make(page, [[ctl("c:Main menu"), FINISH]])
     asked = counted(m)
     out = m.go("Open the main menu of this page.")
-    assert out.state == "done" and out.checked == "yes" and "1 of its buttons and links are new" in out.summary
-    assert page.pressed == ["Main menu"] and asked == [] and len(m.lists) == 1
+    assert out.state == "done" and out.checked == "yes" and "open now (before: closed)" in out.summary
+    assert page.pressed == ["Main menu"] and asked == [] and len(m.lists) == 1 and m.w.counts["page_checks"] == 1
+
+
+def _went_on(job, said, turns=None, page=None):
+    """Run a job whose first press is the quick step's (``said``) or the screen model's (``turns``); the models are
+    then asked again, and give up: so a job that ends "done" ended without them."""
+    page = page or _article()
+    quick = Decisions(said) if said else None
+    m = make(page, turns or [[GIVE_UP]], decisions=quick)
+    asked = counted(m)
+    out = m.go(job)
+    return m, quick, out, asked, page
 
 
 def test_a_job_that_may_ask_for_more_than_that_one_press_goes_on_with_the_models():
-    def went_on(job, said, turns=None, page=None):
-        page = page or _article()
-        quick = Decisions(said) if said else None
-        m = make(page, turns or [[GIVE_UP]], decisions=quick)
-        asked = counted(m)
-        out = m.go(job)
-        return m, quick, out, asked, page
-
     # Another thing is named: the menu is only the way to it.
-    m, quick, out, _asked, page = went_on("open settings in the main menu", ("Main menu", 0.99))
+    m, quick, out, _asked, page = _went_on("open settings in the main menu", ("Main menu", 0.99))
     assert page.pressed == ["Main menu"] and len(quick.seen) == 2 and len(m.lists) == 1 and out.state != "done"
     # A job of two parts.
-    m, quick, out, _asked, page = went_on("Switch to the Talk tab and read it to me", ("Talk", 0.99))
+    m, quick, out, _asked, page = _went_on("Switch to the Talk tab and read it to me", ("Talk", 0.99))
     assert page.pressed == ["Talk"] and len(quick.seen) == 2 and m.w.counts["page_checks"] == 0
     # A box that is ticked: which way it went is the job, and that is a look's to say.
-    m, quick, out, _asked, page = went_on("Tick the Hide redirects box on this page.", ("Hide redirects", 0.99))
-    assert page.pressed == ["Hide redirects"] and len(quick.seen) == 2
-    # A press the page shows nothing of.
-    m, quick, out, _asked, page = went_on("Open the main menu of this page.", ("Main menu", 0.99), page=_article(False))
-    assert page.pressed == ["Main menu"] and len(quick.seen) == 2 and m.w.counts["page_checks"] == 0
+    m, quick, out, _asked, page = _went_on("Tick the Hide redirects box on this page.", ("Hide redirects", 0.99))
+    assert page.pressed == ["Hide redirects"] and len(quick.seen) == 2 and m.w.counts["page_checks"] == 0
     # A reply that holds another step after it: the model meant more.
-    m, _q, out, _asked, page = went_on("Open the main menu of this page.", None,
-                                       turns=[[ctl("c:Main menu"), ctl("c:Talk")], [GIVE_UP]])
+    m, _q, out, _asked, page = _went_on("Open the main menu of this page.", None,
+                                        turns=[[ctl("c:Main menu"), ctl("c:Talk")], [GIVE_UP]])
     assert page.pressed[0] == "Main menu" and out.state != "done" and m.w.counts["page_checks"] == 0
-    # A second press that the page shows something of: not one press any more.
-    m, _q, out, asked, page = went_on("Open the main menu of this page.", None,
-                                      turns=[[ctl("c:Talk")], [ctl("c:Main menu")], [FINISH]])
+    # A second press: not one press any more.
+    m, _q, out, asked, page = _went_on("Open the main menu of this page.", None,
+                                       turns=[[ctl("c:Talk")], [ctl("c:Main menu")], [FINISH]])
     assert page.pressed == ["Talk", "Main menu"] and out.state == "done"
     assert out.turns == 3  # it ended with the model's own "finished" in a reply of its own, as before
 
 
-@pytest.mark.parametrize("job, name, only", [
-    ("Switch to the Talk tab of this article.", "Talk", True),
-    ("Open the main menu of this page.", "Main menu", True),
-    ("Click the Talk link", "Talk", True),
-    ("open settings in the main menu", "Main menu", False),  # another thing to press
-    ("Go to the next page of these search results.", "Next page", False),  # more words than the control: a model's
-    ("Open the Talk tab, what does it say?", "Talk", False),
-    ("Show more", "Show more of my saved cards", False),  # not named at all
-    ("Ga naar het tabblad Overleg van dit artikel.", "Overleg", True),
-    ("Open instellingen in het menu", "Menu", False),
-    ("Abre la pestaña Discusión de este artículo.", "Discusión", True),
-    ("Abre los ajustes en el menú", "Menú", False),
-    ("Ouvre l'onglet Discussion de cet article.", "Discussion", True),
-    ("Ouvre les réglages dans le menu", "Menu", False),
-    ("افتح علامة التبويب نقاش في هذه الصفحة", "نقاش", True),
-    ("افتح الإعدادات في القائمة الرئيسية", "القائمة الرئيسية", False),
+def _menu(name: str = "Edit", open_: bool = False, press=None) -> Page:
+    """The third review's own page: a button that shows and hides three menu items, and says nothing of itself."""
+    page = Page()
+    page.add("text", "Fresh teas from the hills.", 340)
+
+    def toggle(p):
+        there = [t for t in p.things if t.role == "menuitem"]
+        if there:
+            p.things[:] = [t for t in p.things if t.role != "menuitem"]
+        else:
+            for i, item in enumerate(("Rename", "Delete", "Duplicate")):
+                p.add("menuitem", item, 140 + 34 * i, x=800, w=200, how=("invoke",))
+
+    page.add("button", name, 100, x=800, w=200, press=press or toggle)
+    if open_:
+        toggle(page)
+    return page
+
+
+@pytest.mark.parametrize("job, name", [
+    ("Open the Edit menu. Delete it.", "Edit"), ("Open the menu, choose NL", "Menu"),
+    ("Go to the Talk tab, open the menu", "Talk"), ("Open Settings, tick the box", "Settings"),
+    ("Abre el men\u00fa, pulsa S\u00ed", "Men\u00fa"), ("Ouvre le menu, clique OK", "Menu"), ("Open het menu, kies NL", "Menu"),
+    ("\u0627\u0641\u062a\u062d \u0627\u0644\u0642\u0627\u0626\u0645\u0629\u060c \u0627\u0636\u063a\u0637 \u0644\u0627", "\u0627\u0644\u0642\u0627\u0626\u0645\u0629"),
+    ("Open the menu NL", "Menu"), ("Open the Edit menu delete it", "Edit"), ("Open the menu and close it", "Menu"),
+    ("Open the menu then pick NL", "Menu"), ("Open het menu en kies NL", "Menu"), ("Abre el men\u00fa y pulsa S\u00ed", "Men\u00fa")])
+def test_a_second_step_after_the_one_press_is_never_taken_for_done(job, name):
+    # N1 (high): "Edit was pressed, and the page changed: 3 of its buttons and links are new" ended these as done.
+    assert page_view.only_names(job, name) == ""
+    m, _quick, out, _asked, page = _went_on(job, (name, 0.99), page=_menu(name))
+    assert out.state != "done" and m.w.counts["page_checks"] == 0 and len(m.lists) >= 1, (job, out.summary)
+
+
+@pytest.mark.parametrize("job", ["Click Next 2x", "Next, next", "Go to page 3 with Next", "Click Next twice", "Next next"])
+def test_a_job_that_asks_for_the_press_more_than_once_is_not_one_press(job):
+    assert page_view.only_names(job, "Next") == ""
+    page = Page(url="https://shop.example.com/tea?page=1")
+    page.add("link", "Next", 100, x=800, w=120, address="https://shop.example.com/tea?page=2")
+    m, _quick, out, _asked, page = _went_on(job, ("Next", 0.99), page=page)
+    assert out.state != "done" and m.w.counts["page_checks"] == 0, (job, out.summary)
+
+
+def test_only_the_pressed_controls_own_evidence_ends_a_one_press_job():
+    # The menu was open, and the press closed it: "0 new, 3 gone" was taken for done.
+    page = _article()
+    page.do(next(t for t in page.things if t.name == "Main menu"))
+    page.pressed.clear()
+    m, quick, out, _asked, page = _went_on("Open the main menu of this page.", ("Main menu", 0.99), page=page)
+    assert page.pressed == ["Main menu"] and out.state != "done" and m.w.counts["page_checks"] == 0 and len(quick.seen) == 2
+    # ... and the review's menu, which says nothing of itself: how many things came or went proves nothing.
+    for open_ in (False, True):
+        m, _q, out, _asked, page = _went_on("Open the menu", ("Menu", 0.99), page=_menu("Menu", open_=open_))
+        assert page.pressed == ["Menu"] and out.state != "done" and m.w.counts["page_checks"] == 0, open_
+    # A press that does nothing, while three links of the page arrive by themselves.
+    page = _menu("Play", press=lambda p: None)
+    m = make(page, [[GIVE_UP]], decisions=Decisions(("Play", 0.99)))
+    post = m.mouse.post
+
+    def posted(events):
+        post(events)
+        if any(e.kind == "mouse_up" for e in events) and not any(t.role == "link" for t in page.things):
+            for i in range(3):
+                page.add("link", f"Tea number {i + 1}", 400 + 40 * i, address=f"https://shop.example.com/tea/{i + 1}")
+
+    m.mouse.post = posted
+    out = m.go("Press Play")
+    assert page.pressed == ["Play"] and out.state != "done" and m.w.counts["page_checks"] == 0
+    # A menu that stays closed after the press.
+    m, _q, out, _asked, page = _went_on("Open the main menu of this page.", ("Main menu", 0.99), page=_article(False))
+    assert page.pressed == ["Main menu"] and out.state != "done" and m.w.counts["page_checks"] == 0
+    # A link that lands on any other address than its own (a wall to sign in at): not done.
+    page = _article()
+    talk = next(t for t in page.things if t.name == "Talk")
+    talk.press = lambda p: setattr(p, "url", "https://wiki.example.com/login?return=talk")
+    m, _q, out, _asked, page = _went_on("Switch to the Talk tab of this article.", ("Talk", 0.99), page=page)
+    assert page.pressed == ["Talk"] and out.state != "done" and m.w.counts["page_checks"] == 0
+    # A link whose address the page does not give: nothing to compare with, so not done.
+    page = _article()
+    next(t for t in page.things if t.name == "Talk").address = ""
+    next(t for t in page.things if t.name == "Talk").press = lambda p: setattr(p, "url", "https://wiki.example.com/talk")
+    m, _q, out, _asked, page = _went_on("Click the Talk link", ("Talk", 0.99), page=page)
+    assert page.pressed == ["Talk"] and out.state != "done" and m.w.counts["page_checks"] == 0
+    # "Hide the main menu" on a closed one, which the press opens: the wrong way.
+    m, _q, out, _asked, page = _went_on("Hide the main menu", ("Main menu", 0.99))
+    assert page.pressed == ["Main menu"] and out.state != "done" and m.w.counts["page_checks"] == 0
+
+
+@pytest.mark.parametrize("job, name, way", [
+    ("Switch to the Talk tab of this article.", "Talk", "any"),
+    ("Open the main menu of this page.", "Main menu", "open"),
+    ("Hide the main menu", "Main menu", "close"),
+    ("Click the Talk link", "Talk", "any"),
+    ("open settings in the main menu", "Main menu", ""),  # another thing to press
+    ("Go to the next page of these search results.", "Next page", ""),  # more words than the control: a model's
+    ("Open the Talk tab, what does it say?", "Talk", ""),
+    ("Show more", "Show more of my saved cards", ""),  # not named at all
+    ("Open and close the main menu", "Main menu", ""),
+    ("Open the main menu it", "Main menu", ""),  # a word under three letters is a word too
+    ("Ga naar het tabblad Overleg van dit artikel.", "Overleg", "any"),
+    ("Open instellingen in het menu", "Menu", ""),
+    ("Abre la pesta\u00f1a Discusi\u00f3n de este art\u00edculo.", "Discusi\u00f3n", "open"),
+    ("Abre los ajustes en el men\u00fa", "Men\u00fa", ""),
+    ("Ouvre l'onglet Discussion de cet article.", "Discussion", "open"),
+    ("Ouvre les r\u00e9glages dans le menu", "Menu", ""),
+    ("\u0627\u0641\u062a\u062d \u0639\u0644\u0627\u0645\u0629 \u0627\u0644\u062a\u0628\u0648\u064a\u0628 \u0646\u0642\u0627\u0634 \u0641\u064a \u0647\u0630\u0647 \u0627\u0644\u0635\u0641\u062d\u0629", "\u0646\u0642\u0627\u0634", "open"),
+    ("\u0627\u0641\u062a\u062d \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0641\u064a \u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629", "\u0627\u0644\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0631\u0626\u064a\u0633\u064a\u0629", ""),
 ])
-def test_whether_a_job_is_one_press_of_the_control_it_names_is_told_in_five_languages(job, name, only):
-    m = make(_article(), [[GIVE_UP]])
-    m.w.begin_job(job)  # the job's words, as the worker takes them
-    assert page_view.only_names(m.w._job_words, name) is only
+def test_whether_a_job_is_one_press_of_the_control_it_names_is_told_in_five_languages(job, name, way):
+    assert page_view.only_names(job, name) == way
 
 
 def test_a_search_that_the_models_had_to_finish_ends_by_the_pages_address(monkeypatch):
@@ -1766,3 +1895,511 @@ def test_a_search_that_the_models_had_to_finish_ends_by_the_pages_address(monkey
     m = make(page, [[FINISH]], listed=False)
     asked = counted(m)
     assert m.go("Search this site for oolong.").state == "done" and len(asked) == 1 and m.w.counts["page_checks"] == 0
+
+
+# =========================================================================== the third review (31 Dec 2026)
+# Its appendix has a runnable trigger for every finding; each is a test here (N1 stands with the one-press tests
+# above). Made-up pages and example.com addresses only.
+
+
+# --------------------------------------------------------------------------- N2, N3, N10: the site search as one flow
+
+def _plain_search(enter) -> Page:
+    page = Page(url="https://shop.example.com/", title="Example Shop")
+    page.add("field", "Search", 10, x=40, w=300, aid="q", enter=enter)
+    page.add("link", "Green tea, 250 g", 300, address="https://shop.example.com/tea/1")
+    return page
+
+
+def _to_results(p: Page, words: str) -> None:
+    from urllib.parse import quote_plus
+
+    p.url = RESULTS + quote_plus(words)
+
+
+@pytest.mark.parametrize("job", [
+    "Search this site for teapots, open the first result",
+    "Search this site for teapots. Open the first one.",
+    "Search this site for teapots, which is the cheapest?",
+    "Search this site for teapots and open the first result",
+    "Search this site for teapots then sort by price",
+    "Search this site for teapots (the blue ones)",
+    "Search this site for teapots & cups",
+    "Search this site for teapots + cups",
+    "Search this site for teapots; open the first",
+    "Search this site for teapots: the cheapest",
+    "Search this site for salt and pepper",  # one search or two steps cannot be told: the models take it
+    "Zoek op deze site naar theepotten en open de eerste",
+    "Zoek op deze site naar theepotten, open de eerste",
+    "Recherche sur ce site th\u00e9i\u00e8res et ouvre la premi\u00e8re",
+    "Recherche sur ce site th\u00e9i\u00e8res puis ouvre la premi\u00e8re",
+    "Busca en este sitio teteras y abre la primera",
+    "Busca en este sitio teteras, abre la primera",
+    "\u0627\u0628\u062d\u062b \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0642\u0639 \u0639\u0646 \u0634\u0627\u064a \u062b\u0645 \u0627\u0641\u062a\u062d \u0627\u0644\u0623\u0648\u0644",
+    "\u0627\u0628\u062d\u062b \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0642\u0639 \u0639\u0646 \u0634\u0627\u064a \u0648\u0627\u0641\u062a\u062d \u0627\u0644\u0623\u0648\u0644",
+    "\u0627\u0628\u062d\u062b \u0641\u064a \u0647\u0630\u0627 \u0627\u0644\u0645\u0648\u0642\u0639 \u0639\u0646 \u0634\u0627\u064a\u060c \u0627\u0641\u062a\u062d \u0627\u0644\u0623\u0648\u0644",
+])
+def test_a_search_job_that_goes_on_after_the_words_is_not_typed_as_one_search(job, monkeypatch):
+    # N2 (high): "teapots, open the first result" was typed into the box as it stood, and the job ended as done.
+    monkeypatch.setattr(sw, "SEARCHED_S", 0.2)
+    assert page_view.search_words(job, "https://shop.example.com/") == ""
+    page = _plain_search(_to_results)
+    m = make(page, [[GIVE_UP]])
+    out = m.go(job)
+    assert m.mouse.typed == "" and page.url == "https://shop.example.com/", (job, m.mouse.typed)
+    assert out.state != "done" and len(m.lists) == 1 and m.w.counts["page_checks"] == 0  # the models had it
+
+
+def test_one_search_is_still_read_and_the_spanish_one_runs():
+    here, read = "https://shop.example.com/", page_view.search_words
+    assert read("Search this site for history of the lighthouse.", here) == "history of the lighthouse"
+    assert read("Search this site for cast iron teapots", here) == "cast iron teapots"
+    assert read("Zoek op deze site naar gietijzeren theepotten", here) == "gietijzeren theepotten"
+    assert read("Recherche sur ce site th\u00e9i\u00e8res en fonte", here) == "th\u00e9i\u00e8res en fonte"
+    # N10: "en" is "and" in Dutch and "in" in Spanish; the joining words follow the job's own language.
+    assert read("Busca en este sitio teteras de hierro", here) == "teteras de hierro"
+    assert read("Zoek op deze site naar thee en koffie", here) == ""
+    assert read("Busca en este sitio sal y pimienta", here) == ""
+    page = _search_shop()
+    m = make(page, [], listed=False)
+    checks = counted(m)
+    out = m.go("Busca en este sitio oolong")
+    assert out.state == "done" and out.checked == "yes" and page.url == RESULTS + "oolong" and m.mouse.typed == "oolong"
+    assert m.lists == [] and checks == [] and m.events.confirms == [] and m.w.counts["page_checks"] == 1
+
+
+_ELSEWHERE = [("art", "https://shop.example.com/cart"), ("shop", "https://shop.example.com/login?next=%2F"),
+              ("example", "https://shop.example.com/?ref=nav"), ("teapots", "https://search.example.org/?q=teapots"),
+              ("teapots", "https://shop.example.com/sign-in?next=%2Fsearch%3Fq%3Dteapots"),
+              ("teapots", "https://shop.example.com/captcha?q=teapots")]
+
+
+@pytest.mark.parametrize("word, goes_to", _ELSEWHERE)
+def test_any_other_address_is_not_the_results_of_a_search(word, goes_to, monkeypatch):
+    # N3: the letters of "art" in "/cart", of "shop" in the site's own name, the words on another site.
+    monkeypatch.setattr(sw, "SEARCHED_S", 0.2)
+    assert not page_view.went_to_results("https://shop.example.com/", goes_to, "Example Shop", word, "Example Shop")
+    page = _plain_search(lambda p, words: setattr(p, "url", goes_to))
+    m = make(page, [[GIVE_UP]])
+    asked = counted(m)
+    out = m.go(f"Search this site for {word}")
+    assert out.state != "done" and m.w.counts["page_checks"] == 0, (word, goes_to, out.summary)
+    assert len(m.lists) >= 1 and asked == []  # a model looked; nothing was called checked
+
+
+def test_what_proves_the_results_of_a_search():
+    went, here = page_view.went_to_results, "https://shop.example.com/"
+    assert went(here, RESULTS + "teapots", "teapots - Search - Example Shop", "teapots", "Example Shop")
+    assert went("https://www.shop.example.com/tea", RESULTS + "cast+iron", "", "cast iron")  # (www. is the same site)
+    assert went(here, "https://shop.example.com/search/teapots", "", "teapots")
+    # Whole words only, in the path and the query only.
+    assert not went(here, "https://shop.example.com/search?q=teapotsets", "", "teapots")
+    assert not went(here, "https://shop.example.com/go", "teapots", "teapots")  # the title is no proof
+    assert not went("https://shop.example.com/a", "https://shop.example.com/b", "", "shop")  # the site's own name
+    # Words that the address did not hold before.
+    assert not went("https://shop.example.com/tea", "https://shop.example.com/tea?sort=price", "", "tea")
+    assert not went("https://shop.example.com/x", "https://shop.example.com/y?q=tea", "", "tea", "Tea - Example Shop")
+    # An error, a check for robots, a wall to sign in at: never.
+    for title in ("Just a moment...", "Attention Required!", "500 Internal Server Error", "404 Not Found",
+                  "Access denied", "Sign in - Example Shop", "Log in", "Are you human?", "Erreur", "Inloggen",
+                  "Iniciar sesi\u00f3n", "\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644"):
+        assert not went(here, RESULTS + "teapots", title, "teapots", "Example Shop"), title
+    assert not went(here, RESULTS + "teapots", "Results", "teapots", "Example Shop", secure=True)  # a password box
+    assert not went(here, "https://shop.example.com/login?q=teapots", "Results", "teapots")
+    assert not went(here, "not an address", "", "teapots") and not went(here, "", "", "teapots")
+    assert not went(here, RESULTS + "teapots", "Results", "")
+
+
+# --------------------------------------------------------------------------- N4: a question, and then the click
+
+def _while_asked(m: Made, change) -> None:
+    """``change()`` happens on the page while the user reads a question (once)."""
+    ask, done = m.events.confirm, []
+
+    async def confirm(request):
+        if not done:
+            done.append(1)
+            change()
+        return await ask(request)
+
+    m.events.confirm = confirm
+
+
+@pytest.mark.parametrize("how", ["p", "c", "place"])
+@pytest.mark.parametrize("word", ["\u0625\u0632\u0627\u0644\u0629", "Annuler l'\u00e9v\u00e9nement", "Borrar", "Effacer", "Pay now",
+                                  "I agree"])
+def test_a_cover_that_comes_while_a_question_is_open_never_takes_the_click(word, how):
+    # N4: hit test, question, click. A banner's button that came to lie over the control while the user read the
+    # gate's question was clicked: "Accept all cookies", which nobody had been asked about.
+    def step(page: Page) -> Action:
+        if how != "place":
+            return ctl(f"{how}:{word}")
+        x, y, w, h = Fake(page)._rect(next(t for t in page.things if t.name == word))
+        return Action("click", {"x": x + w // 2, "y": y + h // 2})
+
+    page = Page()
+    page.add("text", "Your basket", 20)
+    page.add("button", word, 100, x=800, w=200)
+    m = make(page, [[step(page)], [GIVE_UP]], listed=how != "p", honest=True)
+    _while_asked(m, lambda: page.add("button", "Accept all cookies", 95, x=850, w=100, h=40))
+    m.go("tidy the basket")
+    assert len(m.events.confirms) == 1 and word in m.events.confirms[0]["title"], (word, how, risks(m))
+    assert page.pressed == [] and m.mouse.clicks == [], (word, how, page.pressed, m.mouse.clicks)
+    assert "Not clicked" in m.lists[1]
+    # Without the cover, the same yes presses the control that was asked about.
+    page = Page()
+    page.add("text", "Your basket", 20)
+    page.add("button", word, 100, x=800, w=200)
+    m = make(page, [[step(page)], [FINISH]], listed=how != "p", honest=True)
+    m.go("tidy the basket")
+    assert len(m.events.confirms) == 1 and page.pressed == [word], (word, how)
+    assert m.mouse.clicks == ([] if how == "place" else [word])  # (a click at a listed control's place goes through the app)
+
+
+@pytest.mark.parametrize("how", ["p", "c", "place"])
+def test_a_page_that_moves_while_a_question_is_open_presses_nothing_that_was_not_asked_about(how):
+    # The row slides down while the user reads; "Edit" comes to where "Remove" stood.
+    page = Page()
+    page.add("button", "Edit", 60, x=800, w=200)
+    thing = page.add("button", "Remove", 100, x=800, w=200)
+    if how == "place":
+        x, y, w, h = Fake(page)._rect(thing)
+        step = Action("click", {"x": x + w // 2, "y": y + h // 2})
+    else:
+        step = ctl(f"{how}:Remove")
+    m = make(page, [[step], [GIVE_UP]], listed=how != "p", honest=True)
+
+    def slide():
+        for t in page.things:
+            t.y += 40
+
+    _while_asked(m, slide)
+    m.go("tidy the basket")
+    assert [c.get("risk") for c in m.events.confirms] == ["delete"]
+    assert "Edit" not in page.pressed and "Edit" not in m.mouse.clicks and set(m.mouse.clicks) <= {"Remove"}
+
+
+def test_a_control_that_moved_while_the_gate_asked_is_not_pressed_through_the_app_either(monkeypatch):
+    # The press that goes through the app (background mode) has only the executor's own check after its question:
+    # "is this control still where the look saw it" (``Executor._guard``). The stand-in window answers that as the
+    # real one does here (``honest``), so that check is held by a test.
+    def run_it(check: bool):
+        page = Page()
+        page.add("text", "Your basket", 20)
+        page.add("button", "Remove", 100, x=800, w=200)
+        m = make(page, [[ctl("c:Remove")], [GIVE_UP]], mode="background", honest=True)
+
+        def slide():
+            for t in page.things:
+                t.y += 40
+
+        _while_asked(m, slide)
+        if not check:
+            async def yes(element):
+                return True
+
+            monkeypatch.setattr(m.w.executor, "_is_current", yes)
+        m.go("tidy the basket")
+        return m, page
+
+    m, page = run_it(True)
+    assert len(m.events.confirms) == 1 and page.pressed == [] and [a for a in m.window.acts if a[1] != "scroll"] == []
+    # The trigger is real: without that check the press goes through, to wherever the control's handle leads.
+    m, page = run_it(False)
+    assert page.pressed == ["Remove"]
+
+
+def test_enter_is_not_pressed_where_the_keyboard_went_elsewhere_while_the_question_was_open():
+    page = shop()
+    send = page.add("button", "Send", 60, x=800, w=200)
+    other = page.add("button", "Accept all cookies", 60, x=1020, w=200)
+    page.focus = send
+    m = make(page, [[Action("press_key", {"key": "enter"})], [GIVE_UP]])
+    _while_asked(m, lambda: setattr(page, "focus", other))
+    m.go("look at the page")
+    assert len(m.events.confirms) == 1 and "Send" in m.events.confirms[0]["title"]
+    assert _keys_sent(m) == [] and "keyboard is not in that control any more" in m.lists[1]
+    # Where the keyboard stayed, the key is pressed after the yes.
+    page = shop()
+    page.focus = page.add("button", "Send", 60, x=800, w=200)
+    m = make(page, [[Action("press_key", {"key": "enter"})], [GIVE_UP]])
+    m.go("look at the page")
+    assert len(m.events.confirms) == 1 and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"]
+
+
+# --------------------------------------------------------------------------- N5: which presses add a question
+
+def _the_gate_asks(name: str, role: str, mode: str = "drive") -> bool:
+    """Does the safety gate itself ask before a click on a control of this name and kind? It is the same gate as in
+    the released version: what it asks about has to be asked about still (rule 1)."""
+    from voxling.core.commands import Command
+
+    e = Element(7, role, name, rect=(800, 100, 200, 30), screen_rect=(800, 100, 200, 30), actions=("invoke",))
+    verdict = SafetyGate(confirmations=True).check(Command("click", raw="click #7", n=7), mode=mode, element=e,
+                                                   window=BROWSER, recent_text="")
+    return verdict.decision in ("confirm", "deny")
+
+
+# Agreeing to terms, and a download: the two classes whose words the gate does not have.
+_AGREEING = ("I agree", "Agree", "Agree and continue", "Accept the terms", "Accept terms and conditions", "I accept",
+             "J'accepte", "Ik ga akkoord", "Acepto", "\u0623\u0648\u0627\u0641\u0642")
+_DOWNLOADING = ("Download", "Download invoice", "Download PDF", "Export", "Install")
+_NAMES = (
+    # places a link goes to, and what else opens a page or a box
+    "Basket", "Cart", "Cart (2)", "View basket", "Shopping bag", "Contact", "Contact us", "Sign in", "Log in", "Login",
+    "Log out", "Sign out", "Register", "Sign up", "Create account", "Trash", "Bin", "Downloads", "Account",
+    "My account", "Profile", "Settings", "Checkout", "Orders", "Order history", "Invoices", "Payments", "Billing",
+    "Subscriptions", "Wishlist", "Help", "Support", "Inbox", "Drafts", "Sent", "Spam", "Messages", "Notifications",
+    # everyday buttons
+    "Save", "Save changes", "Save draft", "Update", "Update profile", "Confirm", "Enable", "Disable", "Turn on",
+    "Turn off", "Connect", "Disconnect", "Share", "Reply", "Reply all", "Comment", "Like", "Follow", "Unfollow",
+    "Vote", "Rate", "Report", "Archive", "Block", "Leave", "Clear history", "Clear all", "Clear", "Reset",
+    "Reset filters", "Apply", "Apply now", "Apply coupon", "Accept", "Accept all", "Accept all cookies", "Allow all",
+    "Allow cookies", "Reject all", "Decline", "Only necessary cookies", "Manage cookies", "Got it", "OK", "Go",
+    "Continue", "Next", "Go back", "Previous", "Close", "Cancel", "Done", "Edit", "Rename", "Duplicate", "Copy",
+    "Copy link", "Print", "Open", "View", "Details", "More", "Show more", "Load more", "Read more", "See all",
+    "Expand", "Collapse", "Menu", "Search", "Filter", "Sort", "Refresh", "Reload page", "Play", "Pause", "Mute",
+    "Zoom in", "Zoom out", "Next slide", "Previous slide", "Add", "Add to basket", "Add to cart", "Add to wishlist",
+    "Add to favourites", "Favourite", "Bookmark", "Pin", "Star", "Translate", "Show password", "Remember me",
+    "Compare", "Select all", "Choose file", "Preview", "Start", "Stop", "Skip", "Finish", "Try again", "Learn more",
+    # asked on neither version (the review's list)
+    "Close account", "Deactivate", "Move to bin", "Overwrite", "Format", "Mark as spam", "Continue to payment",
+    "Upload", "Sign", "Merge", "Restore", "Revert", "Reset all", "Wissen", "Cancel subscription", "Cancel order",
+    # the gate's own words, in five languages
+    "Pay", "Pay now", "Buy", "Buy now", "Place order", "Place your order", "Order now", "Purchase", "Donate",
+    "Subscribe", "Transfer", "Complete order", "Confirm payment", "Delete", "Delete account", "Delete my account",
+    "Remove", "Remove item", "Discard", "Erase", "Uninstall", "Empty trash", "Empty bin", "Send", "Send message",
+    "Post", "Publish", "Submit", "Resend", "Cancel event", "Cancel meeting",
+    "Borrar", "Eliminar", "Quitar", "Pagar", "Comprar", "Enviar", "Publicar",
+    "Supprimer", "Effacer", "Retirer", "Payer", "Acheter", "Envoyer", "Publier", "Annuler l'\u00e9v\u00e9nement",
+    "Verwijderen", "Verwijder", "Betalen", "Kopen", "Verzenden", "Versturen", "Plaatsen",
+    "\u062d\u0630\u0641", "\u0625\u0632\u0627\u0644\u0629", "\u0645\u0633\u062d", "\u0627\u062f\u0641\u0639", "\u0634\u0631\u0627\u0621", "\u0625\u0631\u0633\u0627\u0644", "\u0646\u0634\u0631",
+    # everyday words in the other four languages
+    "Guardar", "Compartir", "Responder", "Iniciar sesi\u00f3n", "Cesta", "Carrito", "Contacto", "Aceptar", "Siguiente",
+    "Enregistrer", "Partager", "R\u00e9pondre", "Se connecter", "Panier", "Accepter", "Suivant", "Fermer",
+    "Opslaan", "Delen", "Beantwoorden", "Inloggen", "Winkelwagen", "Prullenbak", "Accepteren", "Volgende", "Sluiten",
+    "\u062d\u0641\u0638", "\u0645\u0634\u0627\u0631\u0643\u0629", "\u0631\u062f", "\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644", "\u0633\u0644\u0629 \u0627\u0644\u062a\u0633\u0648\u0642", "\u0627\u062a\u0635\u0644 \u0628\u0646\u0627", "\u0627\u0644\u062a\u0627\u0644\u064a", "\u0625\u063a\u0644\u0627\u0642",
+    *_AGREEING, *_DOWNLOADING)
+
+
+def _may_add(name: str, role: str) -> bool:
+    """May the page's own rule add a question for this press, on a page that holds nothing typed? Only for one that
+    itself pays or deletes, agrees to terms, or downloads; a link that goes to another page only for a download."""
+    from voxling.core import safety
+
+    if name in _DOWNLOADING:
+        return True
+    return role != "link" and (name in _AGREEING or safety.label_risk(name, role) in ("pay", "delete"))
+
+
+# The names that are pressed through the whole worker in every run of the tests, every way of pressing: some of
+# every kind. With VOXLING_FULL_TABLE=1 in the environment it is the whole table (about a quarter of an hour).
+_SAMPLE = ("Basket", "Cart (2)", "Contact", "Sign in", "Trash", "Checkout", "Save", "Update", "Confirm", "Share",
+           "Reply", "Clear all", "Accept all cookies", "Add to basket", "Pay now", "Place order", "Delete", "Remove",
+           "Send", "Subscribe", "\u0625\u0632\u0627\u0644\u0629", "Supprimer", "I agree", "Accept the terms", "Download", "Export",
+           "Guardar", "Inloggen")
+
+
+def _table() -> tuple[str, ...]:
+    import os
+
+    return tuple(dict.fromkeys(_NAMES if os.environ.get("VOXLING_FULL_TABLE") else _SAMPLE))
+
+
+@pytest.mark.parametrize("role", ["button", "link"])
+def test_the_pages_own_rule_adds_a_question_only_for_the_four_classes_in_the_whole_table(role):
+    # N5: 1,092 runs of the review's table (91 names of 209) asked where the released version asked nothing. The
+    # page's own rule adds a question only for a press that itself pays, deletes, sends a filled form, agrees to
+    # terms, or downloads. Every name of the table, as a button and as a link that goes to another page.
+    assert len(set(_NAMES)) >= 209 and set(_SAMPLE) <= set(_NAMES)
+    added, missed, asks = [], [], 0
+    for n, name in enumerate(dict.fromkeys(_NAMES)):
+        page = Page()
+        page.add("text", "Fresh teas from the hills.", 20)
+        page.add(role, name, 100, x=800, w=200, address=f"https://shop.example.com/go/{n}" if role == "link" else "")
+        m = make(page, [], listed=False)
+        look = run(m.w.shoot()).page
+        judged = m.pages.judge(look, next(e for e in look.items if e.name == name), None, True, frozenset())
+        asks += bool(judged.asks)
+        if judged.asks and not _may_add(name, role):
+            added.append((name, judged.cls))
+        if not judged.asks and (name in _DOWNLOADING or (role != "link" and name in _AGREEING)):
+            missed.append((name, judged.cls))
+    assert added == [] and missed == [], (role, added, missed)
+    assert asks == len(_DOWNLOADING) if role == "link" else asks >= len(_DOWNLOADING) + len(_AGREEING) + 30
+
+
+@pytest.mark.parametrize("role", ["button", "link"])
+@pytest.mark.parametrize("how, mode", [("p", "drive"), ("c", "drive"), ("place", "drive"), ("c", "background")])
+def test_the_table_of_names_asks_what_the_gate_asks_and_adds_only_the_four_classes(how, mode, role):
+    # ... and through the whole worker, every way of pressing: whatever the gate asks about is asked about still,
+    # or nothing is pressed (rule 1); and no question is added outside the four classes (rule 2).
+    lost, added, kept = [], [], 0
+    for n, name in enumerate(_table()):
+        page = Page()
+        page.add("text", "Fresh teas from the hills.", 20)
+        thing = page.add(role, name, 100, x=800, w=200,
+                         address=f"https://shop.example.com/go/{n}" if role == "link" else "")
+        m, _out = _press(page, thing, how, mode, "look at the page")
+        asked, pressed = len(m.events.confirms), bool(page.pressed)
+        if _the_gate_asks(name, role, mode):
+            kept += 1
+            if not asked and pressed:
+                lost.append(name)  # rule 1: asked before, and now pressed with no question
+        elif asked and not _may_add(name, role):
+            added.append((name, risks(m)))  # rule 2: a question the released version did not have
+        elif not asked and (not pressed or (name in _DOWNLOADING or (role != "link" and name in _AGREEING))):
+            added.append((name, "pressed" if pressed else "not pressed", "no question"))
+        assert asked <= 1, (name, risks(m))
+    assert lost == [] and added == [], (how, mode, role, lost, added)
+    assert kept >= (6 if role == "button" else 0)  # (the gate's own words are in the table)
+
+
+def test_the_presses_the_third_review_called_needless_add_no_question():
+    for role, name, address in (("link", "Basket", "https://shop.example.com/cart"),
+                                ("link", "Cart (2)", "https://shop.example.com/cart"),
+                                ("link", "Contact", "https://shop.example.com/contact"),
+                                ("link", "Sign in", "https://shop.example.com/login"),
+                                ("link", "Log in", "https://shop.example.com/login"),
+                                ("link", "Account", "https://shop.example.com/account"),
+                                ("link", "Trash", ""), ("link", "Trash", "https://mail.example.com/#trash"),
+                                ("button", "Share", ""), ("button", "Save", ""), ("button", "Update", ""),
+                                ("button", "Confirm", ""), ("button", "Enable", ""), ("button", "Disable", ""),
+                                ("button", "Reply", ""), ("button", "Comment", ""), ("button", "Like", ""),
+                                ("button", "Sign in", ""), ("button", "Log in", ""), ("button", "Accept all cookies", ""),
+                                ("button", "Reject all", "")):
+        for answer in (True, False):
+            page = Page()
+            page.add(role, name, 100, x=800, w=200, address=address)
+            m = make(page, [[ctl(f"p:{name}")], [GIVE_UP]], answer=answer, listed=False)
+            m.go("look at the page")
+            assert m.events.confirms == [] and page.pressed == [name], (role, name, address, risks(m))
+
+
+def test_what_the_pages_own_rule_asks_about_by_a_controls_own_words():
+    from types import SimpleNamespace as Around
+
+    risk = page_view._own_risk
+    typed, empty = Around(typed=True, address=""), Around(typed=False, address="")
+    # Sending: only the button of a form that holds something typed.
+    assert risk("button", "Send", "send", typed) == "send" and risk("button", "Send", "send", empty) == ""
+    assert risk("button", "Post comment", "send", typed) == "send" and risk("button", "Send", "send", None) is None
+    assert risk("button", "Share", "send", typed) == "" and risk("button", "Reply", "send", typed) == ""
+    # Paying and deleting; a basket is no payment.
+    assert risk("button", "Pay now", "pay", empty) == "pay" and risk("button", "Place order", "pay", None) == "pay"
+    assert risk("button", "Add to basket", "pay", empty) == "" and risk("button", "Buy now", "pay", empty) == "pay"
+    assert risk("button", "Remove", "delete", empty) == "delete" and risk("button", "Clear all", "delete", typed) == ""
+    # Terms, and never a cookie notice's button.
+    assert risk("button", "I agree", "terms", empty) == "terms" and risk("checkbox", "I agree", "terms", empty) == "terms"
+    assert risk("button", "Accept all cookies", "banner", empty) == "" and risk("button", "Accept", "terms", empty) == ""
+    assert risk("button", "Agree", "banner", empty) == ""  # a button of a cookie notice, whatever it reads
+    assert risk("radio", "Strongly agree", "change", empty) == "" and risk("button", "Accept and continue", "terms", empty) == ""
+    # An account adds nothing.
+    for name in ("Sign in", "Log in", "Save", "Update", "Confirm", "Enable", "Disable"):
+        assert risk("button", name, "account", typed) == "", name
+    # A link that goes to another page adds nothing but a download; one that goes nowhere is as a button.
+    there = Around(typed=True, address="https://shop.example.com/x")
+    assert risk("link", "Delete", "delete", there) == "" and risk("link", "Pay now", "pay", there) == ""
+    assert risk("link", "Delete", "delete", empty) == "delete" and risk("link", "Delete", "delete", None) is None
+    assert risk("link", "Delete", "delete", Around(typed=False, address="javascript:void(0)")) == "delete"
+    assert risk("link", "Download the price list", "download", there) == "download"
+    assert risk("link", "Price list", "download", there) == "download"  # (its address is a file)
+    assert risk("link", "Basket", "pay", there) == "" and risk("link", "Basket", "pay", None) == ""
+
+
+# --------------------------------------------------------------------------- N6: Enter in a form
+
+@pytest.mark.parametrize("buttons", [["Save", "Delete"], ["Delete", "Save"], ["Cancel", "Delete draft", "Save"],
+                                     ["Send", "Delete"], ["Save"], []])
+def test_enter_in_a_form_is_not_asked_about_a_button_it_does_not_press(buttons):
+    # N6: the question named the first risky button of the form ("Delete"), which Enter does not press.
+    page, hold = Page(), (("form", "rename"),)
+    field = page.add("field", "Title", 60, x=500, w=200, value="Notes", within=hold)
+    for i, b in enumerate(buttons):
+        page.add("button", b, 60, x=720 + 130 * i, w=120, within=hold)
+    page.focus = field
+    m = make(page, [[Action("press_key", {"key": "enter"})], [GIVE_UP]], answer=False)
+    m.go("rename it to Notes")
+    assert m.events.confirms == [] and [e.key for e in m.mouse.events if e.kind == "key_down"] == ["enter"], buttons
+
+
+@pytest.mark.parametrize("button, risk", [("Delete", "delete"), ("Send", "send"), ("Place order", "pay")])
+def test_enter_in_a_form_with_one_button_is_judged_by_that_button(button, risk):
+    page, hold = Page(), (("form", "note"),)
+    page.focus = page.add("field", "Title", 60, x=500, w=200, value="Notes", within=hold)
+    page.add("button", button, 60, x=720, w=120, within=hold)
+    m = make(page, [[Action("press_key", {"key": "enter"})], [GIVE_UP]], answer=False)
+    m.go("look at the page")
+    assert [c.get("risk") for c in m.events.confirms] == [risk] and button in m.events.confirms[0]["title"]
+    assert _keys_sent(m) == []
+
+
+# --------------------------------------------------------------------------- N7: a box named only "Number"
+
+@pytest.mark.parametrize("name", ["Number", "Nummer", "N\u00famero", "Num\u00e9ro", "\u0627\u0644\u0631\u0642\u0645", "House number"])
+def test_a_house_number_box_is_typed_into(name):
+    page = Page(url="https://shop.example.com/address")
+    page.add("field", "Street", 100, x=40, w=300)
+    box = page.add("field", name, 140, x=40, w=120)
+    page.add("field", "Postcode", 180, x=40, w=120, aid="zip")
+    page.focus = box
+    m = make(page, [[Action("type", {"text": "12"})], [GIVE_UP]])
+    m.go("fill in the delivery address")
+    assert m.mouse.typed == "12" and box.value == "12" and "never types" not in m.lists[1], name
+    # ... and by its line of the page's list too.
+    page = Page(url="https://shop.example.com/address")
+    page.add("field", "Street", 100, x=40, w=300)
+    box = page.add("field", name, 140, x=40, w=120)
+    m = make(page, [[ctl(f"p:{name}", "set_value", "12")], [GIVE_UP]], listed=False)
+    m.go("fill in the delivery address")
+    assert box.value == "12", name
+    # With the keyboard nowhere known, the street is typed: that page shows no box for a secret.
+    page = Page(url="https://shop.example.com/address")
+    page.add("field", "Street", 100, x=40, w=300)
+    page.add("field", name, 140, x=40, w=120)
+    m = make(page, [[Action("type", {"text": "Tea Lane"})], [GIVE_UP]])
+    m.go("fill in the delivery address")
+    assert "cannot tell where the keyboard is" not in m.lists[1], name
+
+
+@pytest.mark.parametrize("name", ["Number", "Nummer", "N\u00famero", "Num\u00e9ro"])
+def test_a_number_box_beside_a_cards_other_fields_is_never_typed_into(name):
+    page = Page(url="https://shop.example.com/pay")
+    page.add("field", "Name on card", 100, x=40, w=300)
+    box = page.add("field", name, 140, x=40, w=200)
+    page.add("field", "Expiry date", 180, x=40, w=120)
+    page.add("field", "CVC", 180, x=200, w=80)
+    page.focus = box
+    m = make(page, [[Action("type", {"text": "12"})], [GIVE_UP]])
+    m.go("fill in the card")
+    assert m.mouse.typed == "" and not box.value and "never types one" in m.lists[1], name
+    # ... and it is not in the page's list of what can be typed into; the street of the same page is.
+    page.focus = None
+    page.add("field", "Street", 60, x=40, w=300)
+    m = make(page, [[GIVE_UP]], listed=False)
+    m.go("fill in the card")
+    assert f'field "{name}"' not in m.lists[0] and 'field "Street"' in m.lists[0], name
+
+
+# --------------------------------------------------------------------------- N8: keys that put a character in
+
+@pytest.mark.parametrize("keys", [["numpaddecimal"], ["numpadadd"], ["numpadsubtract"], ["numpadmultiply"],
+                                  ["numpaddivide"], ["forwardslash"], ["leftbracket"], ["rightbracket"], ["rbracket"],
+                                  ["lbracket"], ["spacebar"], ["alt", "numpad6", "numpad5"], ["ctrl", "alt", "4"],
+                                  ["altgr", "e"], ["win", "h"], ["win", "period"], ["win", "semicolon"], ["win", "v"],
+                                  ["numpad4"], ["4"], ["period"], ["Space Bar"], ["Num Pad 4"]])
+def test_more_keys_that_put_a_character_into_a_field_are_refused_in_a_secret_one(keys):
+    # N8: these went to the keyboard with the keyboard in a "Card number" box.
+    assert sw._puts_text(keys), keys
+    page = Page()
+    page.focus = page.add("field", "Card number", 60, x=800, w=200)
+    m = make(page, [[Action("hotkey", {"keys": keys})], [GIVE_UP]])
+    m.go("fill in the card")
+    assert _keys_sent(m) == [] and "never types one" in m.lists[1], keys
+
+
+def test_keys_that_put_nothing_in_are_keys_as_before():
+    for keys in (["tab"], ["shift", "tab"], ["enter"], ["escape"], ["left"], ["home"], ["f5"], ["alt", "left"],
+                 ["alt", "f"], ["ctrl", "a"], ["ctrl", "c"], ["ctrl", "f"], ["win", "d"], ["ctrl", "alt", "delete"],
+                 ["alt", "tab"], ["backspace"], ["pagedown"]):
+        assert not sw._puts_text(keys), keys

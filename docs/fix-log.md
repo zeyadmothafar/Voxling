@@ -148,6 +148,85 @@ check).
 - Its guards are tried on made-up input in `tests/test_real_check_web_screen_jobs.py`. **I have not run it**; the main session
   runs it. The pages and the words of a job may need a change at the first run (which control a real page offers at which
   width is only known then): that is an argument, not a code change.
+- **The third review (31 Dec 2026): two wrong "done" in the speed steps, a cover that took a click, and questions
+  nobody needed.** Each trigger of the review's appendix is a test in `tests/test_screen_web.py`. No speed was sought
+  in this round; the waits are as they were.
+  - *N1 (high): a one-press job was called done with more to do, or with nothing done.* "Open the Edit menu. Delete
+    it." ended as done after the menu opened; so did "Click Next 2x", a press that closed an open menu, and a press
+    that did nothing while three links of the page arrived by themselves. The ending is repaired, not switched off.
+    Whether a job is one press is told from EVERY word of it as written (`page_view.only_names`): short words,
+    numbers and words for deleting count, a word may stand no more often than the control's name has it, and a
+    comma, a full stop before more words, a colon, a semicolon or an arrow means more than one part. "And", "then"
+    and their like in the five languages are in no list, so a job that holds one is never one press. What ends the
+    job is only the pressed control's own evidence (`_one_press_before`, `_one_press_done`): the page is at the
+    address the page gave for that very link; or the control said "closed" and says "open" and the job said to open
+    it (the reverse for closing); or a tab was not the selected one and is. How many things came or went, and any
+    other address, prove nothing: the models go on as in 0.6.9. Tests:
+    `test_a_second_step_after_the_one_press_is_never_taken_for_done`,
+    `test_a_job_that_asks_for_the_press_more_than_once_is_not_one_press`,
+    `test_only_the_pressed_controls_own_evidence_ends_a_one_press_job`,
+    `test_whether_a_job_is_one_press_of_the_control_it_names_is_told_in_five_languages`.
+  - *N2 (high): the site search typed the rest of the sentence.* "Search this site for teapots, open the first
+    result" put all of it into the box and ended as done. `page_view.search_words` now answers nothing when what
+    follows holds a comma, a full stop, a question mark, a colon, a semicolon, a bracket, "&", "+", a dash between
+    words, or a joining word of the job's own language; the models then do it as before. That also sends "salt and
+    pepper" to the models: one search or two steps cannot be told there. The flow is repaired, not switched off.
+    Test: `test_a_search_job_that_goes_on_after_the_words_is_not_typed_as_one_search`.
+  - *N10: the Spanish search could never run*, because the Dutch "en" stood in the list of joining words that stopped
+    the flow. The joining words now follow the language of the wording that matched, and the flow no longer looks at
+    that list. Test: `test_one_search_is_still_read_and_the_spanish_one_runs`.
+  - *N3: weak proof of "the results".* The letters of "art" in "/cart", of "shop" in the site's own name, the words
+    on another site, and a title under a robot check all counted. `page_view.went_to_results` now wants: the same
+    site; another path or query; every searched word as a whole word in the path or the query (never the host,
+    never the title); not all of them in the old address or the old title already; and no error, robot check or
+    sign-in wall by the title, the path or a password box. A site that answers with the article itself, under an
+    address without the words, is not proven and goes to the models, as in the real run.
+    Tests: `test_any_other_address_is_not_the_results_of_a_search`, `test_what_proves_the_results_of_a_search`.
+  - *N4 (rule 1): a cover that came while the gate asked took the click.* The order was hit test, question, click.
+    Now every question comes first (the page rule's, then the gate's, `_guard_thing`), and only then is the control
+    placed and the page asked what lies at the point: with something over it, nothing is clicked and the window is
+    looked at again. The same for a click at a place of the picture (`_still_there`), and for Enter or Space after a
+    question: the key is not pressed where the keyboard has gone elsewhere. The stand-in window can now answer "is it
+    still where the look saw it" as the real one does (`make(..., honest=True)`), which holds the executor's own
+    check after its question. Tests: `test_a_cover_that_comes_while_a_question_is_open_never_takes_the_click`,
+    `test_a_page_that_moves_while_a_question_is_open_presses_nothing_that_was_not_asked_about`,
+    `test_a_control_that_moved_while_the_gate_asked_is_not_pressed_through_the_app_either` (it fails when that check
+    is taken away), `test_enter_is_not_pressed_where_the_keyboard_went_elsewhere_while_the_question_was_open`.
+  - *N5 (rule 2): 91 everyday names in 209 were asked about where 0.6.9 asked nothing.* The page's own rule now adds
+    a question only for a press that itself pays (the gate's own words for paying; never "Add to basket"), deletes
+    (the gate's own words for deleting), sends (the gate's own words for sending, and only over a form that holds
+    something typed), agrees to terms ("I agree", "Accept the terms"; never a cookie notice's button, never a bare
+    "Accept"), or downloads (`page_view._own_risk`). A link that goes to another page adds nothing but a download:
+    "Basket", "Contact", "Sign in", "Trash", "Checkout" as links open a page, and that page asks at its own button.
+    "Save", "Update", "Confirm", "Enable", "Disable", "Share", "Reply", "Comment", "Like", "Sign in", "Clear all" and
+    "Reset" add nothing. Whatever the gate itself asks is asked as before. Two readings of mine: a BUTTON whose own
+    words say download, export or install keeps its question like a link does (the measure's own `download` job
+    presses such a button and expects the question); and "Cancel subscription" is asked by neither version. Tests:
+    `test_the_pages_own_rule_adds_a_question_only_for_the_four_classes_in_the_whole_table` (266 names, as a button
+    and as a link), `test_the_table_of_names_asks_what_the_gate_asks_and_adds_only_the_four_classes` (through the
+    whole worker by the page's list, the window's list, a click at the place, and in the background: 28 names in
+    every run of the tests, all 266 with `VOXLING_FULL_TABLE=1`),
+    `test_the_presses_the_third_review_called_needless_add_no_question`,
+    `test_what_the_pages_own_rule_asks_about_by_a_controls_own_words`.
+  - *N6: Enter in a form was asked about a button it does not press* (the first risky one in page order). A browser
+    does not say which button Enter presses. With exactly one button in the field's form it is that one, and it is
+    judged like a click on it; with more, or none, nothing is added, as in 0.6.9. Tests:
+    `test_enter_in_a_form_is_not_asked_about_a_button_it_does_not_press`,
+    `test_enter_in_a_form_with_one_button_is_judged_by_that_button`.
+  - *N7: a box named only "Number" was a secret*, so the house number of a Dutch, Spanish, French or Arabic address
+    form could not be typed. It is a card's number only where another field of the page shows a card (a card, its
+    security code, its expiry, its holder): `web_safe.secret_field(..., near)`, `card_beside`. Tests:
+    `test_a_house_number_box_is_typed_into`, `test_a_number_box_beside_a_cards_other_fields_is_never_typed_into`.
+  - *N8: keys that still put a character into a secret field.* `_puts_text` reads a key by the key table's own names
+    now (`core/keys.py`), so the number pad's signs, "forwardslash", the brackets and "spacebar" count, and so do a
+    character by its number (Alt and digits of the number pad), Ctrl+Alt or AltGr with a character key, Win+H
+    (dictation) and Win+period or Win+semicolon (the panel of signs). Tests:
+    `test_more_keys_that_put_a_character_into_a_field_are_refused_in_a_secret_one`,
+    `test_keys_that_put_nothing_in_are_keys_as_before`.
+  - *Left as they are, by decision:* N9 (one call to the browser's accessibility for the search's own button runs on
+    the worker's own loop; it is bounded at about 7 s, and a stop is not heard for that long) and N11 (a control
+    that "moved and was found again" is refused by the real "is it still where the look saw it" check, so that path
+    ends in a new look and never in a press).
 - **The second speed step (31 Dec 2026), from the real run of the first** (six jobs in the background, all passed, no
   question; 3.3 to 14.1 s).
   - *"quick: failed" on the menu and the next-page job (1.57 and 1.53 s, then a reply of the screen model of about 5 s).*
@@ -157,7 +236,8 @@ check).
     `the call failed`), and a call that FAILS within 0.8 s is made once more within the same limit (a connection that
     had died); a late answer is not asked for twice.
   - *A reply of the screen model only to hear "finished" (the tab job: 4.9 s), and a model's look at pictures after a menu
-    had opened (2.7 s).* A job that is ONE press of a control it names ends right after that press with what the page
+    had opened (2.7 s).* (What follows was made strict by the third review, above: the proof is the pressed control's
+    own state or address only.) A job that is ONE press of a control it names ends right after that press with what the page
     shows of it (`ScreenWorker._one_press`): the job is one thing, it names the control, and every other word of it is
     one for pressing, for a kind of thing or for "this page" (`page_view.only_names`, five languages); the reply holds
     no further step; nothing else in the job was typed or changed the page; and the page shows another address, or

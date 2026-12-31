@@ -50,6 +50,15 @@ draft releases only.
 - "Search this site for ..." is done in one go: the words go into the site's own search
   box once, are read back, are sent, and Voxling says it is done when the page's address
   shows the results. No question is asked for it.
+- After a third review of the work on web pages: a request of two parts ("open the menu,
+  choose NL", "search this site for teapots, open the first result") is no longer called
+  done after its first part, and "done" after one press is said only when the pressed
+  button, tab or link itself shows it. A banner that slides over a button while Voxling
+  waits for your answer no longer takes the click. Voxling stops asking before everyday
+  presses on web pages (a link to the basket, the contact page or the sign-in page, Save,
+  Update, Share, Reply, Clear all, a cookie notice's button); it still asks before paying,
+  deleting, sending a filled form, accepting terms and downloading. A house-number box
+  named "Number" can be typed into again, and more keys count as typing in a card field.
 - After an independent review of those changes: a button of the same name in every row
   is never mixed up after a scroll (a control is found again by its own place, never by
   its number); a click on a card that is one link cannot land on a button inside it; a

@@ -92,8 +92,20 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 - **"Search this site for ..." is one flow.** The page's own search box is found by what it is, the words go in once and
   are read back from the page (a page may put another element in the box's place as it takes them: it is found again by
   what it is and where it stands, and a box that holds the words is not typed into a second time), they are sent with
-  Enter or the search's own button, and the job is done when the page's address is the results'. No screen model, no
-  question. Whatever it cannot do or cannot see done is the models' job as before, and they are told what was done.
+  Enter or the search's own button, and the job is done when the page's address is the results': the same site,
+  another path or query that holds every searched word as a whole word, and no error page, robot check or sign-in
+  wall. No screen model, no question. It is used only for ONE search: a request that goes on after the words (a
+  comma, a full stop, "and open the first one") is the models' job, as is whatever the flow cannot do or cannot see
+  done, and they are told what was done.
+- **A job that is one press ends by the pressed control's own evidence.** "Open the main menu", "switch to the Talk
+  tab": where every word of the request is a word of the control's name or a word for pressing, opening or the kind
+  of thing, the job ends right after the press when the control itself shows it: the page is at that link's own
+  address, the control said "closed" and says "open" (or the reverse, where the request said to close it), or the tab
+  is the selected one now. How many buttons and links came or went is never proof. Anything else goes on with the
+  models as before.
+- **Every question comes before the last check.** The page's own question and the safety gate's are asked first;
+  only then is the control placed and the page asked what lies at that point. A banner that came over the control
+  while you read a question does not take the click: nothing is clicked, and the window is looked at again.
 - **A scroll in one step.** The page moves by its own scroll position, however far, instead of by wheel steps.
 - **Questions are only ever added.** Everything the worker asks in any app still applies (the screen model's own safety
   check, the safety gate, the question for the mouse in "In the background" mode, your "Ask first" and "Blocked" apps,
@@ -101,22 +113,33 @@ Nothing extra is installed for it: no extension and no second browser. What it h
 
 | A press of a control | Is asked about |
 | --- | --- |
-| whose own words name a risk: paying, ordering or booking; sending, posting or sharing; deleting; signing in or out or changing an account; accepting terms or giving consent; downloading or installing | always, also under "Allow everything", and also when your request named it |
-| that only changes something on the page (closes, plays, ticks, picks, applies a filter, clears a set of choices, adds to a basket), answers a cookie notice by a word that names no consent, or that Voxling cannot place | no: the released worker asked nothing there, and the gate's own words and the screen model's own caution still apply. The quick step of the decision model leaves such a press to the screen model unless your request named that control by its name |
+| that itself pays, orders or subscribes (the safety gate's own words for paying; not "Add to basket") | always, also under "Allow everything", and also when your request named it |
+| that itself deletes or removes (the gate's own words for deleting) | always |
+| that sends, posts or submits a form which holds something typed (the form's own sending button) | always |
+| that agrees to terms ("I agree", "Accept the terms") | always |
+| whose own words say it downloads, exports or installs, and a link to a file | always |
+| a link that goes to another page, whatever its name ("Basket", "Cart (2)", "Contact", "Sign in", "Log in", "Trash", "Account", "Checkout") | no: opening a page pays, sends and deletes nothing; that page asks at its own button |
+| "Save", "Update", "Confirm", "Enable", "Disable", "Share", "Reply", "Comment", "Like", "Sign in", "Log in", "Clear all", "Reset", a cookie notice's button | no (a password is still never typed) |
+| that only changes something on the page (closes, plays, ticks, picks, applies a filter, adds to a basket), or that Voxling cannot place | no: the released worker asked nothing there, and the gate's own words and the screen model's own caution still apply. The quick step of the decision model leaves such a press to the screen model unless your request named that control by its name |
 | that opens a page, shows more or less, switches a tab, opens a menu, sorts, goes to the next page, runs the site's own search | no |
 
-  Only the control's OWN words count: "Show more", "Menu" or "Next" inside a form that holds something typed is not
-  "send this form?"; the form's "Send", "Submit" or "Post" is. "Clear all" and "Reset" are asked about only over a form
-  that holds something typed. Enter or Space on a button, a link or a box that has the keyboard is judged as the click
-  it stands for, and Enter in a field by the buttons of that field's own form; Enter in the site's own search box is
-  not asked about. A "no" ends the job. The questions are asked whichever way the press is made: from the list, by a
-  click at a place of the picture with any button or with a key held, by a drag that starts there, or by a key.
+  Whatever the safety gate itself asks about, by its own words, is asked as it always was; the table is what the page
+  adds to that. Only the control's OWN words count: "Show more", "Menu" or "Next" inside a form that holds something
+  typed is not "send this form?"; the form's "Send", "Submit" or "Post" is. Enter or Space on a button, a link or a
+  box that has the keyboard is judged as the click it stands for. Enter in a field is judged by the button of that
+  field's own form where the form has exactly one; with several, the page does not say which one Enter presses, and
+  nothing is added. Enter in the site's own search box is not asked about. A "no" ends the job. The questions are
+  asked whichever way the press is made: from the list, by a click at a place of the picture with any button or with
+  a key held, by a drag that starts there, or by a key.
 
   A field for a password, a code, or a card, account or identity number is never typed into: not as text, not key by key
-  (a sign by its name is a key too), not by a paste (Ctrl+V, Shift+Insert, the clipboard's history) and not by Ctrl+Z or
-  Ctrl+Y bringing text back. The control that has the keyboard is asked itself, also a protected box that no list
-  shows. Where the keyboard is cannot be told and the page shows such a field, nothing is typed until the keyboard is
-  seen in an ordinary field; on a page that shows no such field, typing goes on as before.
+  (a sign by its name is a key too, on the number pad as well, and so are a character by its Alt code, Ctrl+Alt with a
+  character key, dictation and the panel of signs), not by a paste (Ctrl+V, Shift+Insert, the clipboard's history) and
+  not by Ctrl+Z or Ctrl+Y bringing text back. A box named only "Number" is a card's where another field of the page
+  shows a card (its holder, its expiry, its security code); by itself it is a house number, and is typed into. The
+  control that has the keyboard is asked itself, also a protected box that no list shows. Where the keyboard is cannot
+  be told and the page shows such a field, nothing is typed until the keyboard is seen in an ordinary field; on a page
+  that shows no such field, typing goes on as before.
 
 In "In the background" mode, until you allow the mouse for a job, a page's control is pressed through the browser's
 accessibility as before; the added questions apply there too.

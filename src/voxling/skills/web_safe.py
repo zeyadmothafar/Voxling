@@ -1142,9 +1142,33 @@ def _id_words(automation_id: Any) -> set[str]:
     return set(words) | {a + b for a, b in zip(words, words[1:])} | ({"".join(words)} if words else set())
 
 
-def secret_field(name: Any, automation_id: Any = "") -> bool:
+# What stands beside a box that is named only "Number" where that number is a card's (words of a label, words of an id).
+_CARD_SIGNS = _inside(
+    "card", "credit card", "debit card", "cvv", "cvc", "cvn", "security code", "expiry", "expiry date", "expiration",
+    "expiration date", "expires", "valid thru", "valid until", "mm/yy", "mm / yy", "cardholder",
+    "kaart", "creditcard", "vervaldatum", "beveiligingscode", "kaarthouder", "geldig tot",
+    "tarjeta", "caducidad", "vencimiento", "fecha de caducidad", "código de seguridad", "titular",
+    "carte", "date d'expiration", "expiration", "cryptogramme", "code de sécurité", "titulaire",
+    "بطاقة", "البطاقة", "تاريخ الانتهاء", "رمز الأمان", "حامل البطاقة")
+_CARD_IDS = frozenset({"card", "cc", "ccnumber", "cardnumber", "creditcard", "cvv", "cvc", "cvn", "exp", "expiry",
+                       "expiration", "expmonth", "expyear", "cardholder", "ccname", "ccexp", "cccsc"})
+
+
+def card_beside(near: Iterable[tuple[Any, Any]] | None) -> bool:
+    """Do the fields beside a box (their (name, id)) show that this is where a card is typed in?"""
+    for name, ident in near or ():
+        if _CARD_SIGNS.search(_label(str(name or ""))) or _id_words(ident) & _CARD_IDS:
+            return True
+    return False
+
+
+def secret_field(name: Any, automation_id: Any = "", near: Iterable[tuple[Any, Any]] | None = None) -> bool:
     """Does this field hold a password, a code, a card, account or identity number, or the answer to a security
-    question? Voxling never types into one."""
+    question? Voxling never types into one.
+
+    ``near``: (name, id) of the other fields of the form or page it stands in. A box whose whole name is "Number"
+    is a card's only where one of those shows it (a card, its security code, its expiry): by itself it is the house
+    number of an address form in Dutch, Spanish, French and Arabic (third review, 31 Dec 2026)."""
     label = _OPEN_CODES.sub(" ", _label(str(name or "")))
     if _SECRET_WORDS.search(label):
         return True
@@ -1157,7 +1181,7 @@ def secret_field(name: Any, automation_id: Any = "") -> bool:
                                             "paspoortnummer", "rijbewijsnummer", "ausweisnummer", "cardnummer",
                                             "pasnummer")):
             return True
-    if label.strip(" :*.") in _BARE_NUMBER:
+    if label.strip(" :*.") in _BARE_NUMBER and card_beside(near):
         return True
     ident = str(automation_id or "")
     low = _id_words(ident)
