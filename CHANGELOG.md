@@ -11,93 +11,68 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-31
+
+Pressing, typing and choosing on web pages by the on-screen worker: faster, checked against
+the page itself, and with fewer needless questions. Four independent reviews and a measure on
+real pages stand behind it.
+
 ### Changed
 
 - On a web page the on-screen worker is now given the page's own structure with every
   look: how far down the page is, how many links, buttons and fields it has, and its
-  things by name and kind, also those that are scrolled out of view, what the job names
-  first. Before, it had the picture and a short list of what was in view.
-- A control of a web page that the on-screen worker chose is scrolled into view in one
-  step, checked for anything lying over it, and pressed with one real click; text goes
-  into a field of a page by a real click and the keyboard, and is read back. A scroll in a
+  things by name and kind, also those that are scrolled out of view, what the request
+  names first. Before, it had the picture and a short list of what was in view.
+- A control of a web page that the worker chose is scrolled into view in one step,
+  checked for anything lying over it, and pressed with one real click; text goes into a
+  field of a page by a real click and the keyboard, and is read back. A scroll in a
   browser moves the page in one step by its own position instead of wheel steps.
-- On a web page the on-screen worker asks before a press that may pay, send, delete, sign
-  in, accept terms, download or send a form, also where neither the model nor the older
-  word list wanted a question, and before a press that changes the page unless you named
-  it. It never types into a field for a password, a code or a card number. No check it
-  had was taken away.
-- Screen jobs on web pages, faster: a job that names a button, a link or a box of the
-  page is chosen by the quick model also when that control is far down the page, and
-  where the page itself shows what the press did (another address, a ticked box, new
-  buttons), no second model has to look at the pictures before Voxling says it is
-  done. Running a site's own search is no longer asked about as "send this form?".
-  Fixed: text typed over a search box "In the background" could stand there twice.
-- After a second independent review of those changes: on a web page Voxling adds a
-  question only where a button's own words name a risk (paying, sending, deleting, an
-  account, consent, a download). It no longer asks before a video's Play, a tick box, a
-  filter's "Apply", "Clear all" over a set of choices, "Add to basket" or a menu item,
-  which the released version never asked about. The safety check now judges the very
-  control that is pressed, also on a page that moved after Voxling looked at it. Enter or
-  Space on a button is judged like a click on it. A press never lands on something
-  inside a link, also when it has the link's own name, and a control that is gone is
-  never pressed again by its name alone. More card fields are known as fields Voxling
-  never types into, and more keys count as typing there.
-- A job that is one press of a button or link the request names ("switch to the Talk
-  tab") is finished the moment the page shows what the press did, without a model being
-  asked whether anything is left. The quick step now waits a second longer for its
-  answer before the slower screen model takes over: on a slow connection two in eleven
-  answers came just too late.
-- "Search this site for ..." is done in one go: the words go into the site's own search
-  box once, are read back, are sent, and Voxling says it is done when the page's address
-  shows the results. No question is asked for it. (Built, and switched off in this
-  release: see the next point but one.)
-- After a third review of the work on web pages: a request of two parts ("open the menu,
-  choose NL", "search this site for teapots, open the first result") is no longer called
-  done after its first part, and "done" after one press is said only when the pressed
-  button, tab or link itself shows it. A banner that slides over a button while Voxling
-  waits for your answer no longer takes the click. Voxling stops asking before everyday
-  presses on web pages (a link to the basket, the contact page or the sign-in page, Save,
-  Update, Share, Reply, Clear all, a cookie notice's button); it still asks before paying,
-  deleting, sending a filled form, accepting terms and downloading. A house-number box
-  named "Number" can be typed into again, and more keys count as typing in a card field.
-- Two shortcuts on web pages are built but switched off in this release: ending a
-  one-press request ("open the main menu", "switch to the Talk tab") right after the press
-  without asking a model, and doing "search this site for ..." without a model. Both told
-  from the words of the request that nothing more was asked, and a fourth review showed
-  that this cannot be told from a list of words: "Click File Open" and "Search this site
-  for teapots sorted by price" were called done after the first step. Whether a request is
-  finished is the decision model's call again, as it already is for "go to the next page".
-  Also from that review: Insert counts as typing in a card field; a link to another page
-  is not asked about because its name speaks of downloading ("Download center", "Get the
-  app"); Enter in an empty form, or beside a helper button, adds no question.
-- After an independent review of those changes: a button of the same name in every row
-  is never mixed up after a scroll (a control is found again by its own place, never by
-  its number); a click on a card that is one link cannot land on a button inside it; a
-  harmless button is no longer asked about as "may send the form" because of a sort
-  list or a filter elsewhere on the page; a page that moved is pressed where the control
-  is now, where it used to be refused as covered; the added question is asked whichever
-  way a press is made, and never stands in for a stronger one; nothing goes into a card
-  or code field key by key or by a paste.
+- Faster on web pages: a request that names a button, a link or a box of the page is
+  chosen by the quick model also when that control is far down the page, and once the
+  decision model says the request is finished, the page's own proof (another address, a
+  ticked box, a tab that is now selected, a menu that now says it is open) ends it with
+  no second model looking at pictures. Measured on real pages in a real browser, "In the
+  background": switching a tab 12 s before, 4 s now; the next page of results 6 s, now
+  3 s; "show more" 14 s, now 5 s; a link at the foot of a long page 34 s, now 9 s;
+  playing a video 20 s, now 12 s. Opening a page's menu and a site's own search take
+  about as long as before.
+- The quick step waits up to 2.5 seconds for its answer (1.5 before) before the slower
+  screen model takes over: answers that came just too late cost more than the wait.
+- Questions on web pages. Everything the released version asked about is still asked,
+  and the safety check now judges the very control that is pressed, also on a page that
+  moved after Voxling looked at it. Beyond that Voxling adds a question only before a
+  press that itself pays, deletes, sends a form you typed into, accepts terms or
+  downloads a file. It does not ask before a link that only opens another page (the
+  basket, the contact page, the sign-in page), a video's Play, a tick box, a filter's
+  "Apply", "Clear all", Save, Share, a menu item or a cookie notice's button.
+- After any question Voxling looks at the page again before it clicks: a banner that
+  slid over the button while it waited for your answer never takes the click, and a
+  control that moved is pressed where it is now or not at all. A press never lands on
+  something inside a link, a button of the same name in every row is never mixed up
+  after a scroll, and a control that is gone is never pressed again by its name alone.
+- Voxling never types into a field for a password, a code or a card number on a web
+  page, also not key by key, by a paste, or with Insert; a house-number box named
+  "Number" is an ordinary box unless card fields stand beside it. Enter in a form with
+  one sending or paying button and typed content is judged like a click on that button.
+- Built, tested and switched off in this release: ending a one-press request ("switch to
+  the Talk tab") right after the press without asking a model, and doing "search this
+  site for ..." without a model. Both told from the words of the request that nothing
+  more was asked, and a review showed that a list of words cannot tell that: "Click File
+  Open" and "Search this site for teapots sorted by price" were called done after the
+  first step. Whether a request is finished is the decision model's call.
 - A real measure for the on-screen worker on web pages
   (`scripts/real_checks/web_screen_jobs.py`: eight ordinary jobs, each with seconds,
   steps, model calls, questions and cost, done as the worker saw it and as the page
-  shows it). `web.press` and `web.type` stay switched off.
-- Pressing and typing on a web page by the page's structure (`web.press`, `web.type`)
-  stay switched off, and that route is parked: pressing and typing on web pages is the
-  on-screen worker's. What was changed before it was parked: a control of a page is
-  pressed by one action of its own, chosen by what it is, and never by a second one
-  when the first fails; a change is also seen in what the control says of itself (open
-  or closed); a typed value is given a moment to show before it is read back; every
-  stop says in one word where it stopped; and a button asks because of what the page
-  holds only when the press could send it (not for choices in an unrelated panel, still
-  for anything in the same form or part, and wherever the browser cannot tell).
-- The real-browser check on GitHub can switch pressing and typing on for its own run
-  only, reads what kind of control each one is before it presses anything (`probe`),
-  and its result explains a failure by itself, in counts and kinds, with no text of a
-  page.
+  shows it).
+- Pressing and typing on a web page by the page's structure alone (`web.press`,
+  `web.type`) stay switched off, and that route is parked: pressing and typing on web
+  pages is the on-screen worker's. The real-browser check on GitHub can switch them on
+  for its own run only, and its result explains a failure by itself, in counts and
+  kinds, with no text of a page.
 
 ### Fixed
 
+- Text typed over a search box "In the background" could stand there twice.
 - Scrolling a web page with the wheel (used only where the page gives no scroll
   position and keys do nothing) no longer turns the wheel over a map, a picture, a
   field, a slider, a list or a frame, where it would change that thing and not scroll
