@@ -812,6 +812,11 @@ def _of_the_work(folded: str, names: Iterable[str]) -> bool:
 # not go on with the work ("make a presentation about cats", "open YouTube") is plainly one of its own.
 _POINTS = re.compile(r"(?<!\w)(?:the|each|every|all|both|its?|their|them|these|those|this|that|el|la|los|las|cada|le|les|chaque|de|het|elke?|ze)(?!\w)"
                      r"|(?<!\w)[وفبكل]?ال\w|(?<!\w)لل\w")
+# A line that refuses or stops something: "no lo envies", "stop sending", "stuur niets". Said while a job runs it is never a
+# request of its own.
+_REFUSES = re.compile(r"^(?:(?:and|but|please|y|pero|et|mais|en|maar|و|بس) )*(?:no|not|don't|dont|do not|never|stop|cancel|nunca|para|deja de|non|ne|arrete\w*|"
+                      r"jamais|nee|niet|nooit|geen|لا|ما(?! ه[وي])|مش|مو|بلاش|وقف\w*|الغ\w*)(?!\w)|^n'|(?<!\w)(?:nothing|nada|rien|niets|niks|ولا شي\w*)(?!\w)|"
+                      r" (?:pas|niet)$")
 # What stands around a request and changes nothing in it.
 _AROUND = (r"(?:please|and|also|then|too|as well|can you|could you|por favor|y|tambien|puedes|s'il te plait|s'il vous plait|et|aussi|alsjeblieft|en|ook|"
            r"لو سمحت|من فضلك|كمان|و)")
@@ -1287,8 +1292,8 @@ class Asked:
 
     def rest_for(self, work: Work | None) -> tuple[str, bool]:
         """The newest line, for ``work``'s job that runs now, and whether it is surely asked of it. Every line goes to the job
-        while it can still change something, except a request that is plainly one of its own (the live model hands that over)
-        and a bare "okay, thanks". No rule here decides whether a line is about the job: one that may not be is only told, as
+        while it can still change something, except a request that is plainly one of its own and refuses nothing (the live model
+        hands that over) and a bare "okay, thanks". No rule here decides whether a line is about the job: one that may not be is only told, as
         something the user said, and the job's worker judges it (``JobWorker.add``).
 
         31 Dec 2026: "the information should be inside the pictures" was kept in ``Work.later``, and the job made the deck
@@ -1299,7 +1304,7 @@ class Asked:
                 w for w in fold(text).split() if w not in _FILLER and w not in _THANKS]:
             return "", False
         asks = kind in (REQUEST, LOOK)
-        if on is None and asks and not _POINTS.search(fold(text)):
+        if on is None and asks and not _POINTS.search(fold(text)) and not _REFUSES.search(fold(text)):
             return "", False
         if on is not None and (rest_of_sentence(text) or asks and on[1] not in (SAYS_SO, SAID_AGAIN)):
             self._taken_up(work, text)
@@ -1316,7 +1321,7 @@ class Asked:
             line.used = True
         had = self._took[1] if self._took is not None and self._took[0] is work else []
         self.taken, self._took = self.heard_n, (work, [*had, text])
-        work.drafts.add(text)
+        work.drafts.add(text, handed=False)
 
     def has_already(self, job: str) -> bool:
         """The live model hands over ``job``, and it is word for word what the job was asked, or a line that job took up by

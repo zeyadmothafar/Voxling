@@ -13,8 +13,9 @@ the skill. They are read here (English, Arabic, Spanish, French, Dutch) and put 
 "Fills the slide" together with "text in the picture" is a poster. Two layouts that cannot both hold ("inside the
 picture" and "beside the text" in one line), or a layout the user rules out ("not inside the picture"), leave the
 choice to the model. The newest line that speaks of a layout counts; pictures that are to fill their slides are still a poster
-when the text was asked for inside them before. Only a plain wish counts: a line with a "not", "without" or "take out" in it
-sets nothing, and ends what was asked for before it. Words only: no model, no PowerPoint.
+when the text was asked for inside them before. The last line that says where the text goes around the pictures decides: one
+that is no plain wish known here ("under the pictures", "not inside them") sets nothing and ends what was asked for before it.
+A "not" counts only in its own clause. Words only: no model, no PowerPoint.
 """
 from __future__ import annotations
 
@@ -105,59 +106,59 @@ _FULL = re.compile(
     rf"|(?<!\w)tout l ecran(?!\w)|(?<!\w)schermvullend\w*(?!\w)|(?<!\w)volledig scherm(?!\w)|(?<!\w)het hele scherm(?!\w)"
     rf"|(?<!\w)(?:ال)?شاشه\s+(?:ال)?كامل\w*(?!\w)|(?<!\w)(?:كامل|ملء|ملي|بحجم)\s+(?:ال)?شاشه(?!\w)")
 
+_SAID = rf"(?:{_TEXT}|{_INFO})"
 _BESIDE = re.compile(
     rf"(?<!\w)(?:{_PIC}{_GAP}(?:beside|next to|alongside|to the (?:left|right|side) of|on the (?:left|right|side) of|"
-    rf"junto a(?:l)?|al lado de(?:l)?|a un lado de(?:l)?|a la (?:izquierda|derecha) de(?:l)?|a cote d[ue]|pres d[ue]|"
-    rf"a (?:gauche|droite) d[ue]|naast|links van|rechts van|بجانب|بجنب|جنب|جانب|يمين|يسار|علي يمين|علي يسار|حد)\s+{_ART}{_TEXT}"
-    rf"|{_TEXT}{_GAP}(?:beside|next to|alongside|junto a|al lado de|a cote de|naast|بجانب|بجنب|جنب|جانب)\s+{_ART}{_PIC})(?!\w)"
+    rf"junto a(?:l)?|al lado de(?:l)?|a un lado de(?:l)?|a la (?:izquierda|derecha) de(?:l)?|a cote d[ue]s?|pres d[ue]|"
+    rf"a (?:gauche|droite) d[ue]|naast|links van|rechts van|بجانب|بجنب|جنب|جانب|يمين|يسار|علي يمين|علي يسار|حد)\s+{_ART}{_SAID}"
+    rf"|{_SAID}{_GAP}(?:beside|next to|alongside|junto a|al lado de|a cote d[ue]s?|naast|بجانب|بجنب|جنب|جانب)\s+{_ART}{_PIC})(?!\w)"
     rf"|(?<!\w)side by side(?!\w)|(?<!\w)lado a lado(?!\w)|(?<!\w)cote a cote(?!\w)|(?<!\w)naast elkaar(?!\w)|(?<!\w)جنب بعض(?!\w)")
 
-# Before a match: the user rules that layout out ("not inside the picture", "pictures without text in them"). A
-# "no" that only starts a correction ("no, I want the text inside the picture") rules nothing out.
-_NOT = re.compile(r"(?<!\w)(?:not|don t|dont|do not|never|rather than|instead of|nunca|en vez de|en lugar de|"
-                  r"pas|jamais|au lieu d\w*|niet|nooit|in plaats van|مش|مو|بدل|لا|ليس|ليست|مب|"
-                  r"no(?!\s+(?:i|we|please|just|put|make|the|it|that|quiero|je|ik)\b))(?:\s+\w+){0,4}\s*$"
-                  r"|(?<!\w)(?:without|sin|sans|geen|zonder|بدون|بلا)(?:\s+\w+){0,1}\s*$")
-
-# Anywhere in a line: it may take a layout back, and no pattern here can tell what it leaves. The model reads it.
+# In the clause of a layout: the user rules it out, or takes it back, and no pattern here can tell what that leaves. The model
+# reads it.
 _TAKES_AWAY = re.compile(
     r"(?<!\w)(?:not|no|never|none|nothing|without|cannot|\w+n t|dont|remove\w*|delete\w*|get rid|(?:take|taking|pull|move|keep|leave)(?:\s+\w+){0,5}\s+(?:out|off|away)|"
     r"instead of|rather than|nunca|jamas|tampoco|sin|quit[ae]\w*|sac[ae]\w*|elimin\w+|borr[ae]\w*|en vez de|en lugar de|"
     r"ne|n|pas|jamais|sans|aucune?|enlev\w+|retir\w+|supprim\w+|au lieu d\w*|niet|geen|nooit|zonder|haal\w*|verwijder\w*|weg|in plaats van|"
     r"لا|ما|مابدي|مش|مو|مب|لم|لن|ليس\w*|بدون|بلا|من غير|شيل\w*|احذف\w*|امسح\w*|ازل|ازيل\w*|بدل)(?!\w)")
-# ... but not the "no" that only starts a correction: "no, put the picture beside the text".
+# Where a clause ends: "no animations, and the picture should fill the slide" rules no layout out.
+_CLAUSE = re.compile(r"(?<!\w)(?:,|(?:and|but|y|pero|sino|et|mais|maar|en(?= (?:de|het|elke|iedere|geen|zonder)(?!\w))|و|لكن|بس)(?!\w)|"
+                     r"و(?=ال|بدون|ما|لا|مع))")
+# The "no" that only starts a correction rules nothing out: "no, put the picture beside the text".
 _CORRECTS = re.compile(r"^(?:no|nope|non|nee|لا)(?:\s*,\s*|\s+(?=(?:i|we|please|just|put|make|quiero|je|ik)(?!\w)))")
 
 _DECK = re.compile(r"(?<!\w)(?:presentations?|power\s?points?|pptx?|decks?|slides?|slideshows?|presentacion(?:es)?|"
                    r"diapositivas?|diaporamas?|diapositives?|diapos?|presentaties?|dia s|dias|"
                    r"(?:ال|لل|بال)?(?:عرض|عرضا|عروض|بوربوينت|باوربوينت|برزنتيشن|بريزنتيشن|برزنتيشين|سلايد|سلايدات|شرائح|شريحه))(?!\w)")
 _PICTURE = re.compile(rf"(?<!\w){_PIC}(?!\w)")
-_WORDS = re.compile(rf"(?<!\w)(?:{_TEXT}|{_INFO})(?!\w)")
+_WORDS = re.compile(rf"(?<!\w){_SAID}(?!\w)")
+# A place, for a clause that names only the pictures or only the text: "no, next to the pictures".
+_PLACE = re.compile(r"(?<!\w)(?:beside|next to|alongside|under(?:neath)?|below|above|out of|outside|junto a|al lado|debajo|encima|fuera|"
+                    r"a cote|sous|dessous|dessus|hors|naast|onder|boven|uit|buiten|بجانب|بجنب|جنب|تحت|فوق|خارج|برا)(?!\w)")
+_NORMAL = re.compile(r"(?<!\w)(?:normal slides?|diapositivas normales|diapositives normales|(?:gewone|normale) dia s|شرائح عاديه|سلايدات عاديه)(?!\w)")
 
 
 def _said(pattern: re.Pattern[str], text: str) -> bool:
-    """The layout is asked for in ``text``: named, and not ruled out just before."""
-    return any(not _NOT.search(text[:m.start()]) for m in pattern.finditer(text))
+    """The layout is asked for in ``text``: named, and nothing in the same clause rules it out."""
+    for m in pattern.finditer(text):
+        start = max((c.end() for c in _CLAUSE.finditer(text) if c.start() <= m.start()), default=0)
+        end = min((c.start() for c in _CLAUSE.finditer(text) if c.start() >= m.end()), default=len(text))
+        if not _TAKES_AWAY.search(text[start:end]):
+            return True
+    return False
 
 
-def _in_line(line: str) -> str | None:
-    """The layout one line asks for; "" when it names layouts that cannot both hold; None when it names none."""
-    text = fold(line)
-    if not text:
-        return None
+def _in_line(text: str) -> str | None:
+    """The layout one folded line asks for; "" when it speaks of where the text and the pictures go and asks for none that is
+    known here, or for two that cannot both hold; None when it does not speak of it."""
     poster = _GIVEN.search(text) is None and (_said(_POSTER, text) or _said(_INFO_IN, text))
     full, beside = _said(_FULL, text), _said(_BESIDE, text)
-    if poster and beside:
-        return ""
-    if poster:
-        return POSTER
-    if full and beside:
-        return ""
-    if full:
-        return FULL
-    if beside:
-        return BESIDE
-    return None
+    if poster or full or beside:
+        return "" if beside and (poster or full) else POSTER if poster else FULL if full else BESIDE
+    for part in _CLAUSE.split(text):
+        if sum(bool(p.search(part)) for p in (_PICTURE, _WORDS, _PLACE)) >= 2:
+            return ""
+    return "" if _FULL.search(text) or _NORMAL.search(text) else None
 
 
 def layout(lines: Iterable[str] | str) -> str:
@@ -170,10 +171,6 @@ def layout(lines: Iterable[str] | str) -> str:
     for line in reversed(lines):
         text = fold(line)
         wish = _CORRECTS.sub("", text)
-        if _TAKES_AWAY.search(wish):
-            if _PICTURE.search(wish) or _WORDS.search(wish):
-                return FULL if fills else ""
-            continue  # "don't send it"
         said = _in_line(wish)
         if fills and said is not None:
             return POSTER if said == POSTER else FULL

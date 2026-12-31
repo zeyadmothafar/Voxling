@@ -769,3 +769,37 @@ def test_words_that_are_not_clear_leave_the_models_own_choice():
         step = end_state.Step("office.ppt_new", {}, {"ok": True, "data": {"presentation": "Tea.pptx", "layouts": {"1": "beside"}}}, "")
         end_state._deck_pictures(end, [step], said, "")
         assert len(end.missing) == len(missing)
+
+
+INFO_INSIDE = "The information should be inside the pictures"
+
+
+@pytest.mark.parametrize("line, known", [
+    ("No, the information should be beside the pictures", True), ("Actually put the information next to the pictures", True),
+    ("put the details beside the images instead", True), ("la información debe ir al lado de las imágenes", True),
+    ("لا، المعلومات تكون بجانب الصور", True), ("non, les informations à côté des images", True),
+    ("de informatie moet naast de afbeeldingen staan", True),
+    ("the information should be under the pictures", False), ("No, next to the pictures", False), ("take it out of the pictures", False),
+    ("put the text above", False), ("just make normal slides", False), ("no, la información debajo de las imágenes", False),
+    ("حط المعلومات تحت الصور", False), ("les informations doivent être sous les images", False), ("nee, de informatie onder de afbeeldingen", False)])
+def test_the_last_line_about_where_the_text_goes_ends_an_earlier_wish(line, known):
+    """31 Dec 2026: "beside the pictures" was said last, the worker asked for that, and the deck was forced to be a poster."""
+    assert deck_wishes.layout([INFO_INSIDE, line]) == ("beside" if known else "")
+    deck = {"slides": [{"title": "Tea", "image": "a.png"}], "image_layout": "beside"}
+    assert deck_wishes.settle("office.ppt_new", deck, [INFO_INSIDE, line]) == (deck, "")
+    assert deck_wishes.settle("office.ppt_new", deck, [INFO_INSIDE], said=[INFO_INSIDE, line]) == (deck, ""), "said while the job ran"
+
+
+@pytest.mark.parametrize("line, want", [
+    ("Make a deck with the text inside the pictures, not beside them", "poster"), ("a deck without bullet points, with the text inside the pictures", "poster"),
+    ("no animations, and the picture should fill the whole slide", "full"), ("sin animaciones y con el texto dentro de las imágenes", "poster"),
+    ("sans animations et le texte dans les images", "poster"), ("geen animaties en de tekst in de afbeeldingen", "poster"),
+    ("بدون حركات والنص داخل الصور", "poster"), ("don't put the text inside the pictures", ""), ("no animations and no text inside the pictures", "")])
+def test_a_not_about_something_else_rules_no_layout_out(line, want):
+    assert deck_wishes.layout(line) == want
+
+
+@pytest.mark.parametrize("line", ["the pictures should have no people in them", "no emojis please", "save it under my documents",
+                                  "use a yellow background", "change the title of slide 2 and use a better picture of tea"])
+def test_a_later_line_about_something_else_ends_no_wish(line):
+    assert deck_wishes.layout([INFO_INSIDE, line]) == "poster"

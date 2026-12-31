@@ -27,6 +27,7 @@ DRAFT_RULE = ("An email is finished here once its draft is filled in and open: V
               "user does that or is asked first. A draft that is not sent is not something missing.")
 ASK_S = 2.5  # the decision model's answer, at most
 YES_AT, NO_AT = 0.85, 0.15  # what is there covers the request, or clearly does not
+DONE_AT = 0.9  # ... and a request that was handed over is not started for that: a wrong yes would lose it
 KEEP = 60  # steps of one request
 REQUEST_CHARS = 1200  # of a request, for the decision model: its start and its end, where what was added stands
 
@@ -165,7 +166,7 @@ class FinalLook:
         except Exception:  # noqa: BLE001 - no answer in time
             answer = None
         p = None if answer is None or answer.refused else answer.yes
-        said = "" if p is None else "yes" if p >= YES_AT else "no" if p <= NO_AT else ""
+        said = "" if p is None else "yes" if p >= (DONE_AT if again else YES_AT) else "no" if p <= NO_AT else ""
         end.cover = said
         log.info("live: does what is there cover the request: %s (%s) in %.0f ms", said or "not clear",
                  "no answer" if p is None else f"{p:.2f}", (time.perf_counter() - began) * 1000)
@@ -232,6 +233,7 @@ class FinalLook:
         if await self.covers(job, end, again=True) != "yes":
             return ""
         log.info("live: a job was not started again: what it asks for is there")
-        return ("Nothing was started: this is done already. There now, read back by Voxling: "
+        return (f'Nothing was started: this was taken as done already: "{" ".join(job.split())[:300]}". Say that, so that the user can '
+                "ask again if they meant something else. There now, read back by Voxling: "
                 f"{'; '.join(end.there)[:600]}. If you have not told the user yet, say in one or two sentences what was "
                 "made; it is not a problem and nothing failed. Never start it again unless they ask for more.")

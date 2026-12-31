@@ -622,7 +622,8 @@ def test_a_change_to_the_event_of_this_request_goes_the_normal_way():
                           "without animations", "the text is too small", "Put the information inside the pictures", "Take the information out of the pictures",
                           "los títulos deben estar en rojo", "de titels moeten groter", "العناوين لازم تكون بالعربي")),
     *((MAIL, x) for x in ("don't send it", "cc Dana", "the invoice number is 4521", "the amount is 500 dollars", "tell him I'll call tomorrow", "it's urgent",
-                          SPANISH, "y mándaselo a Sara también", "no"))])
+                          SPANISH, "y mándaselo a Sara también", "no", "no lo envíes", "لا ترسله", "ما تبعته", "ne l'envoie pas", "n'envoie rien",
+                          "stuur het niet", "niet versturen", "stuur niets", "send nothing", "stop sending", "para de enviar", "arrête d'envoyer"))])
 @pytest.mark.parametrize("gap", [8.0, 40.0])
 def test_a_line_said_while_the_job_runs_goes_to_its_worker(request_, line, gap):
     desk = Desk()
@@ -749,3 +750,79 @@ def test_a_long_request_is_compared_with_what_was_said_last(monkeypatch):
 
     compared, = live.run(main())
     assert last in compared and VIDEO in compared and len(compared) < 2400
+
+
+# --------------------------------------------------------------------------- what is asked, and what is taken as done
+
+
+@pytest.mark.parametrize("sure, started", [(0.87, True), (0.93, False)])
+def test_a_late_request_is_taken_as_done_only_on_a_clear_yes_and_by_name(monkeypatch, sure, started):
+    class About(Sane):
+        async def ask(self, jpeg, context, questions):
+            self.sure = sure if "Email the presentation" in context.split("\n")[0] else 0.97
+            self.covers = [self.sure]
+            return await Judge.ask(self, jpeg, context, questions)
+
+    model = ScriptModel([[*DO_PICTURES, *DO_DECK], DO_DECK, *[finish(True, "ok")] * 12])
+    out, _before = live.run(_after_the_deck(monkeypatch, model, About(), "Email the presentation to Sara"))
+    assert out["started"] is started
+    assert started or '"Email the presentation to Sara"' in out["note"] and "ask again" in out["note"]
+
+
+@pytest.mark.parametrize("line", ["delete it", "change it to Friday", ""])
+def test_a_line_said_while_an_event_is_prepared_leaves_its_question_as_it_is(monkeypatch, line):
+    """"delete it" goes to the worker. It does not make the event that was asked for one to delete, which held the step back."""
+    ran: list = []
+    skill = _mail_skill(ran)["web.email"]
+    skill.name, skill.params = "office.calendar_event", {"type": "object", "properties": {"title": TEXT, "when": TEXT, "start": TEXT}}
+    event = call("office.calendar_event", title="Gym", start="2027-01-05T17:00")
+    request = "Create a calendar event for the gym on 5 January 2027 at 5 pm"
+    model = ScriptModel([[event], [event], *[finish(True, "ok")] * 6])
+
+    async def main():
+        at, go_on = asyncio.Event(), asyncio.Event()
+
+        async def ready(args, ctx):
+            at.set()
+            await go_on.wait()
+            return args
+
+        skill.prepare_fn = ready
+        h, _ = _brain(monkeypatch, model, {"office.calendar_event": skill})
+        await h.session.start()
+        await _say(h, request)
+        await _hand(h, request, "d1")
+        await asyncio.wait_for(at.wait(), 3)
+        if line:
+            await _say(h, line)
+        go_on.set()
+        for _ in range(60):
+            if h.ev.confirms:
+                break
+            await asyncio.sleep(0.05)
+        cards = list(h.ev.confirms)
+        await h.session.stop()
+        return cards
+
+    assert len(live.run(main())) == 1 and not ran, json.dumps(model.seen[1:])[-900:]
+    assert line in json.dumps(model.seen[1:])
+
+
+@pytest.mark.parametrize("line", ["No, the information should be beside the pictures", "the information should be under the pictures"])
+def test_a_correction_of_the_layout_said_while_the_job_runs_is_kept(monkeypatch, line):
+    """The worker asks for the pictures beside the text, as the user's last words say: no older wish makes it a poster."""
+    beside = call("office.ppt_new", title="Robots", image_layout="beside")
+    model = ScriptModel([DO_PICTURES, [beside], *[finish(True, "ok")] * 6])
+
+    async def main():
+        h, studio = await _deck_runs(monkeypatch, model, Judge(0.97))
+        await _say(h, "The information should be inside the pictures")
+        await _say(h, line)
+        studio.go_on.set()
+        note = await reported(h)
+        await h.session.stop()
+        return note, studio
+
+    note, studio = live.run(main())
+    assert studio.names() == ["images.generate", "office.ppt_new"] and studio.ran[1][1]["image_layout"] == "beside"
+    assert "Outcome verified" in note
