@@ -73,6 +73,34 @@ def noted_video(ctx: SkillContext | None) -> dict[str, Any]:
     return dict(found) if isinstance(found, dict) else {}
 
 
+_FULL_SCREEN = re.compile(r"full[\s-]?screen|(?:volledig|heel|hele|vol)\s?scherm|schermvullend|pantalla\s+completa|"
+                          r"plein\s+[ée]cran|(?:ملء|بملء|كامل)\s+ال?شاش[ةه]|ال?شاش[ةه]\s+(?:ال)?كامل[ةه]", re.I)
+
+
+def wants_full_screen(ctx: SkillContext | None) -> bool:
+    """Does the user, in what is asked now, want the video in full screen too?"""
+    lines = [str(x) for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
+    return bool(_FULL_SCREEN.search(lines[-1] if lines else "")
+                or _FULL_SCREEN.search(str(getattr(ctx, "request", "") or "")))
+
+
+def summary_next(ctx: SkillContext | None) -> str:
+    """What comes after a video was opened, for a request that also wants it summarised. A summary takes up to a
+    minute or two: full screen, when it was asked for, comes first, so that the user watches the video meanwhile
+    (31 Dec 2026)."""
+    if wants_full_screen(ctx):
+        return (" The user also asked for full screen: do that NOW, before any summary, with a screen job (\"put the "
+                "YouTube video in full screen\"), so that they watch it while the summary is made. Then, to summarise "
+                "it, call web.video_summary with no url: it takes this video.")
+    return " To summarise it call web.video_summary with no url: it takes this video."
+
+
+def full_screen_left(ctx: SkillContext | None) -> str:
+    """After a summary: the full screen that was asked for, should it not have been done yet."""
+    return ("\n(The user also asked for full screen. If the video is not in full screen yet, do that now.)"
+            if wants_full_screen(ctx) else "")
+
+
 def note_candidates(ctx: SkillContext | None, items: list[dict[str, Any]], source: str) -> None:
     """Keep a list just found (results, stories), in order: when one of them cannot be read, ``web.read`` takes the
     next from here instead of ending one short."""
@@ -426,7 +454,7 @@ def _do_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            "opened, not that it shows.", data)
     after = ""
     if card.kind == VIDEO:
-        after = " To summarise it call web.video_summary with no url: it takes this video."
+        after = summary_next(ctx)
     elif opened.get("landed"):
         after = f" The link led on to {web_read.short_address(opened['landed'])}."
     return SkillResult(True, head + " The browser's tab shows it." + after, data, verified=True,

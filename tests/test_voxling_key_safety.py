@@ -100,7 +100,7 @@ def test_a_video_the_service_refuses_is_told_in_plain_words():
 
     long = video.summary_error(400, answer("voxling_video_long"))
     assert isinstance(long, video._Retry), "a long video is tried once more with fewer pictures"
-    assert "too long" in str(video.summary_error(400, answer("voxling_video_long"), fps=0.2))
+    assert "too long" in str(video.summary_error(400, answer("voxling_video_long"), fps=video._SLOW_FPS))
     assert "could not watch this video" in str(video.summary_error(400, answer("voxling_video")))
 
 

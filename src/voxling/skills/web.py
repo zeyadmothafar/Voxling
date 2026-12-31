@@ -867,7 +867,7 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                "so; do not say it is open.", data, N_("Voxling opened it, but the browser shows another page."),
                                verified=False, seen="the tab in front shows another address")
         return _opened_page(choice, pick, data=data, args=args, ctx=ctx, seen=opened["ok"] is True, extra=dated + (
-            " To summarise it call web.video_summary with no url: it takes this video." if pick.get("kind") == "video" else ""),
+            web_go.summary_next(ctx) if pick.get("kind") == "video" else ""),
                             how=f'Searched {where} for "{query}" and opened result {number} in a new tab ({why}):')
     return SkillResult(True, f"{searched} Top results, in order (data.results has their addresses): "
                        f"{_results_line(shown)}. To open one, call web.open with its url from data.results; "
@@ -978,7 +978,7 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
                            seen="the tab in front shows another address")
     trouble = facts.trouble()
     tail = (f" It can be played in the browser, but it cannot be summarised: {trouble}. Say so if a summary was asked."
-            if trouble else " To summarise it call web.video_summary with no url: it takes this video.")
+            if trouble else web_go.summary_next(ctx))
     if opened["ok"] is None:
         return SkillResult(True, head + " Voxling could not read the browser's address to check it." + tail, data)
     return SkillResult(True, head + " The browser's tab shows the video." + tail, data, verified=True,

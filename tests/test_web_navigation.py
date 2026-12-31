@@ -15,7 +15,9 @@ example.com's, apart from the sites whose own link shapes are what is being told
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from datetime import date
 from types import SimpleNamespace
 from typing import Any
@@ -1090,6 +1092,112 @@ def test_whatever_a_model_sends_to_the_summary_becomes_a_valid_call(sent, kept):
     args = skill.normalize(dict(sent))
     assert args == kept
     assert check_args(skill.params, args)[1] == ""  # never again "invalid: summarize unknown"
+
+
+def told(name: str, args: dict[str, Any], c: SkillContext) -> tuple[Any, list[str]]:
+    """The skill's result, and the lines it reported while it worked."""
+    from voxling.skills import progress
+
+    lines: list[str] = []
+
+    async def go() -> Any:
+        with progress.listening(lines.append):
+            return await REGISTRY[name].run(args, c)
+
+    return asyncio.run(go()), lines
+
+
+@pytest.mark.parametrize("seconds, says", [
+    (150, ("2-minute", "half a minute")), (20 * 60, ("20-minute", "up to a minute")),
+    (90 * 60, ("90-minute", "a minute or two")), (0, ("a minute or two",))])
+def test_before_the_video_is_sent_the_user_is_told_it_is_watched_and_how_long_that_takes(summary, seconds, says):
+    c, calls = summary(answer(), facts=youtube.Facts(vid(2), known=True, title="Sam Lee's secret garden", seconds=seconds),
+                       front=f"youtube.com/watch?v={vid(2)}")
+    got, lines = told("web.video_summary", {}, c)
+    assert got.ok and len(calls) == 1 and len(lines) == 1
+    assert lines[0].startswith("Watching the") and all(x in lines[0] for x in says)
+    assert len(lines[0]) <= 120 and "secret garden" not in lines[0]  # never the user's data
+
+
+def test_the_line_comes_before_the_call_and_again_while_it_lasts(summary, monkeypatch):
+    c, _ = summary(answer(), front=f"youtube.com/watch?v={vid(2)}")
+    from voxling.skills import progress
+
+    lines: list[str] = []
+    before: list[int] = []
+
+    async def slow(*a: Any, **k: Any) -> tuple[str, str, dict[str, int]]:
+        before.append(len(lines))
+        await asyncio.sleep(0.35)
+        return "Sam Lee talks about writing.", "m", {}
+
+    monkeypatch.setattr(video, "summarize", slow)
+    monkeypatch.setattr(video, "STILL_EVERY_S", 0.1)
+
+    async def go() -> Any:
+        with progress.listening(lines.append):
+            got = await REGISTRY["web.video_summary"].run({}, c)
+        n = len(lines)
+        await asyncio.sleep(0.25)
+        assert len(lines) == n  # nothing more once it is done
+        return got
+
+    assert asyncio.run(go()).ok and before == [1]
+    assert len(lines) >= 3 and all(x.startswith("Still watching") for x in lines[1:])
+
+
+def test_a_slow_youtube_page_does_not_keep_the_user_waiting_for_a_word(summary, monkeypatch):
+    c, _ = summary(answer(), front=f"youtube.com/watch?v={vid(2)}")
+
+    def slow(v: str) -> Any:
+        time.sleep(0.3)
+        return youtube.Facts(v, known=True, seconds=600)
+
+    monkeypatch.setattr(video, "FACTS", slow)
+    monkeypatch.setattr(video, "FACTS_QUIET_S", 0.05)
+    got, lines = told("web.video_summary", {}, c)
+    assert got.ok and len(lines) == 2 and "10-minute" in lines[1] and "minute" in lines[0]
+
+
+@pytest.mark.parametrize("seconds, frames", [(0, None), (240, None), (300, None), (600, 300), (3600, 300), (3 * 3600, 300)])
+def test_gemini_looks_at_no_more_than_so_many_pictures_however_long_the_video(summary, seconds, frames):
+    c, calls = summary(answer(), facts=youtube.Facts(vid(2), known=True, seconds=seconds),
+                       front=f"youtube.com/watch?v={vid(2)}")
+    assert run("web.video_summary", {}, c).ok
+    meta = json.loads(calls[0].content)["contents"][0]["parts"][0].get("videoMetadata")
+    if frames is None:
+        assert meta is None  # Google's own default: one a second
+    else:
+        assert set(meta) == {"fps"} and 0 < meta["fps"] <= 1 and meta["fps"] * seconds == pytest.approx(frames, rel=0.01)
+
+
+def test_a_long_video_refused_as_too_long_is_still_tried_once_more_with_fewer_pictures(summary):
+    long = httpx.Response(400, json={"error": {"code": 400, "message": "The input token count exceeds the maximum.",
+                                               "status": "INVALID_ARGUMENT"}})
+    c, calls = summary(long, answer(), facts=youtube.Facts(vid(2), known=True, seconds=1200),
+                       front=f"youtube.com/watch?v={vid(2)}")
+    assert run("web.video_summary", {}, c).ok and len(calls) == 2
+    rates = [json.loads(x.content)["contents"][0]["parts"][0]["videoMetadata"]["fps"] for x in calls]
+    assert rates == [0.25, video._SLOW_FPS]
+
+
+FULL = ["open the latest interview with sam lee, put it in full screen and summarise it",
+        "open de video op volledig scherm en vat hem samen", "abre el video en pantalla completa y resúmelo",
+        "ouvre la vidéo en plein écran et résume-la", "افتح الفيديو في ملء الشاشة ولخصه"]
+
+
+@pytest.mark.parametrize("request_", FULL)
+def test_full_screen_comes_before_the_summary_when_both_are_asked(request_):
+    c = SkillContext(settings=None, secrets={}, request=request_)
+    said = web_go.summary_next(c)
+    assert said.index("full screen") < said.index("web.video_summary") and "before any summary" in said
+    assert "full screen" in web_go.full_screen_left(c)
+
+
+@pytest.mark.parametrize("request_", ["open the latest interview with sam lee and summarise it", "", "maximise the window"])
+def test_nothing_is_said_about_full_screen_when_it_was_not_asked(request_):
+    c = SkillContext(settings=None, secrets={}, request=request_)
+    assert "full screen" not in web_go.summary_next(c) and web_go.full_screen_left(c) == ""
 
 
 def test_a_video_that_is_not_public_is_not_sent_and_the_reason_is_said(summary):

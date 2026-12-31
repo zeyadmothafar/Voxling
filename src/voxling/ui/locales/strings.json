@@ -8005,76 +8005,76 @@
   },
   {
     "text": "Save a Gemini API key in Settings > Your key so Voxling can summarize videos.",
-    "where": "src/voxling/skills/video.py:672"
+    "where": "src/voxling/skills/video.py:678"
   },
   {
     "text": "Gemini rejected the saved key. Check it in Settings > Your key.",
-    "where": "src/voxling/skills/video.py:673"
-  },
-  {
-    "text": "Gemini could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
-    "where": "src/voxling/skills/video.py:674"
-  },
-  {
-    "text": "This video is too long for Gemini to watch in one go.",
-    "where": "src/voxling/skills/video.py:676"
-  },
-  {
-    "text": "The Gemini key is out of quota for now (free keys can watch about 8 hours of YouTube a day). Try again later, or check your plan.",
-    "where": "src/voxling/skills/video.py:677"
-  },
-  {
-    "text": "The Gemini model Voxling uses for videos is not available to this key.",
     "where": "src/voxling/skills/video.py:679"
   },
   {
-    "text": "Gemini took too long to watch the video. Try again in a moment.",
+    "text": "Gemini could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
     "where": "src/voxling/skills/video.py:680"
   },
   {
-    "text": "Voxling could not reach Gemini. Check your internet connection and try again.",
-    "where": "src/voxling/skills/video.py:681"
-  },
-  {
-    "text": "Gemini is having trouble right now. Try again in a moment.",
+    "text": "This video is too long for Gemini to watch in one go.",
     "where": "src/voxling/skills/video.py:682"
   },
   {
-    "text": "Gemini declined to summarize this video.",
+    "text": "The Gemini key is out of quota for now (free keys can watch about 8 hours of YouTube a day). Try again later, or check your plan.",
     "where": "src/voxling/skills/video.py:683"
   },
   {
-    "text": "Gemini returned no summary for this video.",
-    "where": "src/voxling/skills/video.py:684"
-  },
-  {
-    "text": "Gemini could not summarize this video.",
+    "text": "The Gemini model Voxling uses for videos is not available to this key.",
     "where": "src/voxling/skills/video.py:685"
   },
   {
-    "text": "Voxling could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
+    "text": "Gemini took too long to watch the video. Try again in a moment.",
+    "where": "src/voxling/skills/video.py:686"
+  },
+  {
+    "text": "Voxling could not reach Gemini. Check your internet connection and try again.",
+    "where": "src/voxling/skills/video.py:687"
+  },
+  {
+    "text": "Gemini is having trouble right now. Try again in a moment.",
     "where": "src/voxling/skills/video.py:688"
   },
   {
-    "text": "This video is too long for Voxling to watch in one go.",
+    "text": "Gemini declined to summarize this video.",
+    "where": "src/voxling/skills/video.py:689"
+  },
+  {
+    "text": "Gemini returned no summary for this video.",
     "where": "src/voxling/skills/video.py:690"
   },
   {
+    "text": "Gemini could not summarize this video.",
+    "where": "src/voxling/skills/video.py:691"
+  },
+  {
+    "text": "Voxling could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
+    "where": "src/voxling/skills/video.py:694"
+  },
+  {
+    "text": "This video is too long for Voxling to watch in one go.",
+    "where": "src/voxling/skills/video.py:696"
+  },
+  {
     "text": "Have Voxling watch this YouTube video and summarize it? The longer the video, the more of this month's allowance it uses.",
-    "where": "src/voxling/skills/video.py:692"
+    "where": "src/voxling/skills/video.py:698"
   },
   {
-    "text": "Have Google Gemini watch this YouTube video and summarize it? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:695"
+    "text": "Have Google Gemini watch this YouTube video and summarize it? Gemini counts up to 6,000 tokens for each minute of video (about 140,000 for an hour), which uses paid credit on a paid Gemini key.",
+    "where": "src/voxling/skills/video.py:701"
   },
   {
-    "text": "Summarizing a video needs Google Gemini, not {service}. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:697",
+    "text": "Summarizing a video needs Google Gemini, not {service}. Send this YouTube link to Google with your saved Gemini key? Gemini counts up to 6,000 tokens for each minute of video (about 140,000 for an hour), which uses paid credit on a paid Gemini key.",
+    "where": "src/voxling/skills/video.py:703",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
-    "text": "Your model runs on this PC, but summarizing a video needs Google Gemini. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/voxling/skills/video.py:700"
+    "text": "Your model runs on this PC, but summarizing a video needs Google Gemini. Send this YouTube link to Google with your saved Gemini key? Gemini counts up to 6,000 tokens for each minute of video (about 140,000 for an hour), which uses paid credit on a paid Gemini key.",
+    "where": "src/voxling/skills/video.py:706"
   },
   {
     "text": "Something went wrong while opening that.",
@@ -8141,11 +8141,11 @@
   },
   {
     "text": "the page",
-    "where": "src/voxling/skills/web.py:660, src/voxling/skills/web.py:434, src/voxling/skills/web.py:809, src/voxling/skills/web.py:439, src/voxling/skills/web_go.py:243, src/voxling/skills/web_go.py:249"
+    "where": "src/voxling/skills/web.py:660, src/voxling/skills/web.py:434, src/voxling/skills/web.py:809, src/voxling/skills/web.py:439, src/voxling/skills/web_go.py:271, src/voxling/skills/web_go.py:277"
   },
   {
     "text": "Say what to search for.",
-    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:588"
+    "where": "src/voxling/skills/web.py:693, src/voxling/skills/web_go.py:616"
   },
   {
     "text": "That search is too long.",
@@ -8168,33 +8168,33 @@
   },
   {
     "text": "the search",
-    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:620"
+    "where": "src/voxling/skills/web.py:822, src/voxling/skills/web_go.py:648"
   },
   {
     "text": "Voxling opened it, but the browser shows another page.",
-    "where": "src/voxling/skills/web.py:938, src/voxling/skills/web.py:867, src/voxling/skills/web_go.py:50",
+    "where": "src/voxling/skills/web.py:977, src/voxling/skills/web.py:867, src/voxling/skills/web_go.py:50",
     "note": "why a step did not work"
   },
   {
     "text": "\"{address}\" in {field} is not an email address.",
-    "where": "src/voxling/skills/web.py:1000",
+    "where": "src/voxling/skills/web.py:1039",
     "note": "Placeholders {address}, {field} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:1015, src/voxling/skills/webmail.py:3365, src/voxling/skills/webmail.py:3219"
+    "where": "src/voxling/skills/web.py:1054, src/voxling/skills/webmail.py:3365, src/voxling/skills/webmail.py:3219"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
-    "where": "src/voxling/skills/web.py:1022"
+    "where": "src/voxling/skills/web.py:1061"
   },
   {
     "text": "Windows has no email app set for new emails, so Voxling opened nothing. Say which to use: Gmail or Outlook on the web in your browser, or Outlook on this PC.",
-    "where": "src/voxling/skills/web.py:1027"
+    "where": "src/voxling/skills/web.py:1066"
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:1047, src/voxling/skills/webmail.py:3448"
+    "where": "src/voxling/skills/web.py:1086, src/voxling/skills/webmail.py:3448"
   },
   {
     "text": "Voxling pressed it, but nothing on the page changed.",
@@ -8258,7 +8258,7 @@
   },
   {
     "text": "Something went wrong while reading the page.",
-    "where": "src/voxling/skills/web_act.py:2380, src/voxling/skills/web_act.py:2548, src/voxling/skills/web_go.py:670, src/voxling/skills/web_go.py:723"
+    "where": "src/voxling/skills/web_act.py:2380, src/voxling/skills/web_act.py:2548, src/voxling/skills/web_go.py:698, src/voxling/skills/web_go.py:751"
   },
   {
     "text": "Voxling found nothing like that on the page.",
@@ -8743,27 +8743,27 @@
   },
   {
     "text": "it is private",
-    "where": "src/voxling/skills/youtube.py:326"
+    "where": "src/voxling/skills/youtube.py:352"
   },
   {
     "text": "YouTube asks for a sign-in to play it (age-restricted or members only)",
-    "where": "src/voxling/skills/youtube.py:327"
+    "where": "src/voxling/skills/youtube.py:353"
   },
   {
     "text": "it is live or has not been shown yet",
-    "where": "src/voxling/skills/youtube.py:328"
+    "where": "src/voxling/skills/youtube.py:354"
   },
   {
     "text": "it is unlisted (not a public video; adverts usually are)",
-    "where": "src/voxling/skills/youtube.py:329"
+    "where": "src/voxling/skills/youtube.py:355"
   },
   {
     "text": "YouTube cannot play it",
-    "where": "src/voxling/skills/youtube.py:330"
+    "where": "src/voxling/skills/youtube.py:356"
   },
   {
     "text": "YouTube cannot play it ({reason})",
-    "where": "src/voxling/skills/youtube.py:331",
+    "where": "src/voxling/skills/youtube.py:357",
     "note": "Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
