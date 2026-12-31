@@ -72,7 +72,7 @@ from voxling.core.mail_markup import Block
 from voxling.core.safety import PATH_IN_MAIL_FIELD, looks_like_path
 from voxling.core.text import N_, fmt, join, marked
 
-from . import app_rules, browsers
+from . import app_rules, browsers, mail_subject
 from .base import FunctionSkill, SkillContext, SkillResult, register
 from .web import (BROWSER_PARAMS, URL_MAX, AskBrowser, Refused, _addresses, _fail, opened_in, pick_browser)
 
@@ -2619,6 +2619,20 @@ def _subject_now(elements: Iterable[Any]) -> str | None:
     return str(getattr(found[0], "value", "") or "").strip() if len(found) == 1 else None
 
 
+def _no_subject(ui: Any, hwnd: int) -> bool:
+    """Does the open email show one subject field, and is it seen to be empty? A field that cannot be read is not."""
+    found = _field(ui.elements(hwnd), SUBJECT_NAMES)
+    if len(found) != 1:
+        return False
+    value = getattr(found[0], "value", None)
+    if value is None:
+        try:
+            value = ui.read_text(found[0])
+        except Exception:  # noqa: BLE001 - not known: left as it is
+            return False
+    return isinstance(value, str) and not value.strip()
+
+
 def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> dict[str, Any]:
     """Make the open email's body exactly ``text`` (light Markdown), once, with the signature and any quoted message
     that were under it left as they were. Returns ``put_body``'s result, with "how": "same" when nothing had to
@@ -3210,6 +3224,12 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         name = SERVICES[kind][0]
         if len(_field(ui.elements(hwnd), BODY_NAMES)) > 1:
             raise MailRefused("several_compose", SEVERAL_COMPOSE)
+        given = ""
+        if subject is None and args.get("body") is not None and _no_subject(ui, hwnd):
+            # The text is written into an email that has no subject yet. One that has a subject ("Re: ..." too), or
+            # that shows no subject field (a reply in its thread), is left as it is.
+            given = mail_subject.missing(args, ctx)
+            subject = given or None
         done: list[str] = []
         unchecked: list[str] = []
         failed: list[str] = []
@@ -3282,6 +3302,8 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         if failed:
             summary += f"NOT changed: {', '.join(failed)}. "
         summary += body_note + (NOT_RTL_TEXT if only_turned else "")
+        if given and "subject" in done + unchecked:
+            summary += mail_subject.note(given)
         data: dict[str, Any] = {"service": name, "edit": True, "changed": done, "unchecked": unchecked,
                                 "not_changed": failed}
         if outcome.get("how"):
@@ -3325,7 +3347,7 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         # this call changed the body and nothing that would not come back with it.
         back = None
         if (outcome.get("state") in ("ok", "layout") and outcome.get("how") == "paste" and _kept_before(hwnd, kind)
-                and all(what == "body" for what, _names, _text in fields) and not files):
+                and all(what == "body" or given and what == "subject" for what, _names, _text in fields) and not files):
             back = [{"skill": "web.mail_draft", "args": {"edit": True, "service": kind, "translate_to": "previous"}}]
     ok = not failed and attached_ok
     if not fields and not files and not turn:
@@ -3426,6 +3448,10 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
         return _mail_edit(args, ctx, mouse)
     saved = _saved_first(args)
     args.pop("on_the_web", None)
+    given = mail_subject.missing(args, ctx)
+    if given:
+        args = {**args, "subject": given}
+        saved += mail_subject.note(given)
     want_rtl = _rtl_wanted(args)
     service = str(args.get("service") or GMAIL)
     if service not in SERVICES:
@@ -3799,7 +3825,7 @@ _DRAFT = FunctionSkill(
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK], "default": GMAIL},
         "to": _TO_LIST, "cc": _ADDRESS_LIST, "bcc": _ADDRESS_LIST,
-        "subject": {"type": "string", "maxLength": 300},
+        "subject": {"type": "string", "maxLength": 300, "description": mail_subject.FIELD},
         "body": {"type": "string",
                  "description": "The whole text, as long as it needs to be. Light Markdown makes the layout: ## for a "
                                 "heading, - or 1. for list points, **bold**, [words](https://...) for a link, an empty "

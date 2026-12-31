@@ -69,6 +69,7 @@ from typing import Any, Callable
 
 from ..core.text import N_, fmt, fmt_n, join, marked
 from ..core.ziplimit import ZipLimitError, read_member
+from . import mail_subject
 from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
                    register)
 from .chart_layout import layout_in
@@ -7922,7 +7923,8 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
 
 async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     to, cc, bcc = _addresses(args.get("to")), _addresses(args.get("cc")), _addresses(args.get("bcc"))
-    subject = str(args.get("subject") or "")
+    given = mail_subject.missing(args, ctx)
+    subject = given or str(args.get("subject") or "")
     body = str(args.get("body") or "")
     if len(subject) > 1000 or len(body) > MAX_DOC_CHARS:
         raise OfficeError(N_("The subject or the message is too long."))
@@ -8015,8 +8017,8 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
         _LAST_OUTLOOK["subject"] = subject
         if rtl:
             data["direction"] = "unchecked"
-        return SkillResult(True, copied_note + "The draft email is open in Outlook for the user to review. It has "
-                           "not been sent." + (RTL_UNCHECKED if rtl else ""), data, verified=verified, seen=seen)
+        return SkillResult(True, copied_note + (mail_subject.note(given) if given else "")
+                           + "The draft email is open in Outlook for the user to review. It has not been sent." + (RTL_UNCHECKED if rtl else ""), data, verified=verified, seen=seen)
 
     try:
         return await _job("Outlook", work)
@@ -8083,8 +8085,11 @@ async def _outlook_edit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 target.CC = "; ".join(cc)
             if bcc:
                 target.BCC = "; ".join(bcc)
-            if subject is not None:
-                target.Subject = str(subject)
+            # A text written into a draft without a subject gets one; a subject that is there ("RE: ..." too) stays.
+            given = (mail_subject.missing(args, ctx) if subject is None and not str(target.Subject or "").strip() else "")
+            new_subject = given or subject
+            if new_subject is not None:
+                target.Subject = str(new_subject)
             if body is not None:
                 _set_outlook_body(target, str(body), rtl)
             for p in files:
@@ -8093,11 +8098,13 @@ async def _outlook_edit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             message = _explain(com, exc, "Outlook")
             return SkillResult(False, message, {"reason": "failed", "edit": True}, error=message)
         now_subject = str(target.Subject or "")
-        if subject is not None:
-            _LAST_OUTLOOK["subject"] = str(subject)
-        checked = subject is None or now_subject.strip() == str(subject).strip()
+        if new_subject is not None:
+            _LAST_OUTLOOK["subject"] = str(new_subject)
+        checked = new_subject is None or now_subject.strip() == str(new_subject).strip()
         data: dict[str, Any] = {"edit": True, "attachments": int(target.Attachments.Count)}
         summary = "Changed the draft already open in Outlook; no new draft was opened. It has not been sent."
+        if given:
+            summary += " " + mail_subject.note(given).strip()
         if rtl:
             data["direction"] = "unchecked"
             summary += RTL_UNCHECKED
@@ -8136,7 +8143,8 @@ _add("office.outlook_draft",
                 "description": "Addresses, or names as the user said them (\"Sara\"): Voxling takes a name's address "
                                "from the user's people list. Never an address you made up."},
          "cc": {"type": "array", "items": {"type": "string"}},
-         "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
+         "bcc": {"type": "array", "items": {"type": "string"}},
+         "subject": {"type": "string", "description": mail_subject.FIELD},
          "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
          "attachments": {"type": "array", "items": {"type": "string"},
                          "description": "Full paths of the files (a file Voxling just made: data.path of its result)."},

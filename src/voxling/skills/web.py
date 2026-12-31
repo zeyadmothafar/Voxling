@@ -25,7 +25,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from voxling.core.text import N_, fmt, marked
 
-from . import app_rules, browsers, web_tabs
+from . import app_rules, browsers, mail_subject, web_tabs
 from .base import REGISTRY, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.web")
@@ -1076,6 +1076,9 @@ def _has_mail_app() -> bool:
 
 
 def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    given = mail_subject.missing(args, ctx)
+    if given:
+        args = {**args, "subject": given}
     url = mailto_url(args)
     if not _has_mail_app():
         # Windows would show "How do you want to open this?": choosing an app there is the user's decision.
@@ -1086,7 +1089,8 @@ def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     _launch(url, marked(N_("a new email")))
     to = _addresses(args.get("to"), "to")
     return SkillResult(True, "Opened a new email in the default mail app"
-                       + (f" to {', '.join(to)}" if to else "") + "; it is not sent until the user sends it.",
+                       + (f" to {', '.join(to)}" if to else "") + "; it is not sent until the user sends it."
+                       + (f' No subject was given, so Voxling took one from the text: "{given}".' if given else ""),
                        {"to": to})
 
 
@@ -1101,7 +1105,7 @@ _skill(
         "to": _TO_LIST,
         "cc": _ADDRESS_LIST,
         "bcc": _ADDRESS_LIST,
-        "subject": {"type": "string", "maxLength": 300},
+        "subject": {"type": "string", "maxLength": 300, "description": mail_subject.FIELD},
         "body": {"type": "string", "maxLength": 1500},
     }, "additionalProperties": False},
     _email,
