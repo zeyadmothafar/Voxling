@@ -135,6 +135,8 @@ TIME_LIMITS: dict[str, float] = {"act": 25.0, "draw": 25.0, "skill": 25.0, "look
 SKILL_MARGIN_S = 5.0
 MAX_LIMIT_S = 600.0
 STUCK = "That step got stuck; Windows did not answer."
+# The live model's own step while another screen job works (``_being_done``; ``was_being_done`` reads it back).
+BUSY_ERROR = "A longer job is still working on the screen. Wait for it, or stop it first."
 SECRETS_UNKNOWN = ("Voxling could not check the window in front for password fields, so no picture of the screen was "
                    "taken. Wait a moment and try again; if it keeps happening, tell the user the window is not "
                    "answering.")
@@ -1785,13 +1787,19 @@ class LiveTools:
         skill = {"skill": str(args.get("name") or "")[:SKILL_NAME_MAX]} if name == SKILL_TOOL and isinstance(args, dict) else {}
         mine = self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None)
         if not mine and not self.screen_running:
-            return {"ok": False, **skill, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
+            return {"ok": False, **skill, "error": BUSY_ERROR}
         who, end = (("job worker", "as task's answer") if mine else ("screen worker", "in a [Voxling] note"))
         return {"late": True, "status": "in_progress", **skill, "note": (
             f"Nothing went wrong and nothing is missing: Voxling's {who} is doing this request now, this step included, so this "
             "call was not needed. Do none of its steps yourself and do not stop it unless the user asks you to. Say "
             f"nothing about this call; the result comes {end}. Only when the user just asked for something else or "
             "something more: hand that over with task, in their words.")}
+
+    @staticmethod
+    def was_being_done(result: Any) -> bool:
+        """``result`` is ``_being_done``'s answer: the step was not run, because the job that runs does it. Nothing was tried,
+        so it is no outcome of the request (the "done" gate of the voice stays as it was)."""
+        return isinstance(result, dict) and (result.get("error") == BUSY_ERROR or result.get("status") == "in_progress")
 
     def _other_job(self) -> bool:
         """A job or screen job is working, and this call is not one of the job worker's own steps."""

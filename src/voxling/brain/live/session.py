@@ -2366,7 +2366,7 @@ class LiveSession:
         if "needs_confirmation" in result or result.get("waiting") or result.get("status") == "asking":
             return  # a question, not an outcome
         ok = result.get("ok", "error" not in result) is not False
-        if not ok and self._job_at_work() and result.get("error") == self.tools._busy_error():
+        if self._job_at_work() and self.tools.was_being_done(result):
             return  # refused because the job does it: nothing was tried, and the job still runs
         skill = str(result.get("skill") or "")
         if result.get("running"):

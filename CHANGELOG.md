@@ -11,8 +11,26 @@ draft releases only.
 
 ## [Unreleased]
 
+## [0.6.11] - 2027-01-01
+
+Faults that a recorded demo of 0.6.10 showed: the wrong kind of video on YouTube, an answer in
+a language nobody spoke, "done" said before it was true, and words added while a job ran that
+never reached it. Each part was reviewed independently two or three times before it was merged.
+
+### Changed
+
+- What you say while Voxling works on a job now reaches that job before its next step: "put
+  the text inside the pictures", "and send it to Sara too", "don't send it". If a job ends
+  without having used what you added, Voxling tells you.
+- If you change your mind about where the text goes in a presentation, Voxling follows what
+  you said last.
+- "Stop" or "never mind" right after a request cancels it.
+
 ### Fixed
 
+- Voxling no longer shows "checked" for a job when its own check at the end said no twice.
+- When the voice asks for a step that the running job is already doing, it is answered at
+  once, and no longer reports a failure that did not happen.
 - "The latest interview with ..." on YouTube opens an interview, not the newest video that mentions the name. The same holds
   for a podcast, talk, review, trailer or tutorial.
 - A video summary says that it is watching the video, instead of a long silence.

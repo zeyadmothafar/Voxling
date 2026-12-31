@@ -14,8 +14,8 @@ updated.
 ---
 
 ## 2026-12-31: Faults a recorded demo showed: wrong video, a foreign reply, "done" said early, words added mid-job
-Status: skills and voice parts Pushed, in the merges `f4d69ae1` (skills) and `881e2708` (voice); the jobs part is Open (session "Jobs: words added
-mid-job, and honest endings", branch `claude/zen-moore-8fbd12`). Not tried in the real apps or with the real voice service yet.
+Status: Fixed and released in 0.6.11 (1 Jan 2027). Merges: `f4d69ae1` (skills), `881e2708` (voice), `80f9be37` (jobs). Tested with stand-ins only:
+not tried in the real apps or with the real voice service yet.
 
 An eleven-minute demo on 0.6.10 was recorded and then traced through the log and the run records. Each fault got a cause; the
 fixes were split by kind into three sessions, and each was reviewed independently, two or three times, before merging.
@@ -67,13 +67,27 @@ fixes were split by kind into three sessions, and each was reviewed independentl
 - Change (`brain/live/asks_yes.py`, new): once the card is answered, a sentence asking for that answer is not played; a sentence
   is held for at most 1.5 seconds of voice until it can be judged, so a result is never clipped.
 
-**8. Words added while a job ran never reached it; a job ended "done" when its own check said no (jobs, Open).**
+**8. Words added while a job ran never reached it; a job ended "done" when its own check said no (jobs).**
 - Seen: a deck job started at the first pause; "put the text inside the pictures" came while it ran and was not used. The voice
   model also tried the step itself, was refused because the job was running, and reported that as a failure. A YouTube job
   ended "done (verified)" after its end check had said no.
-- Two review rounds found that the first fixes brought new faults (a calendar change with no yes, a second item refused, a job
-  ending without a word). The session is rebuilding on two rules: never worse than `main`, and the worker, not a filter,
-  decides whether a line said mid-job belongs to the job.
+- Change (`brain/live/asked.py`, `job_worker.py`, `tools.py`, `final_look.py`, `skills/deck_wishes.py`): every line said while a
+  job runs goes to its worker, marked "if it is not about this job, ignore it"; only a plainly separate request and a bare
+  "okay, thanks" are held back. The running step finishes, and later steps that change something wait until the worker has
+  read the new words. The end check compares with all the words and never counts a remark as missing. If a job ends without
+  having read an added line, the user is told. A duplicate call by the voice is answered at once, without error wording. A
+  clear no from the end check allows one more try; a second clear no ends "not sure", never the green check. A request with
+  no content waits up to 8 seconds while the user is still speaking; a whole-line stop phrase in that wait cancels it.
+- Picture layout: the last line that says where the text goes decides. The code forces a layout only from a plain positive
+  wish; a negation, or wording it does not know, forces nothing and the model's own choice stands.
+- Consent: lines the job took up by itself are kept out of what decides whether the user is asked. In 58 sequences on the
+  branch and on 0.6.10, nothing ran without its question, and a yes said mid-job was never taken as the answer to a card.
+- Three review rounds. The first fixes brought new faults (a calendar change with no yes, a second item refused, a job ending
+  without a word), so the branch was rebuilt on two rules: never worse than 0.6.10, and the worker, not a filter, decides
+  whether a line said mid-job belongs to the job. `skills/calendar_change.py` is unchanged from 0.6.10.
+- Limits: a request that was said mid-job and handed over after the job ended counts as done only on the judge's clear yes
+  (0.9), and the answer names it so the user can ask again. "Make the title bigger" reaches a running job; whether it is
+  applied is the worker's choice.
 
 **Not faults of Voxling:** the consent card "blinking" in the recording (Voxling hides its own windows from capture while it
 takes its own screenshot, so a screen recorder loses them for a moment), and a video page that stayed black for 15 seconds
@@ -81,7 +95,12 @@ while it loaded.
 
 **Tests.** Skills: 21,640 tests on the branch, none failed. Voice: 21,495 passed and 2 timing failures on the branch (one test
 fixed, one a 3-second wait that is as slow on `main`); the live test files pass on the final code.
-On `main` with both merged, the full suite passed: 21,981 tests, none failed, 59 skipped (the screen was locked).
+On `main` with skills and voice merged, the full suite passed: 21,981 tests, none failed, 59 skipped (the screen was locked).
+With the jobs part merged too (the 0.6.11 code): 22,413 passed, 3 failed, 49 skipped. All three had one cause, found only
+by running the parts together: the voice's "done" gate looked for the old wording of the "a job is doing this" answer,
+which the jobs part had replaced, so a call made while a job ran raised an error. Both now use one check
+(`LiveTools.was_being_done`); the three tests and their files (1,289 tests) pass. Two tests that failed only because
+the date became 2027 were made independent of today's date.
 
 ## 2026-12-30: The on-screen worker on web pages: it is given the page's own structure
 Status: Fixed and released in 0.6.10 (31 Dec 2026), after four independent reviews. The two shortcuts that end a job without a

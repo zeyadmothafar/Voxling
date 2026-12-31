@@ -1042,7 +1042,7 @@ def test_a_step_refused_because_the_job_does_it_leaves_the_gate_up(monkeypatch):
         says(h, "I'm on it.")
         await settle(h)
         out = await call_skill(h, call_id="dup", name="text.translate", args={})
-        assert out["ok"] is False and h.session._claim_state == done_claim.RUNNING
+        assert h.session.tools.was_being_done(out) and h.session._claim_state == done_claim.RUNNING
         says(h, *in_pieces("I have translated the email body to Dutch for you."), tag=WRONG)
         await settle(h)
         assert not heard(h, WRONG) and any("still running" in t for t in h.backend.texts)
