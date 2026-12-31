@@ -61,7 +61,7 @@ from urllib.parse import urlsplit
 
 from ..core import save_place
 from ..core.text import N_, fmt
-from . import summarize
+from . import mail_subject, summarize
 from .base import SAFE, AmbiguousFileName, FunctionSkill, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.chains")
@@ -2059,7 +2059,7 @@ _chain(
         "attachments": {"type": "array", "maxItems": 10,
                         "items": {"type": "string", "minLength": 1, "maxLength": 1024}},
         "to": _ADDRESSES,
-        "subject": {"type": "string", "maxLength": 300},
+        "subject": {"type": "string", "maxLength": 300, "description": mail_subject.FIELD},
         "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
         "cc": _ADDRESSES, "bcc": _ADDRESSES,
         "on_the_web": {"type": "boolean", "description": "Outlook only: Outlook on the web, not on this PC."},

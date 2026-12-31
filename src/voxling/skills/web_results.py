@@ -197,8 +197,25 @@ def best(results: list[dict[str, Any]], query: str) -> dict[str, Any] | None:
     return results[0] if results else None
 
 
+def _latest_of_kind(pool: list[dict[str, Any]], main: dict[str, Any], main_why: str, query: str, said: str
+                    ) -> tuple[dict[str, Any], str]:
+    """"The latest interview with ...", from a results page read in the browser: ``main`` is the newest video there, and
+    stays unless its title shows no interview and another's does (``youtube_kind``)."""
+    from . import web_page, youtube_kind
+
+    ask = youtube_kind.ask_of(query, said=said)
+    if not ask:
+        return main, main_why
+    cards = [web_page.Card(str(r.get("title") or ""), str(i), web_page.VIDEO, order=i,
+                           age_days=float(r["age_days"]) if isinstance(r.get("age_days"), (int, float)) else None,
+                           when=str(r.get("when") or ""), extra={k: r[k] for k in ("channel", "length") if r.get(k)})
+             for i, r in enumerate(pool)]
+    card, shown = youtube_kind.choose(ask, cards[pool.index(main)], iter([cards]), lambda _cards: {})
+    return pool[card.order], youtube_kind.why(ask, card, shown, main_why)
+
+
 def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web", nth: int = 1,
-                  latest: bool = False) -> tuple[dict[str, Any] | None, str]:
+                  latest: bool = False, said: str = "") -> tuple[dict[str, Any] | None, str]:
     """(the result to open, why it) for "open the first / the third / the latest": on YouTube only a video counts
     (never a short, a channel or a playlist); "latest" is the newest by the age the page gives each result."""
     pool = [r for r in results if r.get("kind") == "video"] if site == "youtube" else list(results)
@@ -210,7 +227,8 @@ def choose_result(results: list[dict[str, Any]], query: str, *, site: str = "web
         if not dated:
             return pool[0], f"the page gives no dates, so this is its first {what}, not surely the newest"
         pick = min(dated, key=lambda r: (r["age_days"], pool.index(r)))
-        return pick, f'the newest of the {len(dated)} dated {what}s on the page ("{pick.get("when") or ""}")'
+        why = f'the newest of the {len(dated)} dated {what}s on the page ("{pick.get("when") or ""}")'
+        return _latest_of_kind(pool, pick, why, query, said) if site == "youtube" else (pick, why)
     if nth and nth != 1:
         index = nth - 1 if nth > 0 else len(pool) + nth
         if not 0 <= index < len(pool):

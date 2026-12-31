@@ -159,7 +159,10 @@ def test_the_body_is_changed_in_the_open_draft_and_no_second_email_opens(monkeyp
 
 def test_subject_and_recipients_change_in_place_too(monkeypatch, fast, launched, tmp_path):
     fake = EditMail()
-    result = _edit(fake, monkeypatch, tmp_path, subject="الملخص المالي", to=["sam@example.com"])
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    ctx = mail_ctx(tmp_path)
+    ctx.request = "change the subject to الملخص المالي and send it to sam"  # a subject changes only when asked
+    result = run("web.mail_draft", {"edit": True, "subject": "الملخص المالي", "to": ["sam@example.com"]}, ctx)
     assert not launched and result.ok and fake.subject == "الملخص المالي" and fake.to == "sam@example.com"
     assert result.data["changed"] == ["subject", "to"] and "direction" not in result.data  # no body: no direction
     assert fake.body.startswith("Dear Ziad")

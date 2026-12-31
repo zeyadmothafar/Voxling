@@ -72,7 +72,7 @@ from voxling.core.mail_markup import Block
 from voxling.core.safety import PATH_IN_MAIL_FIELD, looks_like_path
 from voxling.core.text import N_, fmt, join, marked
 
-from . import app_rules, browsers
+from . import app_rules, browsers, mail_subject
 from .base import FunctionSkill, SkillContext, SkillResult, register
 from .web import (BROWSER_PARAMS, URL_MAX, AskBrowser, Refused, _addresses, _fail, opened_in, pick_browser)
 
@@ -99,6 +99,7 @@ BROWSE_NAMES = ("browse this computer", "upload from this device", "this device"
 # The open email's own fields (casefolded, matched at the start of the accessible name).
 BODY_NAMES = ("message body", "نص الرسالة", "متن الرسالة", "cuerpo del mensaje", "corps du message", "berichttekst",
               "nachrichtentext")
+PREVIOUS = "previous"  # translate_to: the text the draft held before the last change
 SUBJECT_NAMES = ("subject", "add a subject", "الموضوع", "موضوع", "asunto", "objet", "onderwerp", "betreff")
 RECIPIENT_NAMES = {
     "to": ("to recipients", "to", "إلى", "المستلمون", "para", "à", "destinataires", "aan", "an"),
@@ -2354,7 +2355,7 @@ KEPT_BODIES = 8  # of one draft
 KEPT_S = 4 * 3600.0  # as long as a conversation may last
 ALIKE = 0.6  # this share of a kept body's lines still in the email: it is that draft, changed a little by the user
 # What translate_to may say instead of a language: the text the draft held before Voxling's last change.
-RESTORE_WORDS = frozenset({"previous", "original", "before", "earlier", "back", "undo", "last", "the previous one",
+RESTORE_WORDS = frozenset({PREVIOUS, "original", "before", "earlier", "back", "undo", "last", "the previous one",
                            "the original", "السابق", "الأصلي", "anterior", "original", "précédent", "precedent",
                            "vorige", "origineel"})
 
@@ -2617,6 +2618,25 @@ def restore_body(ui: Any, hwnd: int, kind: str, asked: str, translating: bool = 
 def _subject_now(elements: Iterable[Any]) -> str | None:
     found = _field(elements, SUBJECT_NAMES)
     return str(getattr(found[0], "value", "") or "").strip() if len(found) == 1 else None
+
+
+def _subject_there(ui: Any, hwnd: int) -> str | None:
+    """The subject of the open email, "" when its field is seen to be empty; None when it shows no such field (an
+    answer in its thread) or one that cannot be read."""
+    found = _field(ui.elements(hwnd), SUBJECT_NAMES)
+    if len(found) != 1:
+        return None
+    value = getattr(found[0], "value", None)
+    if value is None:
+        try:
+            value = ui.read_text(found[0])
+        except Exception:  # noqa: BLE001 - not known: left as it is
+            return None
+    return " ".join(value.split()) if isinstance(value, str) else None
+
+
+# window -> the subject Voxling took from a text and wrote into the empty field: undoing that change takes it out again.
+_ADDED_SUBJECT: dict[int, str] = {}
 
 
 def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, kind: str = "") -> dict[str, Any]:
@@ -3135,6 +3155,8 @@ def _set_field(ui: Any, hwnd: int, names: Iterable[str], text: str, what: str) -
     outcome = ui.act(found[0], "set_value", text)
     again = _field(ui.elements(hwnd), names)
     value = getattr(again[0], "value", None) if len(again) == 1 else None
+    if not text and value is not None and not value.strip():
+        return "ok"  # emptied, as asked
     if value is not None and _flat(text)[:200] and _flat(text)[:200] in _flat(value):
         return "ok"  # the page shows it (Chromium joins a body's lines: compared without white space)
     if value is not None and (value == before or not getattr(outcome, "ok", False)):
@@ -3210,6 +3232,18 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         name = SERVICES[kind][0]
         if len(_field(ui.elements(hwnd), BODY_NAMES)) > 1:
             raise MailRefused("several_compose", SEVERAL_COMPOSE)
+        given = kept_subject = ""
+        if subject is not None or args.get("body") is not None:
+            # An email that has a subject ("Re: ..." too), or that shows no subject field (a reply in its thread),
+            # keeps it unless the user asked for another; one without a subject gets one with its text.
+            there = _subject_there(ui, hwnd)
+            sent = subject
+            if sent == "" and args.get("translate_to") == PREVIOUS:  # the undo of a change that added a subject
+                subject = "" if there and there == _ADDED_SUBJECT.get(hwnd) else None
+            else:
+                subject, given = mail_subject.for_edit(args, ctx, there)
+                if sent is not None and subject is None and not args.get("translate_to") and _flat(sent) != _flat(there or ""):
+                    kept_subject = mail_subject.kept_note(there)
         done: list[str] = []
         unchecked: list[str] = []
         failed: list[str] = []
@@ -3282,6 +3316,10 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         if failed:
             summary += f"NOT changed: {', '.join(failed)}. "
         summary += body_note + (NOT_RTL_TEXT if only_turned else "")
+        if given and "subject" in done + unchecked:
+            summary += mail_subject.note(given)
+            _ADDED_SUBJECT[hwnd] = given
+        summary += kept_subject
         data: dict[str, Any] = {"service": name, "edit": True, "changed": done, "unchecked": unchecked,
                                 "not_changed": failed}
         if outcome.get("how"):
@@ -3325,8 +3363,9 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         # this call changed the body and nothing that would not come back with it.
         back = None
         if (outcome.get("state") in ("ok", "layout") and outcome.get("how") == "paste" and _kept_before(hwnd, kind)
-                and all(what == "body" for what, _names, _text in fields) and not files):
-            back = [{"skill": "web.mail_draft", "args": {"edit": True, "service": kind, "translate_to": "previous"}}]
+                and all(what == "body" or given and what == "subject" for what, _names, _text in fields) and not files):
+            back = [{"skill": "web.mail_draft", "args": {"edit": True, "service": kind, "translate_to": PREVIOUS,
+                                                         **({"subject": ""} if given else {})}}]
     ok = not failed and attached_ok
     if not fields and not files and not turn:
         ok, summary = False, "Nothing to change: give the new body, translate_to, subject, recipients, files or rtl."
@@ -3426,6 +3465,10 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
         return _mail_edit(args, ctx, mouse)
     saved = _saved_first(args)
     args.pop("on_the_web", None)
+    given = mail_subject.missing(args, ctx)
+    if given:
+        args = {**args, "subject": given}
+        saved += mail_subject.note(given)
     want_rtl = _rtl_wanted(args)
     service = str(args.get("service") or GMAIL)
     if service not in SERVICES:
@@ -3799,7 +3842,7 @@ _DRAFT = FunctionSkill(
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK], "default": GMAIL},
         "to": _TO_LIST, "cc": _ADDRESS_LIST, "bcc": _ADDRESS_LIST,
-        "subject": {"type": "string", "maxLength": 300},
+        "subject": {"type": "string", "maxLength": 300, "description": mail_subject.FIELD_EDIT},
         "body": {"type": "string",
                  "description": "The whole text, as long as it needs to be. Light Markdown makes the layout: ## for a "
                                 "heading, - or 1. for list points, **bold**, [words](https://...) for a link, an empty "

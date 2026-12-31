@@ -25,7 +25,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from voxling.core.text import N_, fmt, marked
 
-from . import app_rules, browsers, web_tabs
+from . import app_rules, browsers, mail_subject, web_tabs
 from .base import REGISTRY, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.web")
@@ -846,7 +846,8 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         from . import web_go
 
         pages = [r for r in found.results if not _RUNNABLE_URL.search(urlsplit(r["url"]).path)]
-        pick, why = web_results.choose_result(pages, query, site=site, nth=nth, latest=latest)
+        pick, why = web_results.choose_result(pages, query, site=site, nth=nth, latest=latest,
+                                              said=" . ".join(_all_said(ctx)))
         if pick is None:
             if pages or not found.results:
                 return SkillResult(False, f"{searched} Nothing was opened: {why}. Tell the user what it shows "
@@ -867,12 +868,19 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                "so; do not say it is open.", data, N_("Voxling opened it, but the browser shows another page."),
                                verified=False, seen="the tab in front shows another address")
         return _opened_page(choice, pick, data=data, args=args, ctx=ctx, seen=opened["ok"] is True, extra=dated + (
-            " To summarise it call web.video_summary with no url: it takes this video." if pick.get("kind") == "video" else ""),
+            web_go.summary_next(ctx) if pick.get("kind") == "video" else ""),
                             how=f'Searched {where} for "{query}" and opened result {number} in a new tab ({why}):')
     return SkillResult(True, f"{searched} Top results, in order (data.results has their addresses): "
                        f"{_results_line(shown)}. To open one, call web.open with its url from data.results; "
                        "to read it, web.read. Never another address.", data, verified=True,
                        seen="the results were read from the results page")
+
+
+def _all_said(ctx: SkillContext | None) -> list[str]:
+    """What the user said for this request, line by line, the newest last; [] when not known."""
+    lines = [str(x) for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
+    whole = str(getattr(ctx, "request", "") or "").strip()
+    return lines or ([whole] if whole else [])
 
 
 def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: browsers.Choice | None,
@@ -881,12 +889,16 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     data (no advert, short, channel or playlist can be taken for a video, and each video's age is known) before
     anything is opened. None when YouTube does not hand its data out: the results page is then opened and read in
     the browser."""
-    from . import web_go, web_page, youtube
+    from . import web_go, web_page, youtube, youtube_kind
 
     started = time.perf_counter()
     if latest:  # the word "latest" is not something to search for
         query = " ".join(w for w in query.split() if web_page.fold(w).strip(".,:;!?") not in web_page._LATEST) or query
-    found = youtube.latest(query) if latest else youtube.results(query)
+    # "The latest interview with ...": the newest video, unless another shows that it is one and the newest does not.
+    lines = _all_said(ctx)
+    ask = youtube_kind.ask_of(query, lines[-1] if lines else "", " . ".join(lines)) if latest else youtube_kind.Ask()
+    kind = youtube_kind.find(query, ask, lines[-1] if lines else "", ctx) if ask else None
+    found = kind.results if kind else youtube.latest(query) if latest else youtube.results(query)
     videos = youtube._usable(found.cards)
     if not videos:
         log.info("web.search: YouTube's data gave no videos (%s); reading the results in the browser", found.why or "none")
@@ -903,7 +915,9 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     if found.window:
         data["uploaded"] = found.window
     web_go.note_candidates(ctx, listed, "web.search")
-    if latest:
+    if kind is not None:
+        pick, why = kind.card, kind.why
+    elif latest:
         pick, why = youtube.newest(found.cards, query)
         if found.window:
             why += f", among the videos uploaded {found.window}"
@@ -925,6 +939,8 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     web_go.note_video(ctx, pick.url, title, {**facts.as_data(), "trouble": facts.trouble()})
     data.update(opened={"title": title, "url": pick.url}, url=pick.url, why=why, checked=opened["ok"],
                 video={**pick.facts(), **facts.as_data()})
+    if kind is not None and ask.kind is not None:
+        data["asked_kind"], data["is_that_kind"] = ask.kind.noun, kind.shown  # None: the name could not be checked
     log.info("web.search: YouTube: results %.2f s (%s), video facts %.2f s, opened and checked (%s) %.2f s",
              read_s, ", ".join(found.tried) or "all time", facts_s, opened["ok"], opened["took_s"])
     when = (f" It was published on {facts.published}" + (f' ("{pick.when}")' if pick.when else "") + "."
@@ -932,6 +948,8 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
     by = f" by {facts.channel or pick.extra.get('channel')}" if (facts.channel or pick.extra.get("channel")) else ""
     head = (f'Searched YouTube for "{query}" and opened "{title[:100]}"{by} ({pick.url}) in a new tab'
             f"{opened_in(choice)}: {why}.{when}" + (f" Passed over: {skipped}." if skipped else ""))
+    if kind is not None and ask.kind is not None and kind.shown is not False and found.window != "this week":
+        head += f' Say how old it is ("the newest {ask.kind.noun} I found is from ...").'
     if opened["ok"] is False:
         return SkillResult(False, head + " But the browser's tab in front shows another page, also after opening it a "
                            "second time. Say so; do not say it is open.", data,
@@ -939,7 +957,7 @@ def _youtube_open(args: dict[str, Any], ctx: SkillContext, query: str, choice: b
                            seen="the tab in front shows another address")
     trouble = facts.trouble()
     tail = (f" It can be played in the browser, but it cannot be summarised: {trouble}. Say so if a summary was asked."
-            if trouble else " To summarise it call web.video_summary with no url: it takes this video.")
+            if trouble else web_go.summary_next(ctx))
     if opened["ok"] is None:
         return SkillResult(True, head + " Voxling could not read the browser's address to check it." + tail, data)
     return SkillResult(True, head + " The browser's tab shows the video." + tail, data, verified=True,
@@ -1024,6 +1042,13 @@ def mailto_url(args: dict[str, Any]) -> str:
     return url
 
 
+def _mailto_fits(args: dict[str, Any]) -> bool:
+    try:
+        return bool(mailto_url(args))
+    except Refused:
+        return False
+
+
 NO_MAIL_APP = N_("Windows has no email app set for new emails, so Voxling opened nothing. Say which to use: Gmail or "
                  "Outlook on the web in your browser, or Outlook on this PC.")
 
@@ -1037,6 +1062,12 @@ def _has_mail_app() -> bool:
 
 
 def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    given = mail_subject.missing(args, ctx)
+    subject = given or str(args.get("subject") or "")
+    if subject and (given or not mail_subject.from_user(subject, ctx)) and not any(c in subject for c in "\r\n"):
+        # A link holds little: a subject the user did not say never makes the email too long to open.
+        subject = mail_subject.fitting(subject, lambda s: _mailto_fits({**args, "subject": s}))
+        args, given = {**args, "subject": subject}, subject if given else ""
     url = mailto_url(args)
     if not _has_mail_app():
         # Windows would show "How do you want to open this?": choosing an app there is the user's decision.
@@ -1047,7 +1078,8 @@ def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     _launch(url, marked(N_("a new email")))
     to = _addresses(args.get("to"), "to")
     return SkillResult(True, "Opened a new email in the default mail app"
-                       + (f" to {', '.join(to)}" if to else "") + "; it is not sent until the user sends it.",
+                       + (f" to {', '.join(to)}" if to else "") + "; it is not sent until the user sends it."
+                       + (f' No subject was given, so Voxling took one from the text: "{given}".' if given else ""),
                        {"to": to})
 
 
@@ -1062,7 +1094,7 @@ _skill(
         "to": _TO_LIST,
         "cc": _ADDRESS_LIST,
         "bcc": _ADDRESS_LIST,
-        "subject": {"type": "string", "maxLength": 300},
+        "subject": {"type": "string", "maxLength": 300, "description": mail_subject.FIELD},
         "body": {"type": "string", "maxLength": 1500},
     }, "additionalProperties": False},
     _email,

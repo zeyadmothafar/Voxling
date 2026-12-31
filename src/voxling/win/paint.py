@@ -66,6 +66,7 @@ SMTO_ABORTIFHUNG = 0x0002
 SEND_TIMEOUT_MS = 2000  # how long a message sent to Paint may wait for it (a hung Paint fails at once)
 
 BRUSH_SIZES = (1, 3, 5, 8)
+STROKE_MOVES = 6  # mouse moves in one press of the button along a line; the next piece is a press of its own
 CANVAS_MARGIN = 5  # Paint draws the picture this far in from the canvas window's corner (at 100 %)
 
 # Bounds on the work one picture can make, whatever its shapes ask for.
@@ -491,9 +492,9 @@ Poster = Callable[[int, int, int, int], Any]  # (hwnd, message, wParam, lParam),
 
 @dataclass
 class Pace:
-    move_s: float = 0.004  # between two mouse moves along a brush stroke
+    move_s: float = 0.004  # for each mouse move along a brush stroke (waited with the button up)
     step_px: float = 10.0  # longest move (screen pixels) along a brush stroke
-    area_s: float = 0.0004  # between two moves along a free-form selection (its fill appears at once)
+    area_s: float = 0.0004  # for each move along a free-form selection (its fill appears at once)
     area_step_px: float = 24.0
     run_s: float = 0.0008  # between two pencil rows
 
@@ -572,23 +573,36 @@ class Painter:
         return out
 
     def drag(self, path: list[tuple[int, int]], right: bool = False, step: float | None = None,
-             delay: float | None = None) -> None:
-        """Press at the first point, move through the rest, let go at the last one."""
-        down, up, flag = (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON) if right else \
-            (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON)
+             delay: float | None = None, whole: bool = False) -> None:
+        """Press at the first point, move through the rest, let go at the last one. A long line is drawn in pieces of
+        ``STROKE_MOVES`` moves, each with its own press and release, so that it can be watched as it grows; ``whole``:
+        in one piece, whatever its length (a shape pulled open, a selection).
+
+        The time a line takes is waited between the pieces, never while the button is down. 31 Dec 2026: long thin lines
+        fanned out over the lawn from flower to flower. Windows gives a window a mouse move at the resting pointer's own
+        place whenever something under the pointer changes (Paint's menus and its colour dialog, Voxling's orb), and
+        Paint, waiting for the next move of a line, drew to the pointer and back. Such a move is only given to a window
+        that has no posted messages left to handle, so the messages of one piece go out in one go."""
         pts = self._steps(path, step or self.pace.step_px)
         delay = self.pace.move_s if delay is None else delay
-        self._check()
-        self._send(WM_MOUSEMOVE, 0, pts[0])
-        self._send(down, flag, pts[0])
-        self._held = (up, pts[0])
+        most = max(1, len(pts) - 1) if whole else STROKE_MOVES
+        for i in range(0, max(1, len(pts) - 1), most):
+            piece = pts[i:i + most + 1]
+            self._check()
+            self._stroke(piece, right)
+            if delay:
+                self.sleep(delay * max(1, len(piece) - 1))
+
+    def _stroke(self, pts: list[tuple[int, int]], right: bool = False) -> None:
+        """One press, its moves and its release, sent without a pause and without looking at anything in between."""
+        down, up, flag = (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON) if right else \
+            (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON)
+        messages = [(WM_MOUSEMOVE, 0, pts[0]), (down, flag, pts[0]), *((WM_MOUSEMOVE, flag, p) for p in pts[1:])]
         try:
-            for p in pts[1:]:
-                self._check()
-                self._send(WM_MOUSEMOVE, flag, p)
-                self._held = (up, p)
-                if delay:
-                    self.sleep(delay)
+            for msg, wparam, at in messages:
+                self._send(msg, wparam, at)
+                if wparam:
+                    self._held = (up, at)
         finally:
             self.release()
 
@@ -616,10 +630,7 @@ class Painter:
         if spots:
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             far = max(spots, key=lambda p: (p[0] - mx) ** 2 + (p[1] - my) ** 2)
-            self._send(WM_MOUSEMOVE, 0, far)
-            self._send(WM_LBUTTONDOWN, MK_LBUTTON, far)
-            self._held = (WM_LBUTTONUP, far)
-            self.release()
+            self._stroke([far])
             self._live = None
         else:
             self._tool("pencil")
@@ -679,11 +690,11 @@ class Painter:
             steps = [(round(x1 + (x2 - x1) * t / 6), round(y1 + (y2 - y1) * t / 6)) for t in range(7)]
             a, b = self.geo.client((x1, y1)), self.geo.client((x2, y2))
             self._live = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
-            self.drag(steps, right, step=1e9)
+            self.drag(steps, right, step=1e9, whole=True)
             if not self.stop.is_set():  # (stopped, or the user took over: no more input from Voxling)
                 self._settle()
         elif op.tool == "area":
-            self.drag(op.path + [op.path[0]], step=self.pace.area_step_px, delay=self.pace.area_s)
+            self.drag(op.path + [op.path[0]], step=self.pace.area_step_px, delay=self.pace.area_s, whole=True)
             self._check()
             self.post(self.canvas, WM_KEYDOWN, VK_DELETE, 0x01530001)
             self.post(self.canvas, WM_KEYUP, VK_DELETE, 0xC1530001)
@@ -691,7 +702,7 @@ class Painter:
             self.drag(op.path, right)
         elif op.tool == "pencil":
             for y, x1, x2 in op.runs:
-                self.drag([(x1, y), (x2, y)], right, step=1e9, delay=0)
+                self.drag([(x1, y), (x2, y)], right, step=1e9, delay=0, whole=True)
                 if self.pace.run_s:
                     self.sleep(self.pace.run_s)
         self.done += 1
@@ -792,8 +803,18 @@ def _rect(h: int, client: bool = False) -> tuple[int, int, int, int]:
     return (r.left, r.top, r.right, r.bottom)
 
 
+_post_now: Any = None
+
+
 def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> bool:
-    return bool(_u().PostMessageW(hwnd, msg, wparam, lp))
+    """PostMessageW, which returns at once. Voxling's other threads are not let in between two messages (``PyDLL``): the
+    messages of one stroke must follow each other without a gap (``Painter.drag``)."""
+    global _post_now
+    if _post_now is None:
+        fn = ctypes.PyDLL("user32").PostMessageW
+        fn.argtypes, fn.restype = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM], wt.BOOL
+        _post_now = fn
+    return bool(_post_now(hwnd, msg, wparam, lp))
 
 
 def send_message(hwnd: int, msg: int, wparam: int, lp: int, timeout_ms: int = SEND_TIMEOUT_MS) -> int:

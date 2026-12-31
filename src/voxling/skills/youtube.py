@@ -8,7 +8,8 @@ is opened. When YouTube answers with something else (a cookie question, a new la
 page instead (``web_page.cards``).
 
 "Latest": YouTube no longer sorts a search by date. It still filters by upload date, so the newest is looked for in
-this week's videos, then this month's, then this year's, and chosen by each video's own age.
+this week's videos, then this month's, then this year's, and chosen by each video's own age. A kind of video that was
+asked for (an interview, a review, a trailer) is looked after by ``youtube_kind``, which starts from that newest one.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Iterator
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, unquote
 
 from voxling.core.text import N_, fmt
 
@@ -34,6 +35,7 @@ WATCH = "https://www.youtube.com/watch?v={id}"
 VIDEOS_ONLY = "EgIQAQ%3D%3D"
 WINDOWS: tuple[tuple[str, str, float], ...] = (  # (name, code, days)
     ("this week", "EgQIAxAB", 7.0), ("this month", "EgQIBBAB", 31.0), ("this year", "EgQIBRAB", 366.0))
+ALL_WINDOWS = WINDOWS + (("all time", VIDEOS_ONLY, 0.0),)
 LATEST_POOL = 10  # of a window's results, in YouTube's own order of relevance, the newest is chosen among these
 RELEVANT_MIN = 0.5  # the share of the search's words a title must hold to count as about it
 
@@ -110,6 +112,10 @@ def _video_card(node: dict[str, Any], order: int, today: date | None) -> Card | 
         if told:
             card.age_days, card.when = told[0], when
     channel = _text(node.get("ownerText")) or _text(node.get("longBylineText")) or _text(node.get("shortBylineText"))
+    # The channel's own short name ("@..."): often the one people say.
+    handle = _find(node.get("ownerText") or node.get("longBylineText") or node.get("shortBylineText"), "canonicalBaseUrl")
+    if handle.startswith("/@"):
+        card.extra["handle"] = unquote(handle[2:])
     card.extra.update(channel=channel, length=_text(node.get("lengthText")), views=_text(node.get("viewCountText")))
     return card
 
@@ -287,7 +293,7 @@ def latest(query: str, *, today: date | None = None) -> Results:
     year, then all time). ``cards``: that window's results in YouTube's own order."""
     tried: list[str] = []
     last = Results()
-    for name, code, _days in WINDOWS + (("all time", VIDEOS_ONLY, 0.0),):
+    for name, code, _days in ALL_WINDOWS:
         last = results(query, code, today=today)
         tried.append(name)
         if _relevant(_usable(last.cards), query):
@@ -305,6 +311,11 @@ def _relevant(videos: list[Card], query: str) -> list[Card]:
     pool = videos[:LATEST_POOL]
     about = [c for c in pool if web_page.match_score(query, f"{c.text} {c.extra.get('channel') or ''}") >= RELEVANT_MIN]
     return about or pool[:5]
+
+
+def window_of(card: Card) -> str:
+    """The upload window a video's own age falls in ("this month"); "" when it is older or gives none."""
+    return next((name for name, _code, days in WINDOWS if card.age_days is not None and card.age_days <= days), "")
 
 
 def newest(found: list[Card], query: str) -> tuple[Card | None, str]:

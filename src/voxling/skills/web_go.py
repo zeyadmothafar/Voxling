@@ -73,6 +73,46 @@ def noted_video(ctx: SkillContext | None) -> dict[str, Any]:
     return dict(found) if isinstance(found, dict) else {}
 
 
+_FULL_SCREEN = re.compile(r"full[\s-]?screen|(?:volledige?|heel|hele|vol)\s?scherm|schermvullend|pantalla\s+completa|"
+                          r"plein\s+[ée]cran|(?:ملء|ملئ|بملء|كامل)\s+(?:ال)?شاش[ةه]|شاش[ةه]\s+(?:ال)?كامل[ةه]|ف[ـو]?ل\s?سكرين", re.I)
+# Any word that says no, or undoes something, in any of the five languages. Which part of the line it belongs to is not
+# worked out: the hint is then left away and the model reads the user's own words.
+_NO_OR_UNDO = re.compile(
+    r"(?<!\w)(?:not?|\w+n['’]t|dont|doesnt|cannot|never|without|exit\w*|leav(?:e|ing)|quit|close|stop|escape|out\s+of|off|back|undo|"
+    r"disable|cancel|remove|minimi[sz]e|smaller|"
+    r"niet|geen|nee|nooit|zonder|verlaat|sluit|uit|terug|annuleer|"
+    r"sin|nunca|sal|salir|salga|quita\w*|cierra|deja|desactiva\w*|cancela|vuelve|atr[áa]s|"
+    r"pas|non|jamais|sans|ne|n['’]\w+|quitte[rz]?|sors|sortez|sortir|enl[èe]ve[rz]?|arr[êe]te[rz]?|annule[rz]?|d[ée]sactive[rz]?|retour|"
+    r"[وف]?(?:لا|ليس|لن|لم|بدون|بلا|دون|غير|مش|مو|ما|مب|مابي|مابدي|مابغى|بلاش|ما?ت\w+ش|(?:ما|لا)ت\w+|"
+    r"(?:[اأإيت]?(?:خرج|طلع|غلق|قفل|لغ|وقف|رجع)|سكر(?!ين)|بطل|شيل|صغر)\w*))(?!\w)", re.I)
+
+
+def wants_full_screen(ctx: SkillContext | None) -> bool:
+    """Do the last words the user said plainly ask for full screen too? Any "no", "without", "exit" or "stop" in them, and
+    the answer is no: a hint that is missing costs nothing, a wrong one turns the wish around. Nor does a wish of an
+    earlier line count, which was for the video of then."""
+    lines = [str(x) for x in (getattr(ctx, "lines", ()) or ()) if str(x).strip()]
+    said = re.sub(r"[\u064b-\u0652]", "", lines[-1] if lines else str(getattr(ctx, "request", "") or ""))
+    return bool(_FULL_SCREEN.search(said)) and not _NO_OR_UNDO.search(said)
+
+
+def summary_next(ctx: SkillContext | None) -> str:
+    """What comes after a video was opened, for a request that also wants it summarised. A summary takes up to a
+    minute or two: full screen, when it was asked for, comes first, so that the user watches the video meanwhile
+    (31 Dec 2026)."""
+    if wants_full_screen(ctx):
+        return (" The user also asked for full screen: do that NOW, before any summary, with a screen job (\"put the "
+                "YouTube video in full screen\"), so that they watch it while the summary is made. Then, to summarise "
+                "it, call web.video_summary with no url: it takes this video.")
+    return " To summarise it call web.video_summary with no url: it takes this video."
+
+
+def full_screen_left(ctx: SkillContext | None) -> str:
+    """After a summary: the full screen that was asked for, should it not have been done yet."""
+    return ("\n(The user also asked for full screen. If the video is not in full screen yet, do that now.)"
+            if wants_full_screen(ctx) else "")
+
+
 def note_candidates(ctx: SkillContext | None, items: list[dict[str, Any]], source: str) -> None:
     """Keep a list just found (results, stories), in order: when one of them cannot be read, ``web.read`` takes the
     next from here instead of ending one short."""
@@ -426,7 +466,7 @@ def _do_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            "opened, not that it shows.", data)
     after = ""
     if card.kind == VIDEO:
-        after = " To summarise it call web.video_summary with no url: it takes this video."
+        after = summary_next(ctx)
     elif opened.get("landed"):
         after = f" The link led on to {web_read.short_address(opened['landed'])}."
     return SkillResult(True, head + " The browser's tab shows it." + after, data, verified=True,
